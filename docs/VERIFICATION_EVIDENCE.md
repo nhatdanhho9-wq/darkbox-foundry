@@ -6,10 +6,10 @@
 
 - **Compile + Full Suite (`0` skipped, `0` failures):** `py_compile` `rc=0` | `unittest discover -s tests -v`:
 ```text
-Ran 77 tests in 16.380s
+Ran 78 tests in 16.233s
 OK
 ```
-- **Local Docker Container Suite (`tests/test_docker_dual_zone.py`):** `Ran 6 tests in 4.261s — OK` (`python3 -c` in real cached `docker run --rm` containers, NOT live LLMs; separate live `2x agy` run = `~144s`).
+- **Local Docker Container Suite (`tests/test_docker_dual_zone.py`):** `Ran 6 tests in 4.132s — OK` (`python3 -c` in real cached `docker run --rm` containers, NOT live LLMs; separate live `2x agy` run = `~144s`).
 - **Docker Zone 1 Probe (`--cap-drop=ALL --security-opt=no-new-privileges --network none`):**
 ```text
 host=9af8a968631d uid=10001(foundry) CapEff=0000000000000000 net=lo profile_entries=0
@@ -27,7 +27,7 @@ Actions 200 ok: Pause, Resume, + New Project, Create project, Send & Run, Switch
 {"clean": true, "hits": []}
 ```
 
-## 1. Full Verbatim Unit & Integration Suite Output (77/77 OK)
+## 1. Full Verbatim Unit & Integration Suite Output (78/78 OK)
 
 Command: `python3 -m py_compile darkbox_foundry/*.py tests/*.py scripts/*.py && python3 -m unittest discover -s tests -v`
 
@@ -99,6 +99,7 @@ test_network_none_docs_and_notes_disclose_fail_closed_and_opt_in_risks (test_oau
 test_open_network_omits_profile_until_egress_is_explicit (test_oauth_egress_policy.TestOauthEgressPolicy.test_open_network_omits_profile_until_egress_is_explicit) ... ok
 test_opencode_refused_in_zone2_read_only_mode (test_oauth_egress_policy.TestOauthEgressPolicy.test_opencode_refused_in_zone2_read_only_mode) ... ok
 test_promote_clean_tree_drops_raw_and_encoded_profile_bytes (test_oauth_egress_policy.TestOauthEgressPolicy.test_promote_clean_tree_drops_raw_and_encoded_profile_bytes) ... ok
+test_promote_clean_tree_preserves_parallel_peer_edits_via_baseline_hashes (test_oauth_egress_policy.TestOauthEgressPolicy.test_promote_clean_tree_preserves_parallel_peer_edits_via_baseline_hashes) ... ok
 test_existing_rules_and_skills_survive_and_docker_copies_are_portable (test_profile_sync.ProfileSync.test_existing_rules_and_skills_survive_and_docker_copies_are_portable) ... ok
 test_all_shipped_packs_parse_and_merge_via_load_config (test_release_v03_audit.TestReleaseV03Audit.test_all_shipped_packs_parse_and_merge_via_load_config) ... ok
 test_cli_subcommands_and_flags_exist (test_release_v03_audit.TestReleaseV03Audit.test_cli_subcommands_and_flags_exist) ... ok
@@ -111,7 +112,7 @@ test_external_project_finds_pack_rules_and_skill (test_starter_assets.StarterAss
 test_project_overrides_win_and_missing_custom_paths_stay_explicit (test_starter_assets.StarterAssets.test_project_overrides_win_and_missing_custom_paths_stay_explicit) ... ok
 
 ----------------------------------------------------------------------
-Ran 77 tests in 16.380s
+Ran 78 tests in 16.233s
 
 OK
 ```

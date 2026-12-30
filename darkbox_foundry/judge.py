@@ -351,7 +351,9 @@ def promote_clean_tree(
         if baseline_hashes is not None and rel in baseline_hashes:
             try:
                 cur_hash = hashlib.sha256(fp.read_bytes()).hexdigest()
-                if cur_hash == baseline_hashes[rel]:
+                base_val = baseline_hashes[rel]
+                base_hash = base_val[1] if isinstance(base_val, tuple) else str(base_val)
+                if cur_hash == base_hash:
                     continue
             except OSError:
                 continue

@@ -36,7 +36,7 @@ DarkBox Foundry splits **Zone 1 (Build Sandbox)** from **Zone 2 (Host Verificati
 
 | Verification Check (compact executive proof at top of [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md)) | Observed Result |
 |---|---|
-| Stdlib unit & integration suite (`python3 -m unittest discover -s tests -v`) | **`77/77` tests OK in `16.311s` (`rc=0`, `0` skipped, `0` external runtime deps). Includes the Docker module.** |
+| Stdlib unit & integration suite (`python3 -m unittest discover -s tests -v`) | **`78/78` tests OK in `16.233s` (`rc=0`, `0` skipped, `0` external runtime deps). Includes the Docker module.** |
 | Local Docker container suite (`python3 -m unittest tests.test_docker_dual_zone -q`) | **`6` tests OK in `4.149s`.** Containers run `python3 -c`, not a live vendor CLI. Probe: `uid=10001`, `CapEff: 0000000000000000`, `net=lo` (`0.47s`). Opt-in Base64 profile bytes are refused before they reach the host `/workspace`. Also `HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, `PAUSED_BY_OPERATOR`, `opencode` Zone 2 refusal. |
 | Live authenticated `2x agy` Docker Zone 1 + Host Zone 2 `Judge-AGY` (`~144s` wall-clock) | `Agent-AGY-1` `53.78s`, `Agent-AGY-2` `60.09s` (`uid=10001`, `CapEff=0`, `/profile:ro`); Layer 1 `unittest` `exit_code=0` (3/3); Zone 2 `Judge-AGY` `29.86s` (`94/100`) -> `HYBRID_JUDGE_PASSED(95.8,round=1)` |
 | External-client Chromium DOM against `demo --host 0.0.0.0 --port 8080` (`1440×900` & `390×844`) | `HTTP 200/200`, `overflow=0`, `clipped=[]`, `errors=[]`, Desktop & Mobile `2/2 online`, expanded 8-message scroll `overlapPx=0`, Pause/Resume/+New/Send&Run/Switch all `200 ok=true` (LAN IP redacted from tracked repo per zero-leak gate) |
