@@ -3,12 +3,13 @@
 Supports the 3-layer DarkBox Foundry environment model:
   1. `[environment]` in `foundry.toml`:
      - `gpu = true|false` (injects `--gpus all` in Docker Zone 1 mode)
+     - `extra_devices = ["/dev/video0", ...]` (Docker Zone 1 only)
      - `extra_mounts = ["host_path:container_path:ro", ...]`
      - `extra_ports = ["8080:8080", ...]`
      - `extra_hosts = ["host.docker.internal:host-gateway", ...]`
      - `extra_env = { KEY = "VAL" }`
      - `extra_skill_dirs = ["./custom-skills", ...]`
-  2. `[[tools]]` declarative entries (`name`, `kind`, `endpoint`, `check_cmd`, `description`):
+  2. `[[tools]]` declarative entries (`name`, `kind`, `endpoint`, `check_cmd`, `description`, `usage_hint`):
      - Probed via `check_cmd` (or HTTP endpoint / `$PATH` fallback) -> `"online"` | `"offline"`
   3. Automatic local toolchain & `$EVO_ARSENAL` discovery:
      - Generates `/workspace/CAPABILITY_MAP.md`
@@ -25,6 +26,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -68,10 +70,12 @@ class EnvironmentConfig:
     extra_hosts: List[str] = dataclasses.field(default_factory=list)
     extra_env: Dict[str, str] = dataclasses.field(default_factory=dict)
     extra_skill_dirs: List[str] = dataclasses.field(default_factory=list)
+    extra_devices: List[str] = dataclasses.field(default_factory=list)
 
     def has_overrides(self) -> bool:
         return bool(
             self.gpu
+            or self.extra_devices
             or self.extra_mounts
             or self.extra_ports
             or self.extra_hosts
@@ -88,6 +92,7 @@ class EnvironmentConfig:
     def to_dict(self) -> Dict[str, Any]:
         return {
             "gpu": bool(self.gpu),
+            "extra_devices": list(self.extra_devices),
             "extra_mounts": list(self.extra_mounts),
             "extra_ports": list(self.extra_ports),
             "extra_hosts": list(self.extra_hosts),
@@ -104,6 +109,7 @@ class ToolSpec:
     endpoint: str = ""
     check_cmd: str = ""
     description: str = ""
+    usage_hint: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -112,6 +118,7 @@ class ToolSpec:
             "endpoint": self.endpoint,
             "check_cmd": self.check_cmd,
             "description": self.description,
+            "usage_hint": self.usage_hint,
         }
 
 
@@ -149,6 +156,7 @@ def parse_environment_config(cfg: Optional[Any]) -> EnvironmentConfig:
                 extra_env[ks] = str(v)
     return EnvironmentConfig(
         gpu=bool(raw.get("gpu", False)),
+        extra_devices=_clean_str_list(raw.get("extra_devices")),
         extra_mounts=_clean_str_list(raw.get("extra_mounts")),
         extra_ports=_clean_str_list(raw.get("extra_ports")),
         extra_hosts=_clean_str_list(raw.get("extra_hosts")),
@@ -182,6 +190,7 @@ def parse_tool_specs(cfg: Optional[Any]) -> List[ToolSpec]:
                 endpoint=str(item.get("endpoint") or "").strip(),
                 check_cmd=str(item.get("check_cmd") or "").strip(),
                 description=str(item.get("description") or "").strip(),
+                usage_hint=str(item.get("usage_hint") or "").strip(),
             )
         )
     return specs
@@ -258,6 +267,7 @@ def merge_pack_config(base_cfg: Mapping[str, Any], pack_cfg: Mapping[str, Any]) 
 
     merged["environment"] = {
         "gpu": bool(pack_env.gpu or base_env.gpu),
+        "extra_devices": _dedup([*pack_env.extra_devices, *base_env.extra_devices]),
         "extra_mounts": _dedup([*pack_env.extra_mounts, *base_env.extra_mounts]),
         "extra_ports": _dedup([*pack_env.extra_ports, *base_env.extra_ports]),
         "extra_hosts": _dedup([*pack_env.extra_hosts, *base_env.extra_hosts]),
@@ -333,9 +343,21 @@ def probe_tool(
 
     if spec.check_cmd:
         try:
+            # Simple version/device probes, including API-approved checks, need no shell.
+            # Use the current interpreter on Windows where "python3" may be a Store alias.
+            cmd = spec.check_cmd.strip()
+            argv = None
+            python_check = re.fullmatch(r'python3 -c "([^"]+)"', cmd)
+            if re.fullmatch(r"[A-Za-z0-9_-]+ +(?:--version|-V|devices|version)", cmd):
+                argv = cmd.split()
+                if argv[0] in ("python3", "python"):
+                    argv[0] = sys.executable
+            elif python_check:
+                argv = [sys.executable, "-c", python_check[1]]
+            # Other compound commands are for trusted local TOML only.
             proc = subprocess.run(
-                spec.check_cmd,
-                shell=True,
+                argv or cmd,
+                shell=argv is None,
                 cwd=str(cwd) if (cwd and cwd.is_dir()) else None,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -380,11 +402,7 @@ def probe_tool(
 
     elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
     return {
-        "name": spec.name,
-        "kind": spec.kind,
-        "endpoint": spec.endpoint,
-        "check_cmd": spec.check_cmd,
-        "description": spec.description,
+        **spec.to_dict(),
         "status": status,
         "detail": detail,
         "latency_ms": elapsed_ms,
@@ -541,7 +559,7 @@ def discover_capabilities(
 
 
 def _md_cell(text: str) -> str:
-    return str(text or "-").replace("|", "\\|").replace("\n", " ").strip() or "-"
+    return " ".join(str(text or "-").splitlines()).replace("|", "\\|").strip() or "-"
 
 
 def render_capability_map_markdown(capabilities: Mapping[str, Any]) -> str:
@@ -564,8 +582,8 @@ def render_capability_map_markdown(capabilities: Mapping[str, Any]) -> str:
 
     if tools:
         lines.extend([
-            "| Tool | Kind | Status | Endpoint | Description | Probe Detail |",
-            "|---|---|---|---|---|---|",
+            "| Tool | Kind | Status | Endpoint | Description | Usage hint | Probe Detail |",
+            "|---|---|---|---|---|---|---|",
         ])
         for t in tools:
             st = "ONLINE" if t.get("status") == "online" else "OFFLINE"
@@ -575,6 +593,7 @@ def render_capability_map_markdown(capabilities: Mapping[str, Any]) -> str:
                 f"| **{st}** "
                 f"| `{_md_cell(t.get('endpoint', '-'))}` "
                 f"| {_md_cell(t.get('description', '-'))} "
+                f"| {_md_cell(t.get('usage_hint', '-'))} "
                 f"| {_md_cell(t.get('detail', '-'))} |"
             )
     else:
@@ -584,6 +603,7 @@ def render_capability_map_markdown(capabilities: Mapping[str, Any]) -> str:
         "",
         "## 2. Environment Profile (`[environment]`)",
         f"- **GPU (`--gpus all`):** `{bool(env_info.get('gpu'))}`",
+        f"- **Extra Devices:** `{', '.join(env_info.get('extra_devices') or []) or 'none'}`",
         f"- **Extra Mounts:** `{', '.join(env_info.get('extra_mounts') or []) or 'none'}`",
         f"- **Extra Ports:** `{', '.join(env_info.get('extra_ports') or []) or 'none'}`",
         f"- **Extra Hosts:** `{', '.join(env_info.get('extra_hosts') or []) or 'none'}`",
@@ -646,6 +666,8 @@ def render_capability_prompt_summary(capabilities: Mapping[str, Any], *, max_cha
     env_flags: List[str] = []
     if env_info.get("gpu"):
         env_flags.append("GPU=--gpus all")
+    if env_info.get("extra_devices"):
+        env_flags.append(f"devices={','.join(env_info['extra_devices'][:4])}")
     if env_info.get("extra_mounts"):
         env_flags.append(f"mounts={len(env_info['extra_mounts'])}")
     if env_info.get("extra_ports"):
@@ -663,7 +685,9 @@ def render_capability_prompt_summary(capabilities: Mapping[str, Any], *, max_cha
             st = "ONLINE" if t.get("status") == "online" else "OFFLINE"
             ep = f" ({t['endpoint']})" if t.get("endpoint") else ""
             desc = f" — {t['description']}" if t.get("description") else ""
-            lines.append(f"  * [{st}] {t.get('name')} [{t.get('kind', 'cli')}]{ep}{desc}")
+            hint = " ".join(str(t.get("usage_hint") or "").split())
+            usage = f" | Usage: {hint}" if hint else ""
+            lines.append(f"  * [{st}] {t.get('name')} [{t.get('kind', 'cli')}]{ep}{usage}{desc}")
     else:
         lines.append("- Declared Tools: none configured")
 

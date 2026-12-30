@@ -1,43 +1,50 @@
 # DarkBox Foundry Environment Pack — Mobile / Android ADB & Flutter / React Native
-# Mounts USB device bus or forwards host ADB server (`host.docker.internal:5037`) into Zone 1.
+# Host probes require Platform Tools, USB debugging and approval on the phone.
+# Windows may need an OEM USB driver. Linux may need udev permissions.
+# Docker cannot infer USB access from a passing host probe. Use a private host bridge
+# reachable from the container and an adb client in the image. Only in that container,
+# set ADB_SERVER_SOCKET=tcp:host.docker.internal:5037 if the host permits it.
+# Do not expose the ADB server to public networks. Linux may instead pass a specific
+# device via extra_devices after checking permissions. No USB access is granted here.
 
 [pack]
 name = "mobile-adb"
-version = "0.3.0"
+version = "0.4.2"
 description = "Android Debug Bridge (ADB) device access, Flutter/React Native build tooling, and Metro bundler."
 
 [environment]
 gpu = false
-extra_mounts = ["/dev/bus/usb:/dev/bus/usb:rw"]
-extra_ports = ["5037:5037", "8081:8081"]
+extra_devices = []
+extra_ports = []
 extra_hosts = ["host.docker.internal:host-gateway"]
-extra_env = { ADB_SERVER_SOCKET = "tcp:host.docker.internal:5037" }
 extra_skill_dirs = ["./skills"]
 
 [[tools]]
 name = "adb-bridge"
 kind = "device"
 endpoint = "tcp://127.0.0.1:5037"
-check_cmd = "adb version | head -n 1"
+check_cmd = "adb version"
+usage_hint = "Run adb devices on the host to confirm device authorization."
 description = "Android Debug Bridge CLI for APK installation, logcat streaming, and UI automation."
 
 [[tools]]
 name = "adb-connected-device"
 kind = "device"
 endpoint = "adb://usb"
-check_cmd = "adb devices | grep -w device"
+check_cmd = '''python3 -c "import subprocess,sys; rows=subprocess.check_output(['adb','devices'], text=True).splitlines(); sys.exit(0 if any(row.split()[1:2]==['device'] for row in rows) else 1)"'''
+usage_hint = "Select an authorized serial from adb devices, then use adb -s SERIAL get-state."
 description = "Checks whether at least one authorized physical Android device or emulator is attached."
 
 [[tools]]
 name = "flutter-sdk"
 kind = "cli"
 endpoint = ""
-check_cmd = "flutter --version | head -n 1"
+check_cmd = "flutter --version"
 description = "Flutter CLI for cross-platform mobile builds, widget tests, and static analysis."
 
 [[tools]]
 name = "metro-bundler"
 kind = "http"
 endpoint = "http://127.0.0.1:8081/status"
-check_cmd = "curl -sf http://127.0.0.1:8081/status"
+usage_hint = "GET /status from the host. In Docker, verify access to the host bridge first."
 description = "React Native Metro bundler status endpoint."

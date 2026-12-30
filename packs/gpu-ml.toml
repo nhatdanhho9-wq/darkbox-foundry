@@ -1,9 +1,12 @@
 # DarkBox Foundry Environment Pack — GPU / ML Training & Local Inference
-# Requires NVIDIA Container Toolkit on host for Docker `--gpus all` passthrough.
+# Linux Docker requires an NVIDIA driver and the NVIDIA Container Toolkit.
+# Windows Docker Desktop needs a supported WSL2 GPU setup. Host probe results
+# do not guarantee CUDA in the image. Verify nvidia-smi inside Zone 1 too.
+# A local inference server requires an accessible host bridge for Docker clients.
 
 [pack]
 name = "gpu-ml"
-version = "0.3.0"
+version = "0.4.2"
 description = "NVIDIA GPU passthrough (`--gpus all`), HuggingFace cache mount, PyTorch CUDA, and local model server probes."
 
 [environment]
@@ -25,19 +28,19 @@ description = "NVIDIA CUDA GPU hardware availability and VRAM telemetry."
 name = "pytorch-cuda"
 kind = "cli"
 endpoint = ""
-check_cmd = "python3 -c \"import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name(0))\""
-description = "PyTorch CUDA runtime check inside the build environment."
+check_cmd = "python3 -c \"import torch; print(torch.cuda.get_device_name(0))\""
+description = "PyTorch GPU availability in the host Python interpreter."
 
 [[tools]]
 name = "local-inference-api"
 kind = "http"
 endpoint = "http://127.0.0.1:8000/v1/models"
-check_cmd = "curl -sf http://127.0.0.1:8000/v1/models"
+usage_hint = "GET /v1/models on the host, or use a verified host bridge from Zone 1."
 description = "Local OpenAI-compatible inference server (vLLM / llama.cpp / Ollama) for $0 triage or eval."
 
 [[tools]]
 name = "ffmpeg-media"
 kind = "cli"
 endpoint = ""
-check_cmd = "ffmpeg -version | head -n 1"
+check_cmd = "ffmpeg -version"
 description = "FFmpeg multimedia pipeline for audio/video preprocessing and frame inspection."

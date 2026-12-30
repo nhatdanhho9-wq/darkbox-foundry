@@ -2,6 +2,14 @@
 
 Synced automatically across every configured CLI adapter (`codex`, `grok`, `claude`, `agy`, `opencode`).
 
+## Zone 1 self-trial
+For every project type, build and run a clean, isolated self-trial and verification harness before handoff.
+Start in a fresh temporary directory or disposable container. Use test data and a dedicated port when needed.
+Exercise the real entry point, one normal user journey, and one failure case. Assert the observable results.
+For any UI, capture desktop and mobile screenshots in `screenshots/` and inspect them for clipping and overlap.
+Record commands, exit codes, and evidence paths on the board. Stop services and clean temporary resources.
+If a required device or service is unavailable, report `ACTION_NEEDED:` with the exact missing prerequisite.
+
 ## Core Engineering Discipline
 1. **Investigate Before Editing:** Read relevant files and understand root cause before changing code.
 2. **Complete Output Only (Zero Stubs):** Ship working code — no `TODO`, no placeholders, no mocked PASS responses.

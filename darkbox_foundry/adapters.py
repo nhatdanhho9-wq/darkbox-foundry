@@ -335,6 +335,8 @@ def build_command_and_env(
             dcmd.extend(["--user", f"{os.geteuid()}:{os.getegid()}"])
         if eff_env_cfg.gpu:
             dcmd.extend(["--gpus", "all"])
+        for device in eff_env_cfg.extra_devices:
+            dcmd.extend(["--device", device])
         for m in eff_env_cfg.extra_mounts:
             dcmd.extend(["-v", normalize_mount_spec(m, base_dir=config_dir)])
         for p in eff_env_cfg.extra_ports:
