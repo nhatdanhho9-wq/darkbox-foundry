@@ -200,12 +200,18 @@ def check_live(browser, host, out):
             expect(page.locator("#councilPill")).to_have_text("PASS")
             expect(page.locator("#slotState")).to_contain_text("Alpha · Slot 2/2 · 1 failover")
             expect(page.locator("#statusPill")).to_have_text("Ready")
+            with page.expect_popup() as preview:
+                page.locator("#preview").click()
+            expect(preview.value.locator("body")).to_have_text("Alpha + Beta")
+            preview_url = preview.value.url
+            preview.value.close()
             if page.locator("#historyBtn").is_visible():
                 page.locator("#historyBtn").click()
             for text in ("Check both peers", "Alpha completed", "Beta completed", "HOST GATE VERDICT"):
                 if text not in (ws / "BOARD.md").read_text():
                     raise RuntimeError(text)
             report = {"url": url, "server": response.server_addr(), "http": post.value.status,
+                      "preview": preview_url, "preview_text": "Alpha + Beta",
                       "slots": page.locator("#slotState").inner_text(),
                       "board": page.locator("#boardPane").inner_text(),
                       "verdict": page.locator("#councilBox").inner_text()}

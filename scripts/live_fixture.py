@@ -43,9 +43,29 @@ print(json.dumps(dict(score=96, summary='Verified both peer files', blockers=[],
                           custom_args=["-c", audit, "{prompt}"])
         verify = [sys.executable, "-c", "from pathlib import Path; "
                   "assert all(Path(n+'.txt').read_text()==n for n in ('Alpha','Beta'))"]
+        # Publish only the two verified outputs, on a new port after each restart.
+        preview = """from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import sys
+
+class Page(BaseHTTPRequestHandler):
+    def do_GET(self):
+        result = ' + '.join(Path(name + '.txt').read_text() for name in ('Alpha', 'Beta'))
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain')
+        self.end_headers()
+        self.wfile.write(result.encode())
+
+host = sys.argv[1]
+with HTTPServer((host, 0), Page) as app:
+    if Path('Beta.txt').exists():
+        Path('PREVIEW_URL.txt').write_text(f'http://{host}:{app.server_port}/')
+    app.serve_forever()
+"""
         server = create_hud_server(host=host, port=0, workspace_dir=ws, runs_archive_dir=root / "runs",
                                    arsenal_dir=root / "arsenal", ops_room_dir=root / "ops",
-                                   builders=builders, judges=[judge], verify_cmd=verify)
+                                   builders=builders, judges=[judge], verify_cmd=verify,
+                                   preview_cmd=[sys.executable, "-c", preview, host])
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

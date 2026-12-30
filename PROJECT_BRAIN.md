@@ -48,3 +48,5 @@ The board reports why a Council was skipped or how many votes were valid and app
 The standalone local HUD manages an optional foreground `preview_cmd` relative to the trusted workspace. It stops before builds, switches and shutdown, then restarts after a round or archive restore. Demo, Docker and SSH never execute the preview command on the host. Four preview tests passed on Linux, including a real HTTP server across a round and archive restore. Native Windows process cleanup remains unverified.
 
 The Council score ring now says Final Score. On narrow screens the board input precedes the roster and full-width gallery. Chromium from a separate container checked both viewports, including a visible board input, zero horizontal overflow and no history overlap.
+
+The browser fixture starts a separate HTTP app through the HUD's preview command. An external Chromium client clicked Send & Run, waited for the two Python peers and reviewer, then opened the live preview and read "Alpha + Beta" over the LAN. This checks process lifetime and failover without vendor accounts.
