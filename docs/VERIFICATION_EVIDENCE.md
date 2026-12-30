@@ -8,7 +8,7 @@ Chromium at 1440×900 and 390×844 measured zero horizontal overflow and no clip
 
 [Desktop gauges](assets/quota-desktop.png) · [Mobile gauges](assets/quota-mobile.png) · [Switch confirmation](assets/switch-modal-desktop.png) · [Separate box in Vietnamese](assets/separate-390.png)
 
-The running guard returned HTTP 409. Tests exercised both switch modes and verified that the active worker finishes before the workspace moves. At each viewport the separate-box link opened a second HTTP 200 server, all 31 original workspace files retained their hashes, and the child was shut down. The lab keeps the browser reports and hash manifest under `/workspace/evidence/r012-agent05/final/`. The 32 published filenames represent 26 distinct screenshots.
+The running guard returned HTTP 409. Tests exercised both switch modes and verified that the active worker finishes before the workspace moves. At each viewport the separate-box link opened a second HTTP 200 server, all 31 original workspace files retained their hashes, and the child was shut down. The lab keeps the browser reports and hash manifest under `/workspace/evidence/r012-agent05/release/`. The 32 published filenames represent 26 distinct screenshots.
 
 ## Round 011 · Live pipeline and keyboard checks
 
