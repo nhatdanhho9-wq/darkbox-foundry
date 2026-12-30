@@ -4,7 +4,7 @@
 
 **Dual-Zone Multi-CLI Agent Factory: give two or more coding CLIs a shared workspace, a live 4-stage pipeline HUD, a read-only Command Advisor, and an independent multi-vendor Judge Council.**
 
-[![Version](https://img.shields.io/badge/version-0.4.2-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor) [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.4.3-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor) [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
 
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
@@ -93,7 +93,7 @@ Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.
 
 ### Hierarchical Leader-Worker Tickets vs. Peer-Flat & Single-Vendor vs. Multi-Vendor
 
-| Dimension / Setup | Legacy / Narrow Approach | DarkBox Foundry (`v0.4.2`) |
+| Dimension / Setup | Legacy / Narrow Approach | DarkBox Foundry (`v0.4.3`) |
 |---|---|---|
 | **Coordination** | Hierarchical Leader → Worker tickets bottleneck context and leave workers blind to sibling stubs. | **Peer-Flat + Shared Harness** (`BOARD.md` + `CAPABILITY_MAP.md`) steered by **1 Human Operator + 1 Read-Only Command Advisor (`[advisor]`)** via 1-click **Send Plan → Team Board**. |
 | **Vendor Diversity** | **Single-Vendor** (`2x agy`, `2x codex`) meets the `>= 2` slot minimum quickly but shares correlated blind spots. | **2–3 Multi-Vendor** (`codex` + `claude`/`agy` + `grok`) caught real `390×844` mobile contrast/Ready-dot bugs, host `verify_cmd` exposure, timing-math errors, and Windows/UX defects in dogfooding. |
@@ -148,6 +148,12 @@ flowchart LR
 
 ---
 
+### Switch projects or run two boxes
+
+Select a project under **Saved Projects**, then choose **Switch Project**. **Stop, Archive & Switch Here** waits for the running turn and archives the current workspace. **Keep Running & Open Separate Box** opens a copy with isolated project files, ops directory and HUD process. Both boxes share AI account quotas. Use **Open Separate Box** to visit the new port.
+
+For automation use `POST /api/switch` or `darkbox_projects` with action `switch`, the archived `run_name` and `mode` set to `stop_and_switch` or `spawn_separate`. Omitting the mode during a run returns HTTP 409. **Simulate Live** in the demo previews activity, cooldowns and sample quota rings without running a CLI.
+
 ### Keep a local app running between rounds
 
 For a trusted local workspace, add these lines to the existing `[foundry]` table and run `foundry serve`. Use the port your app listens on.
@@ -160,7 +166,7 @@ preview_url = "http://127.0.0.1:3000/"
 
 The HUD starts the foreground command in the workspace, stops it before a build or project change, and restarts it after the run or archive restore. Closing the HUD server stops the process. Use `python` on Windows if needed. This runs generated code with your host permissions. Demo, Docker and SSH workspaces never launch this command on the host. For those backends, use an already running app with a reachable preview URL.
 
-## Key v0.4.2 Configuration Snippets (`foundry.toml`)
+## Key v0.4.3 Configuration Snippets (`foundry.toml`)
 
 See [`foundry.example.toml`](foundry.example.toml) for the full annotated template and [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) for every mount, network, Web HUD, and Command Advisor security boundary.
 
@@ -286,7 +292,7 @@ bash -n install.sh start.sh && ./install.sh --check
 python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-proof" --live-host 127.0.0.1
 ```
 
-- **Linux + Docker release verification (`v0.4.2`):** All unit, built-in MCP (`stdio` + fail-closed `HTTP 401` Bearer token), bilingual `EN | VI` + `report_language`, hotplug `+ Attach Tool / Device` + `extra_devices`, cross-platform `packs/`, Windows 11 concurrency/compat, Accounts & Roles wizard, host/Docker Command Advisor, partial `builders_ready`, `blind_user_trial`, `preview_cmd`, Dual-Docker enclave, real loopback OpenSSH (`sshd`), and HTTP tests pass with `0 skipped`; see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
+- **Linux + Docker release verification (`v0.4.3`):** All unit, built-in MCP (`stdio` + fail-closed `HTTP 401` Bearer token), bilingual `EN | VI` + `report_language`, hotplug `+ Attach Tool / Device` + `extra_devices`, cross-platform `packs/`, Windows 11 concurrency/compat, Accounts & Roles wizard, host/Docker Command Advisor, partial `builders_ready`, `blind_user_trial`, `preview_cmd`, Dual-Docker enclave, real loopback OpenSSH (`sshd`), and HTTP tests pass with `0 skipped`; see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
 - **Browser acceptance (`scripts/check_demo.py`):** Exercises Desktop (`1440×900`) and Mobile (`390×844`) Chromium views (Precision Foundry theme + `@keyframes` & `prefers-reduced-motion`, live `EN <-> VI` toggle, `Connect AI (MCP)` modal + `Copy MCP Config`, `Command Advisor` unbound notice + `Send Plan → Team Board`, `Action Needed` strip, `+ Attach Tool / Device` + `Refresh Capabilities`, **Accounts & Roles** wizard, **Switch Project**, `overflow=0`, `overlapPx=0`, `errors=[]`).
 - **Built-in Layer 1 Release Hygiene (`darkbox_foundry/judge.py`):** Blocks Zone 2 promotion on leaked private keys, cloud/vendor tokens, staged/obfuscated profile credentials, or RFC 1918 / RFC 6598 private LAN IP addresses.
 

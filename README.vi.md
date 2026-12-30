@@ -4,7 +4,7 @@
 
 DarkBox Foundry giúp bạn giao một dự án cho nhiều trợ lý lập trình, theo dõi từng vòng làm việc và kiểm tra sản phẩm trước khi nhận bàn giao. Nhóm xây dựng làm việc chung ở Vùng 1. Hội đồng ở Vùng 2 đọc mã, xem ảnh chụp và đánh giá trải nghiệm của người dùng.
 
-[![Version](https://img.shields.io/badge/version-0.4.2-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#yêu-cầu-hệ-thống) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#kiểm-chứng--phát-hiện-rò-rỉ) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20cho%20demo%29-A78BFA?style=flat-square)](#vì-sao-cần-nhiều-hãng-và-nhiều-vai-trò) [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.4.3-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#yêu-cầu-hệ-thống) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#kiểm-chứng--phát-hiện-rò-rỉ) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20cho%20demo%29-A78BFA?style=flat-square)](#vì-sao-cần-nhiều-hãng-và-nhiều-vai-trò) [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
 
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
@@ -111,7 +111,7 @@ Máy chủ MCP tích hợp dùng JSON-RPC 2.0. Chọn cách kết nối phù h�
 - **Vai trò 2 — Giám Khảo Kỹ Thuật & Bảo Mật (`[[judges]]`, Zone 2):** Đánh giá độc lập ở chế độ chỉ đọc (`codex -i` chấm ảnh, `grok` red-team, `claude`/`agy` kiến trúc).
 - **Vai trò 3 — Người thử lần đầu (`focus = "blind_user_trial"`, Zone 2):** Thư mục làm việc chỉ chứa duy nhất `README.md` và các ảnh chụp màn hình HUD (không thấy mã nguồn, `BOARD.md`, điểm Layer 1 hay `CAPABILITY_MAP.md`) — chuyên bắt lỗi trải nghiệm người mới, nút hỏng và rào cản cài đặt.
 
-| Khía cạnh | Cách tiếp cận cũ / đơn hãng | DarkBox Foundry (`v0.4.2`) |
+| Khía cạnh | Cách tiếp cận cũ / đơn hãng | DarkBox Foundry (`v0.4.3`) |
 |---|---|---|
 | **Điều phối** | Cấp bậc Leader → Worker dễ nghẽn ngữ cảnh và bỏ sót code stub của đồng đội. | **Ngang hàng + Shared Harness** (`BOARD.md` + `CAPABILITY_MAP.md`), điều hướng bởi **Người vận hành + Cố Vấn Điều Hành (`[advisor]`)** hoặc **Commander AI qua MCP**. |
 | **Đa dạng nhà cung cấp** | Đơn hãng (`2x agy`, `2x codex`) đủ ngưỡng tối thiểu `>= 2` slot nhưng dễ có điểm mù giống nhau. | **2–3 hãng khác nhau** (`codex` + `claude`/`agy` + `grok`) đã bắt được lỗi thật về giao diện mobile `390×844`, độ tương phản, đường dẫn kiểm thử và tương thích Windows. |
@@ -119,6 +119,10 @@ Máy chủ MCP tích hợp dùng JSON-RPC 2.0. Chọn cách kết nối phù h�
 ---
 
 ## Sử dụng bảng điều khiển
+
+Chọn dự án trong **Kho dự án** rồi bấm **Đổi dự án**. Nếu chọn **Dừng, lưu và đổi tại đây**, hệ thống đợi lượt đang chạy kết thúc trước khi lưu dự án. Nếu chọn **Tiếp tục chạy và mở hộp riêng**, bạn có thể bấm **Mở hộp riêng** để xem bản sao trên cổng khác. Mỗi hộp có tệp dự án, thư mục điều hành và tiến trình riêng. Hai hộp dùng chung hạn mức tài khoản AI.
+
+Trong bản trình diễn, chọn **Xem thử chạy sống** để xem đồng hồ, thời gian chờ và hạn mức mẫu mà không gọi CLI.
 
 ### Cố Vấn Điều Hành (`Command Advisor` — `[advisor]` & `POST /api/advisor`)
 - Dùng bảng `[advisor]` và `POST /api/advisor` cho thiết lập mới. Các tích hợp cũ dùng `[copilot]` và `POST /api/copilot` vẫn hoạt động.
@@ -175,7 +179,7 @@ Dự án mới không yêu cầu chọn loại ứng dụng. Hãy cắm thiết 
 
 ---
 
-## Kiến Trúc Hai Vùng (Dual-Zone) & Cấu Hình Mẫu `v0.4.2`
+## Kiến Trúc Hai Vùng (Dual-Zone) & Cấu Hình Mẫu `v0.4.3`
 
 ```mermaid
 flowchart LR
@@ -248,7 +252,7 @@ bash -n install.sh start.sh && ./install.sh --check
 python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-proof" --live-host 127.0.0.1
 ```
 
-- **Bằng chứng kiểm chứng (`v0.4.2`):** Xem nhật ký đầy đủ các bài test unit, MCP `stdio` + HTTP `401`/`200` fail-closed, song ngữ `EN | VI`, gắn/gỡ công cụ, gói `packs/` đa nền tảng, tương thích Windows, Dual-Docker và ảnh chụp Playwright tại [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md).
+- **Bằng chứng kiểm chứng (`v0.4.3`):** Xem nhật ký đầy đủ các bài test unit, MCP `stdio` + HTTP `401`/`200` fail-closed, song ngữ `EN | VI`, gắn/gỡ công cụ, gói `packs/` đa nền tảng, tương thích Windows, Dual-Docker và ảnh chụp Playwright tại [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md).
 - **Vệ sinh Layer 1 (`darkbox_foundry/judge.py`):** Tự động chặn phát hành nếu phát hiện khóa riêng tư PEM, token API/GitHub/AWS/Slack/Google, bí mật hồ sơ bị sao chép hoặc mã hóa, hoặc địa chỉ IP nội bộ RFC 1918 / RFC 6598.
 
 ## Giấy Phép

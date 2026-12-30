@@ -1,5 +1,5 @@
 @echo off
-REM DarkBox Foundry v0.4.2 — 1-Command Launcher (Windows 10/11)
+REM DarkBox Foundry v0.4.3 — 1-Command Launcher (Windows 10/11)
 setlocal
 cd /d "%~dp0"
 

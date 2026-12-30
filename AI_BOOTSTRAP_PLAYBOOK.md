@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.4.2 — AI Bootstrap Playbook
+# DarkBox Foundry v0.4.3 — AI Bootstrap Playbook
 
 > **Audience:** Developers or operators handing this repo to an AI assistant (`agy`, `claude`, `codex`, `grok`, or `opencode`) to audit the host, configure `>= 2` CLI slots, attach custom tools/environments, and run a verified loop.
 > **Zero external Python runtime deps** (`Python >= 3.11` stdlib, MIT). **BYOS:** users remain responsible for vendor CLI Terms of Service and rate limits. **Shared Arsenal:** `arsenal_dir` (default `./evo-arsenal`, mounted at `/arsenal` in Docker, exported as `$EVO_ARSENAL`) stores persistent local `bin/`, `lib/`, and `skills/`.
@@ -110,7 +110,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 **Gate Criteria:**
-- Version prints `darkbox-foundry 0.4.2`.
+- Version prints `darkbox-foundry 0.4.3`.
 - `py_compile` exits `0`.
 - `unittest` passes all tests with `0` failures and `0` errors.
 

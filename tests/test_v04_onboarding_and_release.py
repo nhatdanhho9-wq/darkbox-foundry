@@ -219,7 +219,7 @@ class TestV04OnboardingAndRelease(unittest.TestCase):
             "blind_user_trial",
             "preview_cmd",
         ):
-            self.assertIn(snippet, readme, f"README.md missing required v0.4.2 content: {snippet}")
+            self.assertIn(snippet, readme, f"README.md missing required v0.4.3 content: {snippet}")
 
         for marker in ("Leader", "Peer-Flat", "Single-Vendor", "Multi-Vendor", "v0.2.0", "v0.3.0", "v0.4.0", "v0.4.1", "blind_user_trial", "3-Role Verification Model"):
             self.assertIn(marker, field_notes, f"docs/FIELD_NOTES.md missing {marker}")

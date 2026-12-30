@@ -1,6 +1,10 @@
-# DarkBox Foundry 0.4.2
+# DarkBox Foundry 0.4.3
 
 ## Current release
+
+Round 012 introduces local quota telemetry in `quota.py`. HTTP and MCP expose the active builder and judge profiles plus Command Advisor. The HUD preserves the existing `advisor` string on `/api/live` and adds `advisor_agent.quota`. The demo motion preview is local to each browser tab.
+
+Use `POST /api/switch` with `run_name` and an explicit `mode` for active runs. An omitted mode during a run returns HTTP 409. `stop_and_switch` waits for the worker to finish before archiving. `spawn_separate` copies the archive into another box with its own HUD and ops directory. Both boxes draw on the same AI accounts.
 
 Round 011 rejects an unsupported `MCP-Protocol-Version` with HTTP 400, answers `DELETE /mcp` with 401 or 405, exposes `python3 -m darkbox_foundry.mcp_server` + `ui_language`/`report_language` in `darkbox_status`, accepts flat top-level environment overrides (`extra_devices`, `gpu`, etc.) on `POST /api/tools/add`, trims `README.md` to 289 lines, and removes `/dev/bus/usb` / published ADB port 5037 from `AI_BOOTSTRAP_PLAYBOOK.md`. Round 011 also adds inline project and tool validation in English and Vietnamese, keeps keyboard focus across unchanged tool refreshes, and verifies active pipeline animations (`flow` / `live` and `none` under reduced motion) on 1440×900 and 390×844 Chromium (`198/198` tests OK, 0 skipped).
 

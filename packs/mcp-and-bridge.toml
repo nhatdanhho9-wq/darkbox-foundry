@@ -6,7 +6,7 @@
 
 [pack]
 name = "mcp-and-bridge"
-version = "0.4.2"
+version = "0.4.3"
 description = "Local MCP Server (HTTP/SSE), Windows/macOS/Linux Host HTTP Bridge, and Chrome DevTools Protocol (CDP) via host.docker.internal."
 
 [environment]

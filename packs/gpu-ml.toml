@@ -6,7 +6,7 @@
 
 [pack]
 name = "gpu-ml"
-version = "0.4.2"
+version = "0.4.3"
 description = "NVIDIA GPU passthrough (`--gpus all`), HuggingFace cache mount, PyTorch CUDA, and local model server probes."
 
 [environment]

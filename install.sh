@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DarkBox Foundry v0.4.2 — Zero-Prereq Blank-Machine Installer (Linux + macOS + Headless VPS)
+# DarkBox Foundry v0.4.3 — Zero-Prereq Blank-Machine Installer (Linux + macOS + Headless VPS)
 # Checks/installs git, python3 >= 3.11, optional docker, optional node + vendor CLIs,
 # clones or updates darkbox-foundry, and launches `foundry up`.
 #
@@ -27,7 +27,7 @@ HUD_PORT="8787"
 
 usage() {
   cat <<'EOF'
-DarkBox Foundry v0.4.2 — Zero-Prereq Installer (Linux / macOS / Headless VPS)
+DarkBox Foundry v0.4.3 — Zero-Prereq Installer (Linux / macOS / Headless VPS)
 
 Options:
   --dry-run                Print every planned step without modifying the machine
