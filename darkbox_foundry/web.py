@@ -487,6 +487,13 @@ def create_hud_server(
                 for mount in overrides.get("extra_mounts", []):
                     base = (config_dir or pathlib.Path.cwd()).resolve()
                     source = (base / mount.split(":", 1)[0]).resolve()
+                    protected = [ops_room_dir.resolve(), dev_mgr.profiles_root.resolve(), runs_archive_dir.resolve()]
+                    protected.extend(pathlib.Path(p).expanduser().resolve()
+                                     for agent in [*builders_list, *judges_list] for p in agent.profile_dirs)
+                    if pilot:
+                        protected.extend(pathlib.Path(p).expanduser().resolve() for p in pilot.profile_dirs)
+                    if any(source.is_relative_to(p) or p.is_relative_to(source) for p in protected):
+                        raise ValueError("Mounts cannot include private factory directories.")
                     if not source.is_relative_to(base) or source == base:
                         raise ValueError("Only read-only project subdirectories can be mounted.")
                 if persistent:

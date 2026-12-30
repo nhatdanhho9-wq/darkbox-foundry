@@ -85,6 +85,8 @@ class SettingsBoundary(unittest.TestCase):
         self.serve()
         for unsafe in (dict(check_cmd=["python3", "-c", "print(42)"]),
                        dict(environment={"extra_devices": ["/dev/sda"]}),
+                       dict(environment={"extra_mounts": ["./ops:/inputs:ro"]}),
+                       dict(environment={"extra_mounts": ["./profiles:/inputs:ro"]}),
                        dict(environment={"extra_env": {"PATH": "/workspace"}})):
             with self.assertRaises(HTTPError) as caught:
                 self.call("tools/add", {"name": "test", **unsafe})
