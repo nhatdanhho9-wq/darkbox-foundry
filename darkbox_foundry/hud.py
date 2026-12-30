@@ -426,61 +426,93 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  #pilot form{margin-top:7px}
  .project .flex{grid-template-columns:1fr 1fr}
 }
-/* Account instruments */
-#agents{grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr))}
-#agents .role-card{--role:#ffb04e;position:relative;overflow:hidden;min-width:0;padding:10px;background:linear-gradient(155deg,#1d1f23,#121317);border:1px solid #414249;border-radius:9px;box-shadow:inset 0 2px color-mix(in srgb,var(--role) 47%,transparent)}
-#agents .judge-card{--role:#51e2c5}
-#agents .advisor-card{--role:#e6b8ff}
-#agents .role-card b{color:var(--role);display:block;overflow-wrap:anywhere}
-#agents .role-card small{overflow-wrap:anywhere}
-#agents .role-state{display:flex;align-items:center;gap:6px;margin:5px 0 8px;font:600 11px/16px var(--mono);letter-spacing:.3px;color:#bcc1c9}
-.role-state time{margin-left:auto;font-size:12px}
-.role-state i{width:6px;height:6px;border-radius:50%;background:currentColor}
-#agents .role-card.working{border-color:var(--role);box-shadow:0 0 15px color-mix(in srgb,var(--role) 16%,transparent)}
+/* Account instruments & v0.4.3 alive multi-color control deck */
+#agents{grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr));gap:9px;margin-bottom:14px}
+#agents .role-card{--role:#f59e0b;--role-tint:rgba(245,158,11,.14);--role-pill-bg:#2a1d0b;--role-pill-bd:#925810;--role-pill-fg:#fcd34d;position:relative;overflow:hidden;min-width:0;padding:10px 10px 9px;background:linear-gradient(160deg,#161820,#101218);border:1px solid #2d313d;border-radius:10px;box-shadow:inset 0 2px color-mix(in srgb,var(--role) 35%,transparent);transition:border-color .22s,box-shadow .22s,background .22s,opacity .22s}
+#agents .judge-card{--role:#34d399;--role-tint:rgba(16,185,129,.15);--role-pill-bg:#0a2a21;--role-pill-bd:#15785a;--role-pill-fg:#6ee7b7}
+#agents .advisor-card{--role:#fbbf24;--role-tint:rgba(129,140,248,.18);--role-pill-bg:#1e2144;--role-pill-bd:#6366f1;--role-pill-fg:#fde68a;background:linear-gradient(160deg,#181b30,#11131b);border-color:#3a3f66;box-shadow:inset 0 2px rgba(251,191,36,.42)}
+#agents .role-card.idle{background:#0f1116;border-color:#262a34;box-shadow:inset 0 2px color-mix(in srgb,var(--role) 22%,transparent);opacity:.88}
+#agents .role-card.advisor-card.idle{background:linear-gradient(160deg,#131625,#0e1017);border-color:#2f3454}
+#agents .role-top{border:0;background:none;padding:0;display:flex;align-items:center;justify-content:space-between;gap:5px}
+#agents .role-card b{color:var(--role);display:block;font-size:13px;letter-spacing:-.15px;overflow-wrap:anywhere}
+.role-tag{font:700 9.5px/1 var(--mono);letter-spacing:.4px;text-transform:uppercase;padding:2.5px 5px;border-radius:4px;border:1px solid var(--role-pill-bd);background:var(--role-pill-bg);color:var(--role-pill-fg);flex:none}
+#agents .role-card small{overflow-wrap:anywhere;color:#aeb5c4}
+#agents .role-state{display:flex;align-items:center;gap:6px;margin:6px 0 8px;font:700 10.5px/16px var(--mono);letter-spacing:.35px;color:#9aa3b4}
+.role-state .state-pill{padding:1px 5px;border-radius:4px;border:1px solid #2e3444;background:#161922;white-space:nowrap}
+.role-state time{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums;color:#cbd5e1}
+.role-state i{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+#agents .role-card.working{background:linear-gradient(160deg,color-mix(in srgb,var(--role) 14%,#171a22),#11131a);border-color:var(--role);box-shadow:0 0 0 1px color-mix(in srgb,var(--role) 55%,transparent),0 6px 20px color-mix(in srgb,var(--role) 22%,transparent);opacity:1}
+#agents .role-card.advisor-card.working{background:linear-gradient(160deg,#232448,#131522);border-color:#fbbf24;box-shadow:0 0 0 1px rgba(129,140,248,.65),0 6px 22px rgba(129,140,248,.28)}
 #agents .working .role-state{color:var(--role)}
-.role-card.working:before{content:"";position:absolute;top:0;left:0;width:100%;height:3px;background:linear-gradient(90deg,transparent 35%,var(--role) 48%,#fff 50%,transparent 65%) 0 0/300% 100%;animation:scanSweep 2.4s linear infinite}
-.working .role-state i{animation:pulseRing 1.65s ease-out infinite}
-#agents .cooldown{border-color:#d96749}
-#agents .cooldown .role-state{color:#ffad76;animation:heat 1.5s ease-in-out infinite}
-.gauges{display:grid;grid-template-columns:1fr 1fr;gap:4px;border-top:1px solid #3c3e43;padding-top:7px}
-.gauge{display:grid;justify-items:center;gap:2px;font:600 11px/1.25 var(--mono);color:#bdc1cb}
-.gauge svg{width:44px;height:44px}
-.gauge time{color:#dce0e7}
-.gauge.full{color:#53e2ab}.gauge.low{color:#ffc155}.gauge.critical{color:#ff8387}.gauge.critical svg{animation:heat 1.5s ease-in-out infinite}
-@keyframes pulseRing{from{box-shadow:0 0 0 0 currentColor}to{box-shadow:0 0 0 7px transparent}}
+#agents .working .role-state .state-pill{border-color:color-mix(in srgb,var(--role) 65%,transparent);background:color-mix(in srgb,var(--role) 18%,#0f1218);color:#fff}
+#agents .working .role-state time{color:var(--role)}
+.role-card.working:before{content:"";position:absolute;top:0;left:0;width:100%;height:3px;background:linear-gradient(90deg,transparent 30%,var(--role) 47%,#fff8e1 51%,transparent 70%) 0 0/300% 100%;animation:scanSweep 2.1s linear infinite}
+.working .role-state i{animation:pulseRing 1.55s ease-out infinite}
+#agents .role-card.cooldown{background:linear-gradient(160deg,#2e1318,#160c0f);border-color:#ef4444;box-shadow:0 0 0 1px rgba(239,68,68,.45),0 6px 20px rgba(239,68,68,.26);opacity:1}
+.role-card.cooldown:before{content:"";position:absolute;top:0;left:0;width:100%;height:3px;background:linear-gradient(90deg,transparent 25%,#ef4444 46%,#f59e0b 54%,transparent 75%) 0 0/300% 100%;animation:scanSweep 2.6s linear infinite}
+#agents .cooldown .role-state{color:#fca5a5;animation:heat 1.5s ease-in-out infinite}
+#agents .cooldown .role-state .state-pill{border-color:#ef4444;background:#4a131a;color:#fecaca}
+#agents .cooldown .role-state time{color:#fecaca}
+.gauges{display:grid;grid-template-columns:1fr 1fr;gap:5px;border-top:1px solid rgba(148,163,184,.16);padding-top:7px}
+.gauge{display:grid;justify-items:center;gap:2px;padding:3px 2px 2px;border-radius:6px;background:rgba(9,11,16,.48);font:600 10.5px/1.2 var(--mono);color:#9aa3b5}
+.gauge svg{width:42px;height:42px}
+.gauge.na circle:first-child{stroke:#333a4a;stroke-dasharray:3 3}
+.gauge time{color:#dce0e7;font-variant-numeric:tabular-nums}
+.gauge.na time{color:#8892a4}
+.gauge.full{color:#34d399}.gauge.low{color:#fbbf24}.gauge.critical{color:#f87171}.gauge.critical svg{animation:heat 1.4s ease-in-out infinite}
+@keyframes pulseRing{from{box-shadow:0 0 0 0 currentColor}to{box-shadow:0 0 0 8px transparent}}
 @keyframes scanSweep{from{background-position:100% 0}to{background-position:0 0}}
-@keyframes heat{50%{filter:drop-shadow(0 0 4px #ff563d)}}
-#simulateLive{font-size:12px;min-height:30px;margin-left:8px}
-#simulateLive[aria-pressed=false]{color:#ffcc87;border-color:#ac6b24;background:#302113}
-#newBtn,button.primary{background:linear-gradient(#ffb126,#ea580c);color:#130b03;border-color:#ffae42;box-shadow:inset 0 1px #ffcc7a,0 3px 14px #f4701426}
-#preview{color:#61f3bc;background:linear-gradient(#123c30,#102b24);border-color:#10b981}
-#mcpBtn{color:#8bdbff;background:linear-gradient(#14364a,#112632);border-color:#38bdf8}
-#accountsBtn{color:#ffd477;background:linear-gradient(#46351c,#30220d);border-color:#da9c22}
-#pauseBtn,#stopSwitch{color:#ffaaa8;background:linear-gradient(#4a2025,#301519);border-color:#ef4444}
-:is(#newBtn,#preview,#mcpBtn,#accountsBtn,#pauseBtn,#stopSwitch,button.primary):hover:not(:disabled){filter:brightness(1.14);transform:translateY(-1px)}
-:is(#newBtn,#preview,#mcpBtn,#accountsBtn,#pauseBtn,#stopSwitch,button.primary):active:not(:disabled){filter:brightness(.97);transform:translateY(1px)}
+@keyframes heat{50%{filter:drop-shadow(0 0 5px #ef4444)}}
+.project-title-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#simulateLive{font-size:12px;min-height:30px;padding:0 11px;gap:6px;border-radius:999px;font-weight:700}
+#simulateLive:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+#simulateLive[aria-pressed=false]{color:#6ee7b7;border-color:#10b981;background:linear-gradient(180deg,#10372b,#0a241c);box-shadow:inset 0 1px rgba(167,243,208,.2),0 0 12px rgba(16,185,129,.18)}
+#simulateLive[aria-pressed=true],#simulateLive[aria-pressed=true]:hover:not(:disabled){color:#140c03;border-color:#fde68a;background:linear-gradient(180deg,#fbbf24,#f59e0b);box-shadow:0 0 16px rgba(245,158,11,.42)}
+#simulateLive[aria-pressed=true]:before{background:#140c03;animation:pulseRing 1.4s ease-out infinite}
+#newBtn,button.primary{background:linear-gradient(180deg,#fbbf24 0%,#f59e0b 52%,#ea580c 100%);color:#130b03;font-weight:700;border-color:#fcd34d;box-shadow:inset 0 1px #fef3c785,0 3px 14px rgba(245,158,11,.30)}
+#preview,#pauseBtn.is-paused{color:#6ee7b7;background:linear-gradient(180deg,#123e30,#0c2820);border-color:#10b981;box-shadow:inset 0 1px rgba(167,243,208,.2),0 0 14px rgba(16,185,129,.20)}
+#mcpBtn,[data-open="mcpBtn"],#probeBtn{color:#7dd3fc;background:linear-gradient(180deg,#13364b,#0d2434);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.2),0 0 12px rgba(56,189,248,.16)}
+#switchBtn{color:#bae6fd;background:linear-gradient(180deg,#172d44,#0f1f30);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.16),0 0 10px rgba(56,189,248,.14)}
+#accountsBtn,[data-open="accountsBtn"]{color:#fde68a;background:linear-gradient(180deg,#443217,#2c1f0c);border-color:#fbbf24;box-shadow:inset 0 1px rgba(254,240,138,.2),0 0 12px rgba(251,191,36,.16)}
+[data-open="attachBtn"]{color:#fcd34d;background:linear-gradient(180deg,#3d260b,#261807);border-color:#f59e0b}
+#pauseBtn,#stopSwitch{color:#fca5a5;background:linear-gradient(180deg,#4a1e24,#2e1217);border-color:#ef4444;box-shadow:inset 0 1px rgba(254,202,202,.16),0 0 12px rgba(239,68,68,.18)}
+[data-remove]:hover:not(:disabled){border-color:#ef4444;color:#fca5a5;background:#341319}
+:is(#newBtn,#preview,#mcpBtn,[data-open="mcpBtn"],#switchBtn,#probeBtn,#accountsBtn,[data-open="accountsBtn"],[data-open="attachBtn"],#pauseBtn,#stopSwitch,#spawnSeparate,#simulateLive,button.primary):hover:not(:disabled){filter:brightness(1.13);transform:translateY(-1px)}
+:is(#newBtn,#preview,#mcpBtn,[data-open="mcpBtn"],#switchBtn,#probeBtn,#accountsBtn,[data-open="accountsBtn"],[data-open="attachBtn"],#pauseBtn,#stopSwitch,#spawnSeparate,#simulateLive,button.primary):active:not(:disabled){filter:brightness(.97);transform:translateY(1px)}
+#separateBoxes{display:flex;flex-wrap:wrap;gap:7px;margin-top:7px}
+#separateBoxes:empty{display:none}
+.sep-box-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 10px;border-radius:999px;border:1px solid #10b981;background:linear-gradient(180deg,#0f3b2d,#09241c);box-shadow:0 0 12px rgba(16,185,129,.22)}
+.sep-box-pill a{color:#6ee7b7;text-decoration:none;font-weight:700;font-size:12px;display:inline-flex;align-items:center;gap:5px}
+.sep-box-pill a:hover{color:#a7f3d0}
+.sep-box-pill small{font:600 11px var(--mono);color:#a7f3d0}
+.sep-box-pill button{min-height:0;padding:1px 6px;border-radius:999px;border:1px solid transparent;background:transparent;color:#a7f3d0;font-size:13px;line-height:1}
+.sep-box-pill button:hover{color:#fca5a5;border-color:#ef4444;background:#351318}
 @media(max-width:820px){
- #agents{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #agents{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
  #agents .advisor-card:last-child:nth-child(odd){grid-column:1/-1}
- #simulateLive{margin:0 0 6px;align-self:start}
 }
 @media(min-width:1300px){
  #agents{grid-template-columns:repeat(7,minmax(0,1fr))}
- .project{padding-block:12px}
+ .project{padding-block:11px}
 }
-#switchModal{width:min(460px,94vw);padding:22px}
-#switchModal p{margin:12px 0;color:#d5d6da}
+#switchModal{width:min(480px,94vw);padding:22px}
+#switchModal p{margin:10px 0;color:#d5d6da}
 #switchModal strong{display:block;color:#ffd289;overflow-wrap:anywhere}
-#switchModal button,#separateLink{display:block;width:100%;margin-top:10px;white-space:normal;padding:9px 10px}
-#separateLink,#spawnSeparate{color:#86edcd;background:#0d3027;border:1px solid #25b685;text-align:center;border-radius:6px}
+#switchRunning{padding:9px 12px;border-radius:8px;border:1px solid #ef4444;border-left:4px solid #ef4444;background:#2e1217;color:#fecaca;font-weight:600}
+#switchModal button,#separateLink{display:block;width:100%;margin-top:10px;white-space:normal;padding:9px 12px}
+#separateLink,#spawnSeparate{color:#6ee7b7;font-weight:700;background:linear-gradient(180deg,#113e30,#0a271f);border:1px solid #10b981;text-align:center;border-radius:7px;text-decoration:none}
 #switchError{color:#ffb7b7}
-#savedLabel{display:flex;align-items:center;gap:9px;font-weight:600;color:#e5d6c1;font-size:13px;min-width:0}
-#runSelect{min-width:0;max-width:210px}
-#simulateLive{margin:0 0 8px}
+#savedLabel{display:inline-flex;align-items:center;gap:8px;padding:3px 4px 3px 10px;border-radius:8px;border:1px solid #354963;background:#121824;font:700 11.5px var(--mono);letter-spacing:.35px;color:#7dd3fc;min-width:0}
+#runSelect{min-width:0;min-height:30px;max-width:210px;border-color:#3f5675;background:#0c111a;color:#f1f5f9}
 @media(max-width:820px){
- #savedLabel{grid-column:1/-1;grid-row:1}
+ #savedLabel{grid-column:1/-1;grid-row:1;width:100%;justify-content:space-between}
  #runSelect{flex:1;max-width:none}
  .project .flex{grid-template-columns:1fr 1fr}
+ .project-title-row{justify-content:space-between;gap:8px}
+}
+@media(max-width:460px){
+ #simulateLive{min-height:28px;padding:0 9px;font-size:11.5px}
+ .gauge svg{width:38px;height:38px}
 }
 </style>
 </head>
@@ -495,7 +527,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 <div class="capbar" id="capStrip" aria-label="Capabilities and tools"><b>Capabilities</b></div>
 <main class="wrap">
  <div class="project spread">
-  <div><div class="kicker"><span class="hatch"></span> Active project</div><h1 id="foundryName">Workspace</h1></div>
+  <div><div class="kicker"><span class="hatch"></span> Active project</div><div class="project-title-row"><h1 id="foundryName">Workspace</h1><button id="simulateLive" hidden aria-pressed="false">Simulate Live</button></div><div id="separateBoxes" aria-live="polite"></div></div>
   <svg id="forge" viewBox="0 0 560 110" aria-hidden="true" fill="none" stroke="#ff903c"></svg>
   <div class="flex">
    <label id="savedLabel">Saved Projects <select id="runSelect" aria-label="Saved Projects"></select></label>
@@ -506,7 +538,6 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
   <a href="#review">Final Score <b id="quickScore"></b></a>
   <a href="#capabilities">Tools <b id="quickTools"></b></a>
  </nav>
- <button id="simulateLive" hidden aria-pressed="false">Simulate Live</button>
  <div id="pipeline" aria-label="Live pipeline"></div>
  <div id="agents"></div>
  <aside id="actions" hidden role="status"><div><b>Action Needed</b><div id="actionList"></div></div>
@@ -783,23 +814,25 @@ const two=n=>String(n).padStart(2,'0');
 function tickRoles(){
   const now=Date.now()/1000;
   for(const clock of document.querySelectorAll('#agents time[data-epoch]')){
-    const elapsed=clock.dataset.kind==='elapsed';
+    const kind=clock.dataset.kind;
+    const elapsed=kind==='elapsed';
     const secs=Math.max(0,Math.floor((Number(clock.dataset.epoch)-now)*(elapsed?-1:1)));
     const hours=Math.floor(secs/3600),mins=Math.floor(secs/60)%60;
-    const text=clock.dataset.kind==='reset'&&hours>=24?Math.floor(hours/24)+'d '+two(hours%24)+'h':
-      (hours?two(hours)+':':'')+two(mins)+':'+two(secs%60);
+    const text=kind==='reset'
+      ?(hours>=24?Math.floor(hours/24)+'d '+two(hours%24)+'h':hours?two(hours)+'h '+two(mins)+'m':two(mins)+'m '+two(secs%60)+'s')
+      :(hours?two(hours)+':':'')+two(mins)+':'+two(secs%60);
     if(clock.textContent!==text)clock.textContent=text;
   }
 }
 setInterval(tickRoles,1000);
 function gauge(label,value,reset){
   const known=Number.isFinite(value),pct=known?Math.max(0,Math.min(100,value)):0;
-  const tone=!known?'':pct>40?'full':pct>=15?'low':'critical';
+  const tone=!known?'na':pct>40?'full':pct>=15?'low':'critical';
   const amount=known?Math.round(pct)+'%':'--';
   return `<span class="gauge ${tone}"><span>${label}</span>
     <svg role="img" aria-label="${label} ${known?value+'%':'N/A'}" viewBox="0 0 48 48">
-    <circle cx="24" cy="24" r="21" fill="none" stroke="#393d45" stroke-width="3"/>
-    <circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="3" pathLength="100" stroke-dasharray="${pct} 100" transform="rotate(-90 24 24)"/>
+    <circle cx="24" cy="24" r="21" fill="none" stroke="#343946" stroke-width="3.2"/>
+    ${known?`<circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" pathLength="100" stroke-dasharray="${pct} 100" transform="rotate(-90 24 24)"/>`:''}
     <text x="24" y="28" fill="currentColor" text-anchor="middle" font-size="12">${amount}</text></svg>
     ${reset?`<time data-kind="reset" data-epoch="${Number(reset)}"></time>`:'<time>N/A</time>'}</span>`;
 }
@@ -827,10 +860,12 @@ function renderRoles(d,status){
     const timer=started||cooling?`<time data-kind="${cooling?'cooldown':'elapsed'}" data-epoch="${Number(cooling?deadline:started)}"></time>`:
       `<time>${Number(q.elapsed_sec||r.elapsed_sec||0).toFixed(1)}s</time>`;
     const label=advisor?'Command Advisor':a.id;
-    const detail=advisor?a.adapter||'—':`Slot ${r.active_slot}/${r.slot_count}${r.failovers?' · '+r.failovers+' failovers':''}`;
+    const roleTag=role==='builders'?'Builder':advisor?'Advisor':'Judge';
+    const detail=advisor?(a.adapter||'Unbound'):`Slot ${r.active_slot}/${r.slot_count}${r.failovers?' · '+r.failovers+' failovers':''}`;
     return `<div class="role-card ${role==='builders'?'builder':advisor?'advisor':'judge'}-card ${state}" data-role-type="${role}">
-      <b title="${esc(a.model||a.adapter||'')}">${esc(label)}</b><small>${esc(detail)}${r.vision?' · Vision':''}</small>
-      <span class="role-state"><i></i><span>${cooling?'COOLDOWN':started?'WORKING':'IDLE'}</span>${timer}</span>
+      <div class="role-top"><b title="${esc(a.model||a.adapter||'')}">${esc(label)}</b><span class="role-tag">${roleTag}</span></div>
+      <small>${esc(detail)}${r.vision?' · Vision':''}</small>
+      <span class="role-state"><i></i><span class="state-pill">${cooling?'COOLDOWN':started?'WORKING':'IDLE'}</span>${timer}</span>
       <span class="gauges">${gauge('5h',q.five_hour_remaining_pct,q.five_hour_resets_at)}${gauge('7d',q.weekly_remaining_pct,q.weekly_resets_at)}</span></div>`;
   }
   const html=d.builders.map((a,i)=>card(a,'builders',i)).join('')+
@@ -838,6 +873,22 @@ function renderRoles(d,status){
   if(html!==lastRoles){$('agents').innerHTML=html;lastRoles=html;}
   tickRoles();
 }
+function renderSeparateBoxes(d){
+  const boxes=Array.isArray(d.separate_boxes)?d.separate_boxes:[];
+  const markup=boxes.map(b=>{
+    const label=b.title||String(b.run_name||'').replace(/^\d{8}_\d{6}_/,'').replaceAll('_',' ');
+    return `<span class="sep-box-pill"><a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer">Open Separate Box ↗ <small>:${esc(b.port)}${label?' · '+esc(label):''}</small></a><button type="button" data-stop-box="${esc(b.port)}" title="Stop separate box" aria-label="Stop separate box :${esc(b.port)}">×</button></span>`;
+  }).join('');
+  if($('separateBoxes').dataset.markup!==markup){
+    $('separateBoxes').dataset.markup=markup;
+    $('separateBoxes').innerHTML=markup;
+  }
+}
+$('separateBoxes').onclick=async e=>{
+  const port=Number(e.target.dataset.stopBox||0);
+  if(!port)return;
+  if(await post('separate-boxes/stop',{port}))tell('Separate box stopped.');
+};
 let lastRoles;
 $('simulateLive').onclick=()=>{
   simulatedAt=simulatedAt?0:Date.now()/1000;
@@ -867,7 +918,7 @@ function render(d){
   $('preview').hidden=!d.preview_url;
   $('preview').href=d.preview_url||'';
   const phase=simulatedAt&&!d.running?0:['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'].indexOf(status.phase);
-  document.body.classList.toggle('running',!!d.running&&!d.paused);
+  document.body.classList.toggle('running',(!!d.running||!!(d.backend==='demo'&&simulatedAt))&&!d.paused);
   if($('pipeline').dataset.phase!==String(phase)){
     $('pipeline').dataset.phase=phase;
     $('pipeline').innerHTML=['Builders','Merge & Git','Layer 1 Gate','Zone 2 Council'].map((label,i)=>
@@ -876,12 +927,13 @@ function render(d){
   renderRoles(d,status);
   const name=d.runs.active_workspace.title.replace(/^Shared Message Board\s*[-—:]?\s*/,'');
   $('foundryName').textContent=name||d.name;
+  renderSeparateBoxes(d);
   $('backendPill').textContent=d.backend==='demo'?'Demo':d.backend;
   if(d.worker_error && latest.worker_error!==d.worker_error)tell(d.worker_error);
   const gate=d.account_gate||{};
   let engine='HUD idle', engineCls='status';
   if(d.paused){engine='Paused';engineCls='status warn';}
-  else if(d.running){engine='Running';engineCls='status';}
+  else if(d.running||(d.backend==='demo'&&simulatedAt)){engine='Running';engineCls='status';}
   else if(!gate.demo && gate.ready){engine='Ready to run';engineCls='status';}
   else if(!gate.demo && gate.ready===false){engine='HUD idle';engineCls='status warn';}
   $('statusPill').textContent=engine;
@@ -892,13 +944,14 @@ function render(d){
   accountPill.className='status '+(gate.ready?'good':'warn');
   accountPill.title=tr(gate.detail||'');
   $('pauseBtn').textContent=d.paused?'Resume':'Pause';
+  $('pauseBtn').classList.toggle('is-paused',!!d.paused);
   const runs=d.runs.archived_runs, select=$('runSelect');
   const archives=document.documentElement.lang+JSON.stringify(runs.map(r=>r.name));
   if(select.dataset.archives!==archives){
     const previous=select.value;
     select.dataset.archives=archives;
     select.replaceChildren(...runs.slice().reverse().map(r=>new Option(r.name.replace(/^\d{8}_\d{6}_/,'').replaceAll('_',' ')+' ('+tr('archived')+')',r.name)));
-    if(!runs.length) select.add(new Option('No archived projects',''));
+    if(!runs.length) select.add(new Option('Select saved project...',''));
     if(runs.some(r=>r.name===previous))select.value=previous;
     select.disabled=!runs.length;
   }
@@ -1607,8 +1660,9 @@ const vi={
  'Separate boxes isolate project files and processes. They share AI account quotas.':'Mỗi hộp có tệp dự án và tiến trình riêng. Các hộp dùng chung hạn mức tài khoản AI.',
  'Stop, Archive & Switch Here':'Dừng, lưu và đổi tại đây','Keep Running & Open Separate Box':'Tiếp tục chạy và mở hộp riêng','Open Separate Box ↗':'Mở hộp riêng ↗',
  'Simulate Live':'Xem thử chạy sống','Stop simulation · Sample quota':'Dừng mô phỏng · Hạn mức mẫu',
- 'WORKING':'ĐANG CHẠY','IDLE':'NGHỈ','COOLDOWN':'ĐANG CHỜ',
- 'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','No archived projects':'Chưa có dự án lưu','Archived projects':'Dự án đã lưu',
+ 'WORKING':'ĐANG CHẠY','IDLE':'NGHỈ','COOLDOWN':'ĐANG CHỜ','429 · COOLDOWN':'429 · CHỜ HỒI',
+ 'Unbound':'Chưa gán','Stop separate box':'Đóng hộp riêng','Separate box stopped.':'Đã đóng hộp riêng.',
+ 'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','No archived projects':'Chưa có dự án lưu','Select saved project...':'Chọn dự án đã lưu...','Archived projects':'Dự án đã lưu',
  'Final Score':'Điểm tổng','Tools':'Công cụ','Builders':'Nhóm xây dựng','Merge & Git':'Hợp nhất & Git','Layer 1 Gate':'Kiểm tra tầng 1','Zone 2 Council':'Hội đồng vùng 2',
  'Action Needed':'Cần Bạn Hỗ Trợ','+ Attach Tool':'+ Gắn công cụ','Connect MCP':'Kết nối MCP',
  'Command Advisor':'Cố Vấn Điều Hành','AI reports':'Báo cáo AI','Read-only':'Chỉ đọc','Ask Advisor':'Hỏi cố vấn',
@@ -1668,7 +1722,7 @@ function tr(s){
 const originals=new WeakMap();
 function translateNode(node){
   const el=node.nodeType===3?node.parentElement:node;
-  if(!el||!el.closest||el.closest('script,style,code,pre,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub,#mcpCode,#modalTitle,#actionList,.tool b,.tool p,#chainBox,#arsenalDetail'))return;
+  if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub,#mcpCode,#modalTitle,#actionList,.tool b,.tool p,#chainBox,#arsenalDetail,.role-top b,#switchCurrent,#switchTarget,#separateBoxes small'))return;
   // Preserve profile paths even if they happen to match a translated word.
   if(node.nodeType===3 && el.closest('.slot-pill'))return;
   const saved=originals.get(node)||{};
