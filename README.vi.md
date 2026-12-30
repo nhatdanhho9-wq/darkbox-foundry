@@ -127,6 +127,12 @@ Máy chủ MCP tích hợp dùng JSON-RPC 2.0. Chọn cách kết nối phù h�
   2. Chọn **Kết nối AI (MCP)** để dùng trợ lý bên ngoài.
 - Cố vấn chạy ở chế độ chỉ đọc, trên máy chủ hoặc trong Docker theo thiết lập `judge_backend`. Bạn xem lại đề xuất rồi bấm **Gửi kế hoạch lên bảng nhóm** nếu muốn đăng lên `BOARD.md`.
 
+### Hạn mức còn lại trong 5 giờ và 7 ngày
+
+Foundry đọc dữ liệu ngay trên máy, không gọi mạng để hỏi hạn mức. Với Codex, mỗi hồ sơ có thư mục `$CODEX_HOME/sessions/` riêng. Với Antigravity, dùng tệp `quota_live.json` trong từng hồ sơ. Hai trường `h5_pct`, `week_pct` là phần trăm còn lại. Hai trường `h5_reset`, `week_reset` là thời điểm đặt lại tính theo giây Unix. Nếu đặt `FOUNDRY_AGY_QUOTA_FILE`, mọi tài khoản AGY trên cùng tiến trình sẽ đọc chung tệp đó.
+
+Khi thiếu dữ liệu, chẳng hạn khi phiên chỉ được lưu trong Docker hoặc máy từ xa, đồng hồ có thể hiện `--`. Nếu CLI báo hết hạn mức, tài khoản sẽ chờ theo thời gian CLI thông báo hoặc mặc định 5 giờ. Số lượt và thời gian chờ được đặt lại khi khởi động lại máy chủ hoặc thay danh sách thành viên.
+
 ### Cần Bạn Hỗ Trợ (Action Needed)
 Mục này chỉ xuất hiện phía trên bảng chung khi có việc cần xử lý, chẳng hạn như tài khoản chưa đăng nhập hoặc công cụ đang ngoại tuyến. Nhóm có thể ghi `ACTION_NEEDED:` kèm việc cụ thể lên bảng để báo cho bạn.
 

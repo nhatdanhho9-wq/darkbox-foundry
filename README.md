@@ -177,10 +177,16 @@ preview_url = ""             # optional live app URL (or workspace/PREVIEW_URL.t
 [[builders]]
 id = "Agent-Codex"
 adapter = "codex"
-profile_dirs = ["~/.darkbox-profiles/codex-slot-1", "~/.darkbox-profiles/codex-slot-2"]  # 5h cooldown failover
+profile_dirs = ["~/.darkbox-profiles/codex-slot-1", "~/.darkbox-profiles/codex-slot-2"]  # retry interval from CLI, 5h fallback
 model = "gpt-6.3-astra"
 reasoning_effort = "high"
 ```
+
+#### Reading local quota data
+
+The 5h and weekly gauges show **remaining** percentages from the active profile. Codex uses that profile as `CODEX_HOME` and writes `sessions/**/*.jsonl`. Foundry reads the latest matching token-count event. For Antigravity, put `quota_live.json` in each profile with `h5_pct`, `week_pct`, `h5_reset` and `week_reset` (Unix seconds). The optional `FOUNDRY_AGY_QUOTA_FILE` override applies to every AGY slot in the process.
+
+The reader makes no network requests. A missing local record, including sessions written only inside a container or remote VM, can leave a gauge unavailable. A rate-limited slot waits for the CLI's retry interval or five hours if none is reported. Turn counts and cooldowns live in the running server. They reset when you restart it or replace the roster.
 
 ### 2. Realtime Read-Only Command Advisor (`[advisor]`) & Remote VM (`backend = "ssh"`)
 ```toml
