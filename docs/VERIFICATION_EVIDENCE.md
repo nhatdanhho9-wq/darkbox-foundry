@@ -1,6 +1,23 @@
-# DarkBox Foundry 0.4.1 verification
+# DarkBox Foundry 0.4.2 verification
 
-## Round 008
+## Round 009 · Built-in MCP
+
+On Linux, the subprocess and live HUD checks passed with temporary workspaces. Reproduce them from the repository root with the following command. The optional evidence file contains the actual requests and response bodies, including the Base64 image. It records whether authorization was supplied and omits the credential.
+
+```sh
+FOUNDRY_MCP_EVIDENCE=/tmp/r009_v042_mcp_e2e.json python3 -m unittest discover -s tests -p test_mcp_server.py -v
+```
+
+| Transport | Observed result |
+| --- | --- |
+| `python3 -m darkbox_foundry.cli mcp --config …` | Exit 0. Initialization, 12 listed tools, live status, attach, capability refresh, config patch, screenshot and removal succeeded. Reading the TOML independently confirmed `max_rounds = 4`. |
+| HTTP bound to `127.0.0.1` | Initialization and ping returned 200. The initialized notification returned 202. An explicit token changed the unauthenticated result to 401. |
+| HTTP bound to `0.0.0.0`, client on the same VM | Missing and incorrect Bearer credentials each returned 401. The generated credential had file mode 0600 and returned 200. Restricted and traversing paths returned MCP tool errors. A synthetic OAuth marker was absent from account, config and workspace responses. |
+| All three paths | The `image/png` content block decoded byte-for-byte to the bundled Pulse PNG. |
+
+The lab transcript is in `/workspace/evidence/r009_v042_mcp_e2e.json`. These checks used a standard-library client and did not require a paid account or external MCP service.
+
+## Round 008 · 0.4.1 history
 
 Linux on lab-box passed compilation, the installer check and all 155 tests (0 skipped), including `tests/test_account_gate.py` (`roster_account_gate`, `agy --no-server` per-slot server isolation, and dual-slot failover auth-file verification) and HUD label regression checks. The repository scan with private IP detection returned zero hits.
 
@@ -11,7 +28,7 @@ Chromium tested a disposable demo at 1440×900 and 390×844. Both runs opened th
 | 1440×900 | [Browser check desktop](assets/switch-before-desktop.png) | HTTP 200 | [Pulse Monitor](assets/switch-after-desktop.png) | [Saved roles](assets/live-roles-desktop.png) |
 | 390×844 | [Browser check mobile](assets/switch-before-mobile.png) | HTTP 200 | [Pulse Monitor](assets/switch-after-mobile.png) | [Saved roles](assets/live-roles-mobile.png) |
 
-The demo test toggled an individual backup and verified that the login count changed and recovered. It checked `#accountPill` (`Demo only`), `#statusPill` (`HUD idle`), the role totals, the `No Co-Pilot` label and `15 px` commands. After scrolling, the [entire AGY card](assets/agy-mobile.png) and its builder control were within the mobile viewport with zero footer overlap. A separate local HUD saved and reloaded real TOML on both screens, preserving `[environment]` and four distinct Codex directories. The header separates the worker state (**HUD idle** / **Ready to run**) from account readiness (**Sign in** / **Accounts OK** / **Demo only**), and the local screenshots show amber **Sign in**, amber **HUD idle**, and `0/5 selected profiles with login`.
+The demo test toggled an individual backup and verified that the login count changed and recovered. It checked `#accountPill` (`Demo only`), `#statusPill` (`HUD idle`), the role totals, the `No Command Advisor` label and `15 px` commands. After scrolling, the [entire AGY card](assets/agy-mobile.png) and its builder control were within the mobile viewport with zero footer overlap. A separate local HUD saved and reloaded real TOML on both screens, preserving `[environment]` and four distinct Codex directories. The header separates the worker state (**HUD idle** / **Ready to run**) from account readiness (**Sign in** / **Accounts OK** / **Demo only**), and the local screenshots show amber **Sign in**, amber **HUD idle**, and `0/5 selected profiles with login`.
 
 The two-peer fixture served Alpha + Beta after a simulated quota error and scored 97.2.
 
@@ -29,14 +46,14 @@ Two distinct AGY OAuth homes on this VM completed one `run_with_failover` handof
 
 The unmodified `192b3ba` baseline ran 147 tests in 43.038s. With the role separation, AGY detection and trial prompt changes in `d6ca33a`, Linux with Python 3.12 and Docker reported `Ran 150 tests in 43.584s`, `OK`, zero skips. Compilation passed. The repository scan with `check_private_ips=True` returned `{'clean': True, 'hits': []}`.
 
-Chromium in a separate Docker network namespace reached the host at 1440×900 and 390×844. On a **local HUD with a disposable home**, both browsers selected Codex and AGY builders, a Codex judge and a Codex Co-Pilot, added a builder backup, clicked **Save Roles to foundry.toml** and reloaded. Both saves returned HTTP 200 and `saved_to_disk=true`. Independent TOML reads confirmed the environment section survived. The mobile header and footer occupied 15.4% of the dialog. Both sizes had zero horizontal overflow and all three per-slot role controls on one line.
+Chromium in a separate Docker network namespace reached the host at 1440×900 and 390×844. On a **local HUD with a disposable home**, both browsers selected Codex and AGY builders, a Codex judge and a Codex Command Advisor, added a builder backup, clicked **Save Roles to foundry.toml** and reloaded. Both saves returned HTTP 200 and `saved_to_disk=true`. Independent TOML reads confirmed the environment section survived. The mobile header and footer occupied 15.4% of the dialog. Both sizes had zero horizontal overflow and all three per-slot role controls on one line.
 
 | Saved Codex role | Directory under `~/.darkbox-profiles` | Offline Docker probe |
 | --- | --- | --- |
 | Builder | `codex-main` | `builder-1` |
 | Builder backup | `codex-slot-4` | `builder-2` |
 | Judge | `codex-slot-2` | `judge-1` |
-| Co-Pilot | `codex-slot-3` | `copilot-1` |
+| Command Advisor | `codex-slot-3` | `copilot-1` |
 
 [Desktop save](assets/live-roles-desktop.png) and [mobile save](assets/live-roles-mobile.png) show the reloaded configuration with empty login folders. Four offline containers ran a marker reader through the Codex command builder with a simulated first-slot quota error. Each ran as UID 10001 and saw only its expected marker in `/profile:ro`. The reviewer and advisor read the same marker in `/tmp/foundry-home`. These probes verify folder routing, not account identity.
 
@@ -64,11 +81,11 @@ if enclave:
     dcmd.extend(["--user", "10001:10001"])
 ```
 
-`describe_isolation()` reports the same choice: `oauth_mount` is `denied` unless egress is explicitly enabled. `tests/test_accounts_wizard.py` checks that a saved builder, judge, and Co-Pilot each receive only their own `HOME`, `CODEX_HOME`, and `/profile:ro` mount, including the failover slot.
+`describe_isolation()` reports the same choice: `oauth_mount` is `denied` unless egress is explicitly enabled. `tests/test_accounts_wizard.py` checks that a saved builder, judge, and Command Advisor each receive only their own `HOME`, `CODEX_HOME`, and `/profile:ro` mount, including the failover slot.
 
 In a separate **signed-in host** check, `codex login status` returned `Logged in using ChatGPT`. Chromium clicked Ask at 390×844 and displayed the 182-character Codex response (HTTP 200). A Council run on the Pulse sample passed Layer 1 at 100. Codex returned a valid negative verdict in 19.74s. AGY and Grok exited 1 without a login in that environment. The Council failed. This was an existing session, not a completed new device authorization. A later recheck on the default home of this VM did not reproduce that login: `codex login status` reported that the CLI was not logged in. The same recheck ran `Ran 150 tests in 43.455s`, `OK`, with zero skips, and `scan_secret_hygiene(check_private_ips=True)` returned `{"clean": true, "hits": []}`.
 
-A separate authenticated AGY run saved two builders, two judges and one Co-Pilot with no shared profiles. The Pomodoro preview rendered “25:00” and the host Co-Pilot returned HTTP 200. Layer 1 reported 2/2 builders and 100 points. The technical judge passed with 95 but the trialist cast no valid vote, so the round failed at 96.5. In a separate Pulse trial AGY returned a valid negative verdict (45) because the README omitted launch instructions. The live Codex device flow reached `awaiting_auth`. Its CLI emitted a ten-character code, which the HUD preserved verbatim.
+A separate authenticated AGY run saved two builders, two judges and one Command Advisor with no shared profiles. The Pomodoro preview rendered “25:00” and the host Command Advisor returned HTTP 200. Layer 1 reported 2/2 builders and 100 points. The technical judge passed with 95 but the trialist cast no valid vote, so the round failed at 96.5. In a separate Pulse trial AGY returned a valid negative verdict (45) because the README omitted launch instructions. The live Codex device flow reached `awaiting_auth`. Its CLI emitted a ten-character code, which the HUD preserved verbatim.
 
 The **demo** browser run exercised Device Login, Preview only, roster reload, Ask, Send Plan and Open Live App on both screens. Board history clearance was 22 px and 26 px with no overlap or browser errors. A separate local two-peer fixture served `Alpha + Beta` after the round and closed its preview port on shutdown. Native Windows 11 and signed-in multi-vendor release approval remain unverified.
 
@@ -126,7 +143,7 @@ and the build verifies the Node major.
 
 ## Browser acceptance
 
-Chromium reached the HUD through the VM LAN interface from a separate Docker network namespace. The demo labels 95.8 as Final Score and 94/100 as Council. Both viewports returned HTTP 200 for the document and live data. Both rendered the Ready dot as `rgb(34, 197, 94)`. Pause, Resume, project creation, Send & Run, asking the Co-Pilot, sending its plan to the board and switching back succeeded. The preview opened in another tab and showed 75% availability. The browser scrolled to the history control before measuring its distance from the last visible message.
+Chromium reached the HUD through the VM LAN interface from a separate Docker network namespace. The demo labels 95.8 as Final Score and 94/100 as Council. Both viewports returned HTTP 200 for the document and live data. Both rendered the Ready dot as `rgb(34, 197, 94)`. Pause, Resume, project creation, Send & Run, asking the Command Advisor, sending its plan to the board and switching back succeeded. The preview opened in another tab and showed 75% availability. The browser scrolled to the history control before measuring its distance from the last visible message.
 
 | Viewport | Horizontal overflow | Expanded overlap | Board clearance | Browser errors |
 |---|---:|---:|---:|---:|
@@ -135,14 +152,14 @@ Chromium reached the HUD through the VM LAN interface from a separate Docker net
 
 On a fresh local HUD, Chromium typed `Check both peers` with `page.keyboard.type` and clicked Send & Run. The POST to `/api/inject` returned HTTP 200. Alpha retried on slot 2. Alpha and Beta each wrote a file and a board entry. Verification exited 0. The same page displayed `Verified both peer files` and 97.2 from a deterministic reviewer. This fixture exercises the browser loop and slot failover, not a vendor Council.
 
-## Live authenticated Dual-Docker + Co-Pilot run
+## Live authenticated Dual-Docker + Command Advisor run
 
 A live full-round run executed real authenticated `agy` (`gemini-4-neon-low`, binary mounted read-only via `/arsenal/bin/agy:ro`) with both `backend = "docker"` and `judge_backend = "docker"` (`docker_network = "bridge"`, `allow_oauth_egress = true`, `arsenal_writable = false`):
 
 - **Zone 1 Builders (Docker):** `Agent-AGY-1` (`40.81s`, container `79d06728a886`) implemented `semver_util.py` and `Agent-AGY-2` (`43.48s`, container `5e6bd7dcb1b8`) implemented `test_semver_util.py` in parallel (`UID 10001`, `CapEff = 0000000000000000`, `/profile:ro`, `/arsenal:ro`).
 - **Zone 2 Layer 1 (`verify_cmd` in offline Docker):** `python3 -m unittest discover -v` ran inside a disposable `--network none --user 10001:10001 /workspace:ro` container (`backend: "docker"`, `exit_code: 0`, `Ran 4 tests ... OK`), `secret_hygiene_clean: true` (`100/100`).
 - **Zone 2 Layer 2 Judge (Docker `:ro`):** `Judge-AGY-Docker` (`--mode plan`, `20.67s`) audited `/workspace:ro`, `/arsenal:ro`, and `/profile:ro` (`workspace_untouched: true`) and returned `pass: true`, `score: 96/100`, `blockers: []`, resulting in `HYBRID_JUDGE_PASSED(score=97.2,round=1)` and `live_status.json` returning to `IDLE`.
-- **Live Read-Only Operator Co-Pilot (`advisor.advise()`):** Real authenticated `agy` ran inside a disposable empty `:ro` Docker mount (`16.49s`), summarizing the container IDs, `4/4` passing tests, and the judge's minor gap without mutating `/workspace`. Total end-to-end wall-clock duration (Dual-Docker round + Co-Pilot) was `84.88s`; sanitized evidence hygiene returned `{"clean": true, "hits": []}`.
+- **Live Read-Only Command Advisor (`advisor.advise()`):** Real authenticated `agy` ran inside a disposable empty `:ro` Docker mount (`16.49s`), summarizing the container IDs, `4/4` passing tests, and the judge's minor gap without mutating `/workspace`. Total end-to-end wall-clock duration (Dual-Docker round + Command Advisor) was `84.88s`; sanitized evidence hygiene returned `{"clean": true, "hits": []}`.
 - **Scope note:** This live Dual-Docker run exercised one authenticated vendor (`agy`); multi-vendor live Council runs (`codex` + `claude`/`agy` + `grok`) require signed-in accounts for each vendor on the operator host. The earlier v0.3.0 authenticated `2x agy` Zone 1 Docker + Host Zone 2 run recorded `53.78 + 60.09 + 29.86 = 143.73s` cumulative agent time (~`90s` wall-clock with parallel builders).
 
 The live SemVer score happens to match the deterministic browser fixture.
