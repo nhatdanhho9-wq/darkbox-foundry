@@ -31,6 +31,7 @@ import zipfile
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from .live import tracked
+from .settings import report_name
 from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec, ExecResult, run_agent_local, run_with_failover
 
 SECRET_PATTERNS = (
@@ -495,9 +496,11 @@ def build_judge_prompt(
     board_tail: str,
     readme_excerpt: str = "",
     shots: Sequence[str] = (),
+    report_language: str = "en",
 ) -> str:
     """Build the Zone 2 Judge prompt, with dedicated Blind End-User Trialist rubric when configured."""
     schema_hint = (
+        f"Write summaries, strengths and blockers in {report_name(report_language)}. Keep JSON keys unchanged. "
         'Return ONLY one valid JSON object: '
         '{"pass": true/false, "score": 0-100, "blockers": ["..."], "strengths": ["..."], "summary": "concise verdict"}'
     )
@@ -688,6 +691,7 @@ def run_hybrid_judge(
     executor: Callable[..., ExecResult] = run_agent_local,
     builder_results: Optional[Sequence[Dict[str, Any]]] = None,
     demo: bool = False,
+    report_language: str = "en",
     backend: str = "local",
     judge_backend: str = "host",
     docker_image: str = "darkbox-foundry-sandbox:latest",
@@ -818,7 +822,7 @@ def run_hybrid_judge(
             cap_map_excerpt="" if trial_role else cap_map_excerpt,
             board_tail="" if trial_role else board_tail,
             readme_excerpt=readme_excerpt,
-            shots=prompt_shots,
+            shots=prompt_shots, report_language=report_language,
         )
         extra = {}
         if enclave:

@@ -6,7 +6,7 @@ Provides:
   - Safe 1-click `$HOME` OAuth import via `seed_profiles_from_home` (never `~/.ssh` or `~/.aws`).
   - Managed `codex login --device-auth` launcher capturing verification URL + one-time code
     for browser display and polling until authenticated.
-  - Surgical stdlib-only TOML role updates (`[[builders]]`, `[[judges]]`, `[copilot]`) that
+  - Surgical stdlib-only TOML role updates (`[[builders]]`, `[[judges]]`, `[advisor]`) that
     preserve `[foundry]`, `[environment]`, `[[tools]]`, `[ssh]`, and comments verbatim.
 """
 from __future__ import annotations
@@ -457,7 +457,7 @@ def roster_account_gate(
     """Separate "the HUD is up" from "the roster can run".
 
     Demo never reports ready. A live roster is ready only when every builder,
-    judge, and Co-Pilot has at least one profile directory with a login file.
+    judge, and Command Advisor has at least one profile directory with a login file.
     """
     if (backend or "").strip().lower() == "demo":
         return {
@@ -713,6 +713,7 @@ def collect_accounts_state(
         "config_path": "" if is_demo or not config_path else config_path.name,
         "can_save_file": bool(config_path) and not is_demo,
         "copilot_adapter": copilot_ad,
+        "advisor_adapter": copilot_ad,
         "vendors": vendors_out,
         "slot_validation": slot_check,
         "device_sessions": sessions,
@@ -734,7 +735,7 @@ def _format_role_sections(
 ) -> str:
     lines: List[str] = []
     if copilot and copilot.get("adapter"):
-        lines.append("[copilot]")
+        lines.append("[advisor]")
         lines.append(f'adapter = {_toml_str(str(copilot["adapter"]))}')
         cp_dirs = list(copilot.get("profile_dirs") or ([copilot["profile_dir"]] if copilot.get("profile_dir") else []))
         if len(cp_dirs) > 1:
@@ -798,7 +799,7 @@ def _section_root_name(header_token: str) -> str:
 
 
 def strip_role_sections(toml_text: str) -> str:
-    """Remove `[copilot]`, `[[builders]]`, and `[[judges]]` blocks while preserving all other TOML."""
+    """Remove `[advisor]`, `[[builders]]`, and `[[judges]]` blocks while preserving all other TOML."""
     if not toml_text.strip():
         return ""
     kept: List[str] = []
@@ -814,7 +815,7 @@ def strip_role_sections(toml_text: str) -> str:
         m = _TABLE_HEADER_RE.match(line)
         if m:
             root = _section_root_name(m.group(1))
-            skipping = root in {"builders", "judges", "copilot"}
+            skipping = root in {"builders", "judges", "copilot", "advisor"}
             if not skipping:
                 kept.append(line)
             continue
@@ -836,7 +837,7 @@ def update_foundry_toml_roles(
     judges: Sequence[AgentSpec],
     copilot: Optional[Mapping[str, Any]],
 ) -> str:
-    """Return a valid TOML document updating only `[copilot]`, `[[builders]]`, and `[[judges]]`."""
+    """Return a valid TOML document updating only `[advisor]`, `[[builders]]`, and `[[judges]]`."""
     if existing_toml.strip():
         tomllib.loads(existing_toml)
     preserved = strip_role_sections(existing_toml)
@@ -869,8 +870,8 @@ def build_roles_from_payload(
     custom_builders = [s for s in existing_builders if s.adapter.strip().lower() not in SUPPORTED_ADAPTERS]
     custom_judges = [s for s in existing_judges if s.adapter.strip().lower() not in SUPPORTED_ADAPTERS]
 
-    has_explicit_copilot = "copilot_adapter" in payload
-    explicit_copilot = payload.get("copilot_adapter")
+    has_explicit_copilot = "copilot_adapter" in payload or "advisor_adapter" in payload
+    explicit_copilot = payload.get("advisor_adapter", payload.get("copilot_adapter"))
     copilot_adapter = str(explicit_copilot).strip().lower() if isinstance(explicit_copilot, str) else ""
 
     new_builders: List[AgentSpec] = []
@@ -923,11 +924,13 @@ def build_roles_from_payload(
         roles = entry.get("roles") if isinstance(entry.get("roles"), Mapping) else entry
         is_builder = bool(roles.get("builder"))
         is_judge = bool(roles.get("judge"))
-        is_copilot = (copilot_adapter == ad) if has_explicit_copilot else bool(roles.get("copilot"))
+        is_copilot = (copilot_adapter == ad) if has_explicit_copilot else bool(roles.get("advisor", roles.get("copilot")))
 
         # Older clients send one common pool. The wizard can narrow each role
         # independently, retaining the failover order for that role.
         pools = entry.get("role_profiles")
+        if isinstance(pools, Mapping) and "advisor" in pools:
+            pools = {**pools, "copilot": pools["advisor"]}
 
         def selected(role: str) -> List[str]:
             if pools is None:
@@ -968,9 +971,9 @@ def build_roles_from_payload(
             )
         if is_copilot:
             if ad not in COPILOT_ADAPTERS:
-                raise ValueError(f"Adapter {ad!r} is not supported for Operator Co-Pilot.")
+                raise ValueError(f"Adapter {ad!r} is not supported for Command Advisor.")
             if copilot_cfg is not None:
-                raise ValueError("Select at most one Operator Co-Pilot adapter.")
+                raise ValueError("Select at most one Command Advisor adapter.")
             copilot_cfg = {
                 "adapter": ad,
                 "profile_dirs": selected("copilot"),
@@ -992,7 +995,7 @@ def build_roles_from_payload(
             new_judges.extend(assign_peers("judge", existing_judges))
 
     if copilot_adapter and copilot_adapter not in COPILOT_ADAPTERS:
-        raise ValueError(f"Adapter {copilot_adapter!r} is not supported for Operator Co-Pilot.")
+        raise ValueError(f"Adapter {copilot_adapter!r} is not supported for Command Advisor.")
 
     new_builders.extend(custom_builders)
     new_judges.extend(custom_judges)
@@ -1002,7 +1005,7 @@ def build_roles_from_payload(
                 reserve_profile(path, role)
     if copilot_cfg:
         for path in copilot_cfg["profile_dirs"]:
-            reserve_profile(path, "Co-Pilot")
+            reserve_profile(path, "Command Advisor")
     return new_builders, new_judges, copilot_cfg
 
 

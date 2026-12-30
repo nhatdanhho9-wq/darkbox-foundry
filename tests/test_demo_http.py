@@ -38,7 +38,7 @@ class DemoHTTP(unittest.TestCase):
         self.api("inject", {"message": "Review empty windows"})
         before = self.api()
         data = self.api("copilot", {"message": "Which tests?"})
-        self.assertIn("Demo Co-Pilot", data["label"])
+        self.assertIn("Demo Command Advisor", data["label"])
         for part in ("Review empty windows", "95.8", "None"):
             self.assertIn(part, data["reply"])
         self.assertEqual(before["board_md"], self.api()["board_md"])

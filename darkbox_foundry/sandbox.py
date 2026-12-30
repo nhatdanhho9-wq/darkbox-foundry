@@ -16,6 +16,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from .live import tracked
+from .settings import report_name
 from .adapters import AgentSpec, ExecResult, run_agent_local, run_with_failover
 from .capabilities import (
     EnvironmentConfig,
@@ -40,6 +41,7 @@ def build_peer_prompt(
     board_tail: str,
     *,
     mission_text: str = "",
+    report_language: str = "en",
     arsenal_dir: pathlib.Path,
     timeout_sec: int = 900,
     capability_summary: str = "",
@@ -61,6 +63,7 @@ def build_peer_prompt(
         f"- `$EVO_ARSENAL/lib/` (in `$PYTHONPATH`): reusable libraries\n"
         f"- `$EVO_ARSENAL/skills/<name>/SKILL.md`: reusable skills (auto-synced to all agents after every round)\n\n"
         f"COORDINATION & ANTI-TUNNEL-VISION:\n"
+        f"- Write reports in {report_name(report_language)}. Keep machine-readable markers unchanged.\n"
         f"- Write your concise round update (8-18 lines) to `{inbox_rel}`. Do NOT edit `BOARD.md` directly.\n"
         f"- Do NOT stay locked on one narrow sub-module for >2 consecutive rounds once tests pass; rotate to cross-audit peer code or fix any failing `[HOST GATE VERDICT]` item.\n"
         f"- Emit `STATUS: MISSION_COMPLETE` ONLY when all deliverables are built and verified with real tests (zero stubs).\n"
@@ -81,6 +84,7 @@ def run_foundry_loop(
     rules_file: Optional[pathlib.Path] = None,
     skills_dir: Optional[pathlib.Path] = None,
     mission_text: str = "",
+    report_language: str = "en",
     verify_cmd: Optional[Sequence[str]] = None,
     new_run: bool = False,
     archive_label: str = "prev_run",
@@ -166,7 +170,7 @@ def run_foundry_loop(
                 time.sleep(idx * stagger_sec)
             prompt = build_peer_prompt(
                 spec.id, rnd, len(builders), board_tail,
-                mission_text=mission_text,
+                mission_text=mission_text, report_language=report_language,
                 arsenal_dir=round_cfg.remote_arsenal if remote else arsenal_dir,
                 timeout_sec=round_timeout_sec,
                 capability_summary=cap_summary,
@@ -225,7 +229,7 @@ def run_foundry_loop(
             judges,
             verify_cmd=verify_cmd,
             pass_threshold=pass_threshold,
-            mode=jmode,
+            mode=jmode, report_language=report_language,
             arsenal_dir=arsenal_dir,
             profile_dirs=builder_profiles,
             executor=executor,

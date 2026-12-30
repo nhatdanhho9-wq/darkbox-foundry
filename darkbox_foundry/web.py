@@ -1,6 +1,9 @@
 """Live HUD server with workspace, Council, project controls and host tool telemetry."""
 from __future__ import annotations
 
+import dataclasses
+import hmac
+import ipaddress
 import json
 import mimetypes
 import pathlib
@@ -15,10 +18,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from .adapters import AgentSpec, ExecResult, describe_isolation, run_agent_local
 from .capabilities import EnvironmentConfig, ToolSpec, discover_capabilities, write_capability_map
+from .capabilities import parse_environment_config, parse_tool_specs
 from .doctor import seed_profiles_from_home, validate_cli_slots
 from .hud import HUD_HTML
 from .preview import Preview
-from . import accounts, advisor, live
+from . import accounts, advisor as advisor_api, live, settings
 from .sandbox import run_foundry_loop
 from .ssh_backend import SSHConfig
 from .workspace import ensure_arsenal, init_workspace, inject_board_note, list_runs, switch_run
@@ -142,15 +146,34 @@ def create_hud_server(
     preview_url: str = "",
     preview_cmd: Optional[Sequence[str]] = None,
     copilot: Optional[dict] = None,
+    advisor: Optional[dict] = None,
+    advisor_config: Optional[dict] = None,
+    ui_language: str = "en",
+    report_language: str = "en",
+    max_rounds: int = 3,
+    consensus_quorum: int = 2,
+    round_timeout_sec: int = 900,
+    mcp_token: Optional[str] = None,
     external_running: Optional[threading.Event] = None,
     executor: Callable[..., ExecResult] = run_agent_local,
 ) -> ThreadingHTTPServer:
+    from .mcp_server import MCPServer, resolve_token
+
     ops_room_dir.mkdir(parents=True, exist_ok=True)
+    if advisor_config is not None:
+        advisor = advisor_config
+    if advisor is not None:
+        copilot = advisor
+    env_config = parse_environment_config(env_config)
+    tools = parse_tool_specs(tools)
+    languages = {"ui_language": settings.language(ui_language), "report_language": settings.language(report_language)}
+    tuning = dict(max_rounds=max_rounds, consensus_quorum=consensus_quorum,
+                  round_timeout_sec=round_timeout_sec, pass_threshold=pass_threshold)
     pause_file = ops_room_dir / "PAUSE_FOUNDRY"
     builders_list: List[AgentSpec] = list(builders)
     judges_list: List[AgentSpec] = list(judges)
     copilot_cfg: Optional[dict] = dict(copilot) if copilot else None
-    pilot = advisor.configure(copilot_cfg)
+    pilot = advisor_api.configure(copilot_cfg)
     pilot_lock = threading.Lock()
     # Serialize CLI turns separately. State polling and role edits need the roster lock.
     advice_lock = threading.Lock()
@@ -170,10 +193,14 @@ def create_hud_server(
             ops_room_dir=ops_room_dir, builders=cur_builders, judges=cur_judges,
         )
         data["live_status"] = live.snapshot(ops_room_dir)
+        data["stop_reason"] = (worker_state.get("last_result") or {}).get("stop_reason", "")
         data["judge_backend"] = judge_backend
         with pilot_lock:
             cur_pilot = pilot
-        data["copilot"] = advisor.DEMO_LABEL if backend == "demo" else (cur_pilot.adapter if cur_pilot else "")
+        data["copilot"] = advisor_api.DEMO_LABEL if backend == "demo" else (cur_pilot.adapter if cur_pilot else "")
+        data["advisor"] = cur_pilot.adapter if cur_pilot else ""
+        data.update(languages)
+        data["mcp_token_required"] = bool(mcp.token)
         data["account_gate"] = accounts.roster_account_gate(
             backend=backend,
             builders=cur_builders,
@@ -204,6 +231,16 @@ def create_hud_server(
         )
 
     worker_lock = threading.RLock()
+
+    def apply_settings(patch):
+        with worker_lock:
+            for key in languages.keys() & patch.keys():
+                languages[key] = settings.language(patch[key])
+            for key in tuning.keys() & patch.keys():
+                tuning[key] = int(patch[key])
+
+    mcp = MCPServer(workspace_dir, ops_room_dir, config_path, lambda: server.server_address,
+                    resolve_token(host, ops_room_dir, mcp_token), apply_settings)
     preview = Preview(workspace_dir, preview_cmd if backend == "local" else None)
     closed = False
     capability_lock = threading.Lock()
@@ -224,6 +261,7 @@ def create_hud_server(
 
     def _move_verdicts(archived_to: str, restore: str = "") -> None:
         # Keep Council results in Zone 2 when switching projects.
+        worker_state["last_result"] = None
         (ops_room_dir / "live_status.json").unlink(missing_ok=True)
         archive = ops_room_dir / "project_verdicts"
         active = ops_room_dir / "verdicts"
@@ -256,8 +294,12 @@ def create_hud_server(
             if _running():
                 return True
             run_builders = list(builders_list)
+            run_language = languages["report_language"]
+            limits = dict(tuning)
+            limits["max_rounds"] = max(1, min(int(extra_rounds or tuning["max_rounds"]), 12))
             run_judges = list(judges_list)
             preview.stop()
+            worker_state["last_result"] = None
             worker_state["running"] = True
             worker_state["error"] = ""
         if pause_file.exists():
@@ -265,7 +307,12 @@ def create_hud_server(
 
         def _bg() -> None:
             try:
+                mission = workspace_dir / "MISSION.md"
+                brief = ""
+                if mission.is_file() and not mission.is_symlink() and mission.stat().st_size <= 1_000_000:
+                    brief = mission.read_text(encoding="utf-8", errors="replace")
                 res = run_foundry_loop(
+                    mission_text=brief, report_language=run_language, **limits,
                     workspace_dir=workspace_dir,
                     runs_archive_dir=runs_archive_dir,
                     arsenal_dir=arsenal_dir,
@@ -274,8 +321,7 @@ def create_hud_server(
                     judges=run_judges,
                     rules_file=rules_file,
                     skills_dir=skills_dir,
-                    judge_backend=judge_backend, verify_cmd=verify_cmd, pass_threshold=pass_threshold,
-                    max_rounds=max(1, min(int(extra_rounds or 3), 12)),
+                    judge_backend=judge_backend, verify_cmd=verify_cmd,
                     backend=backend,
                     docker_image=docker_image,
                     docker_network=docker_network,
@@ -323,7 +369,7 @@ def create_hud_server(
             if parsed.path == "/api/live":
                 data = state()
                 sample = backend == "demo" and "pulse.png" in data["screenshots"]
-                data["preview_url"] = "/demo/pulse" if sample else advisor.preview(
+                data["preview_url"] = "/demo/pulse" if sample else advisor_api.preview(
                     workspace_dir, preview_url, env_config, self.server.server_port)
                 with worker_lock:
                     if preview.command and not preview.running():
@@ -349,12 +395,20 @@ def create_hud_server(
                         "arsenal_binaries": "Files in arsenal_dir/bin ($EVO_ARSENAL/bin). Independent of the toolchain count.",
                     },
                     "toolchains": [{"name": c["name"], "status": c["status"]} for c in caps["toolchains"]],
-                    "tools": [{k: t[k] for k in ("name", "kind", "description", "status", "latency_ms")}
+                    "tools": [{k: t.get(k, "") for k in ("name", "kind", "description", "usage_hint", "status", "latency_ms")}
                               for t in caps["tools"]],
                     "environment": {"gpu": caps["environment"]["gpu"]},
                     "arsenal": data["arsenal"],
                 }
                 data["tools"] = data["capabilities"]["tools"]
+                alerts = re.findall(r"(?im)^[ \t>*#-]*ACTION_NEEDED:[ \t]*(.+)$", data["board_md"])
+                if backend != "demo" and not data["account_gate"]["ready"]:
+                    alerts.append("Đăng nhập trước khi chạy." if languages["ui_language"] == "vi"
+                                  else "Sign in before starting a round.")
+                for tool in data["tools"]:
+                    if tool["status"] == "offline":
+                        alerts.append(tool["name"] + (" chưa kết nối" if languages["ui_language"] == "vi" else " offline"))
+                data["action_needed"] = list(dict.fromkeys(alerts))[-12:]
                 self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if parsed.path == "/api/accounts":
@@ -392,8 +446,67 @@ def create_hud_server(
                 return
             self._send(404, b"not found", "text/plain")
 
+        def _trusted_operator(self):
+            # A forwarded Host or a DNS rebinding request must not disclose the token.
+            try:
+                hostname = urllib.parse.urlsplit("//" + self.headers.get("Host", "")).hostname
+            except ValueError:
+                return False
+            if ipaddress.ip_address(self.client_address[0]).is_loopback and hostname in {
+                "localhost", "127.0.0.1", "::1"
+            }:
+                return True
+            supplied = self.headers.get("Authorization", "").encode()
+            return bool(mcp.token and hmac.compare_digest(supplied, ("Bearer " + mcp.token).encode()))
+
+        def _handle_settings(self, path, body):
+            nonlocal tools, env_config
+            persistent = backend != "demo" and config_path is not None
+            if path == "/api/settings/language":
+                patch = {k: settings.language(body[k]) for k in languages if k in body}
+                if not patch and "language" in body:
+                    patch = dict.fromkeys(languages, settings.language(body["language"]))
+                if not patch:
+                    raise ValueError("Choose ui_language or report_language.")
+                if persistent:
+                    text = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
+                    accounts.write_toml_atomic(config_path, settings.patch_table(text, "foundry", patch))
+                apply_settings(patch)
+                return dict(ok=True, saved_to_disk=persistent, **languages)
+            if (workspace_dir / "CAPABILITY_MAP.md").is_symlink():
+                raise ValueError("Expected a regular capability map.")
+            if path != "/api/capabilities/refresh":
+                if _running():
+                    raise ValueError("Wait for the current run to finish before changing tools.")
+                name, spec, overrides = settings.tool_request(body, remove=path.endswith("/remove"))
+                updated = [t for t in tools if t.name != name]
+                if spec:
+                    updated.append(spec)
+                elif len(updated) == len(tools):
+                    raise ValueError("Unknown tool.")
+                for mount in overrides.get("extra_mounts", []):
+                    base = (config_dir or pathlib.Path.cwd()).resolve()
+                    source = (base / mount.split(":", 1)[0]).resolve()
+                    if not source.is_relative_to(base) or source == base:
+                        raise ValueError("Only read-only project subdirectories can be mounted.")
+                if persistent:
+                    text = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
+                    text = settings.patch_tool(text, name, spec)
+                    if overrides:
+                        text = settings.patch_table(text, "environment", overrides)
+                    accounts.write_toml_atomic(config_path, text)
+                with capability_lock:
+                    tools = updated
+                    env_config = dataclasses.replace(env_config, **overrides)
+            caps = _capabilities(refresh=True)
+            write_capability_map(workspace_dir, caps)
+            return dict(ok=True, tools_online=caps["tools_online"], tools_total=caps["tools_total"],
+                        saved_to_disk=persistent and path != "/api/capabilities/refresh")
+
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/mcp":
+                return mcp.http(self)
             origin = self.headers.get("Origin")
             if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
                 self._send(403, b'{"ok":false,"error":"origin_mismatch"}', "application/json")
@@ -405,11 +518,33 @@ def create_hud_server(
                 body = json.loads(self.rfile.read(n) or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError
-                rounds = int(body.get("extra_rounds") or 3)
+                rounds = int(body.get("extra_rounds") or tuning["max_rounds"])
             except (ValueError, TypeError, OverflowError):
                 self._send(400, b'{"ok":false,"error":"invalid_request"}', "application/json")
                 return
-            if parsed.path == "/api/copilot":
+            if parsed.path == "/api/mcp/token":
+                if not self._trusted_operator():
+                    self._send(401, b'{"ok":false,"error":"Open this HUD locally to reveal the token."}', "application/json")
+                    return
+                self._send(200, json.dumps(dict(ok=True, token=mcp.token or "")).encode(), "application/json")
+                return
+            if parsed.path in {"/api/settings/language", "/api/tools/add", "/api/tools/remove",
+                               "/api/capabilities/refresh"}:
+                if backend != "demo" and parsed.path.startswith("/api/tools/") and not self._trusted_operator():
+                    self._send(401, b'{"ok":false,"error":"Local access or a valid Bearer token required."}', "application/json")
+                    return
+                try:
+                    with worker_lock:
+                        result = self._handle_settings(parsed.path, body)
+                except (ValueError, TypeError) as exc:
+                    self._send(400, json.dumps(dict(ok=False, error=str(exc))).encode(), "application/json")
+                    return
+                except OSError:
+                    self._send(500, b'{"ok":false,"error":"Unable to save settings or capability map."}', "application/json")
+                    return
+                self._send(200, json.dumps(result).encode(), "application/json")
+                return
+            if parsed.path in ("/api/advisor", "/api/copilot"):
                 message = body.get("message") or body.get("question")
                 if not isinstance(message, str) or not 0 < len(message.strip()) <= 3000:
                     self._send(400, b'{"ok":false,"error":"Enter 1 to 3000 characters."}', "application/json")
@@ -417,7 +552,7 @@ def create_hud_server(
                 with pilot_lock:
                     cur_pilot = pilot
                 if not cur_pilot and backend != "demo":
-                    self._send(409, b'{"ok":false,"error":"Configure [copilot] first."}', "application/json")
+                    self._send(409, b'{"ok":false,"error":"Assign a Command Advisor in Accounts & Roles or connect an AI via MCP."}', "application/json")
                     return
                 try:
                     with advice_lock:
@@ -425,17 +560,17 @@ def create_hud_server(
                         if backend != "demo":
                             context["copilot"] = cur_pilot.adapter
                         context["judge_backend"] = judge_backend
-                        reply = advisor.advise(
+                        reply = advisor_api.advise(
                             message.strip(), context, workspace_dir, cur_pilot,
                             docker_image, docker_network, arsenal_dir=arsenal_dir,
-                            judge_backend=judge_backend,
+                            judge_backend=judge_backend, report_language=languages["report_language"],
                             allow_oauth_egress=allow_oauth_egress,
                         )
                     payload = dict(ok=True, reply=reply, label=context["copilot"])
                     self._send(200, json.dumps(payload).encode(), "application/json")
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                     hint = (
-                        "Co-Pilot CLI failed in host mode. Check the CLI login, binary on PATH, and network."
+                        "Command Advisor CLI failed in host mode. Check the CLI login, binary on PATH, and network."
                         if judge_backend == "host"
                         else "Check the Docker image, CLI login and network."
                     )
@@ -611,7 +746,7 @@ def create_hud_server(
                         profiles_root=dev_mgr.profiles_root,
                         home_dir=dev_mgr.home_dir,
                     )
-                    new_pilot = advisor.configure(new_copilot)
+                    new_pilot = advisor_api.configure(new_copilot)
                 except ValueError as exc:
                     self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
                     return
@@ -747,6 +882,7 @@ def create_hud_server(
             super().server_close()
 
     server = HudServer((host, port), HudHandler)
+    server.mcp = mcp
     if not _running():
         preview.start()
     return server

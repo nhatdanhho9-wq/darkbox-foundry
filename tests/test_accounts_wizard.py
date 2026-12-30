@@ -176,7 +176,7 @@ class AccountsWizard(unittest.TestCase):
         self.assertEqual(parsed["ssh"]["remote_workspace"], "/workspace")
         self.assertEqual({row["id"] for row in parsed["builders"]}, {"Agent-Codex", "Agent-Claude"})
         self.assertEqual(parsed["builders"][0]["profile_dirs"][1], "~/.darkbox-profiles/codex-slot-2")
-        self.assertEqual(parsed["copilot"]["adapter"], "agy")
+        self.assertEqual(parsed["advisor"]["adapter"], "agy")
         self.assertEqual(parsed["judges"][0]["focus"], "blind_user_trial")
         self.assertNotIn(".ssh", self.cfg.read_text(encoding="utf-8"))
 
@@ -217,8 +217,8 @@ class AccountsWizard(unittest.TestCase):
         self.assertEqual(parsed["builders"][1]["profile_dir"], "~/second")
         self.assertEqual(parsed["judges"], [{"id": "Trial", "adapter": "codex", "model": "review",
                                              "profile_dir": "~/trial", "focus": "blind_user_trial"}])
-        self.assertEqual(parsed["copilot"]["model"], "chat")
-        self.assertEqual(parsed["copilot"]["profile_dirs"], ["~/pilot", "~/pilot-backup"])
+        self.assertEqual(parsed["advisor"]["model"], "chat")
+        self.assertEqual(parsed["advisor"]["profile_dirs"], ["~/pilot", "~/pilot-backup"])
         self.assertEqual(saved["slot_validation"]["builder_slots"], 2)
         original = self.cfg.read_bytes()
         code, state = self.call(base, "/api/accounts")
@@ -242,7 +242,7 @@ class AccountsWizard(unittest.TestCase):
             "copilot_adapter": "codex", "vendors": [{"adapter": "codex", "builder": True}],
         })
         self.assertEqual(code, 400, result)
-        self.assertIn("Co-Pilot", result["error"])
+        self.assertIn("Command Advisor", result["error"])
         self.assertEqual(original, self.cfg.read_bytes())
 
     def test_saved_pools_select_only_their_own_host_and_docker_slots(self):
@@ -262,7 +262,7 @@ class AccountsWizard(unittest.TestCase):
         self.assertEqual(code, 200, saved)
         parsed = tomllib.loads(self.cfg.read_text(encoding="utf-8"))
         specs = {"builder": _parse_specs(parsed["builders"])[0], "judge": _parse_specs(parsed["judges"])[0],
-                 "copilot": advisor.configure(parsed["copilot"])}
+                 "copilot": advisor.configure(parsed["advisor"])}
         for role, spec in specs.items():
             seen = []
 
@@ -406,13 +406,13 @@ class AccountsWizard(unittest.TestCase):
 
         def fake_exec(spec, prompt, cwd, **kwargs):
             seen.append((spec.adapter, kwargs.get("judge_backend")))
-            return ExecResult(True, 0, "Host Co-Pilot hot-reloaded cleanly.", "", 0.02, False, [])
+            return ExecResult(True, 0, "Host Command Advisor hot-reloaded cleanly.", "", 0.02, False, [])
 
         with patch.object(advisor, "run_agent_local", fake_exec):
             code, cp = self.call(base, "/api/copilot", {"message": "Verify hot reload"})
         self.assertEqual(code, 200, cp)
         self.assertEqual(cp["label"], "codex")
-        self.assertEqual(cp["reply"], "Host Co-Pilot hot-reloaded cleanly.")
+        self.assertEqual(cp["reply"], "Host Command Advisor hot-reloaded cleanly.")
         self.assertEqual(seen, [("codex", "host")])
 
     def test_hud_distinguishes_idle_status_from_login_counts_and_keeps_mobile_modal_labels(self):
@@ -422,7 +422,7 @@ class AccountsWizard(unittest.TestCase):
         self.assertIn('id="accountPill"', html)
         self.assertIn('id="profileStatus"', html)
         self.assertIn("selected profiles with login", html)
-        self.assertIn("No Co-Pilot</label>", html)
+        self.assertIn("No Advisor</label>", html)
         self.assertNotIn('<span class="short-role">None</span>', html)
         self.assertIn(".acc-cmd,.acc-cmd code{font-size:15px", html)
         self.assertIn("CLI ${idx+1} of ${d.vendors.length}", html)

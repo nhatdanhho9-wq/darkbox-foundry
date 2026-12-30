@@ -1,4 +1,4 @@
-"""End-to-end v0.4.1 cross-audit regression tests (device-code parsing, example TOML round-trip, mixed Council boundaries)."""
+"""End-to-end v0.4.2 cross-audit regression tests (device-code parsing, example TOML round-trip, mixed Council boundaries)."""
 from __future__ import annotations
 
 import json
@@ -66,7 +66,7 @@ class TestV041AuditRegressions(unittest.TestCase):
         self.assertEqual({t["name"] for t in parsed["tools"]}, {"python-runtime", "playwright-e2e"})
         self.assertEqual(len(parsed["builders"]), 2)
         self.assertEqual(len(parsed["builders"][0]["profile_dirs"]), 2)
-        self.assertEqual(parsed["copilot"]["adapter"], "agy")
+        self.assertEqual(parsed["advisor"]["adapter"], "agy")
         self.assertEqual(parsed["judges"][1]["focus"], "blind_user_trial")
 
     def test_mixed_council_isolates_blind_trial_while_rc42_still_fails_closed(self) -> None:
@@ -133,7 +133,7 @@ class TestV041AuditRegressions(unittest.TestCase):
             self.assertTrue(blocked["layer1"]["checks"]["profile_staging_refused"])
             self.assertEqual(blocked["layer2"]["reason"], "layer1_failed")
 
-    def test_mcp_and_bridge_pack_merges_and_installers_match_v041(self) -> None:
+    def test_mcp_and_bridge_pack_merges_and_installers_match_v042(self) -> None:
         from darkbox_foundry.cli import load_config
 
         merged = load_config(REPO_ROOT / "foundry.example.toml", extra_packs=["packs/mcp-and-bridge.toml"])
@@ -146,7 +146,7 @@ class TestV041AuditRegressions(unittest.TestCase):
 
         for fname in ("install.sh", "install.ps1", "Dockerfile.sandbox"):
             txt = (REPO_ROOT / fname).read_text(encoding="utf-8")
-            self.assertIn("v0.4.1", txt, f"{fname} should carry v0.4.1 release header")
+            self.assertIn("v0.4.2", txt, f"{fname} should carry v0.4.2 release header")
 
     def test_hud_exposes_accounts_wizard_endpoints_and_labels(self) -> None:
         from darkbox_foundry.hud import HUD_HTML
@@ -169,7 +169,7 @@ class TestV041AuditRegressions(unittest.TestCase):
             'id="accountPill"',
             'id="profileStatus"',
             "selected profiles with login",
-            "No Co-Pilot",
+            "No Advisor",
             ".acc-cmd,.acc-cmd code{font-size:15px",
             'data-position="CLI ',
         ):
