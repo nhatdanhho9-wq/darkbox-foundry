@@ -1,14 +1,14 @@
-# DarkBox Foundry 0.4.0
+# DarkBox Foundry 0.4.1
 
 ## Current release
 
-The Python 3.11+ package uses the standard library at runtime. The CLI accepts TOML configuration, requires two builder slots by default, and supports local, Docker and SSH execution. The four packs under `packs/` add environments and tool probes. The board, workspace, archive, Arsenal and independent verdicts are separate directories.
+The Python 3.11+ package uses the standard library at runtime. The CLI accepts TOML configuration, requires two builder slots by default, and supports local, Docker and SSH execution. The five packs under `packs/` (`web-fullstack`, `rust-web3`, `gpu-ml`, `mobile-adb`, `mcp-and-bridge`) add environments and tool probes. The board, workspace, archive, Arsenal and independent verdicts are separate directories.
 
 The zero-credential demo runs in a disposable directory. Start it with `python3 -m darkbox_foundry.cli demo` and open http://127.0.0.1:8080/. The HUD polls every two seconds and caches host tool checks for 15 seconds. Demo scores illustrate a three-vendor review. Demo actions never start an AI CLI. The regular `run --serve 8787` HUD shares the foreground run's lifetime.
 
 The board previews three complete messages on small screens and four on desktop. The history control is in normal flow under those messages, and expanding it shows the rest without covering them. Chromium on the published demo measured a 22 px gap at 1440×900 and a 26 px gap at 390×844, overlap 0, and horizontal overflow 0. Both viewports label declared tools `2/2 online`. The standalone HUD validates the same two-slot minimum before starting a run or archiving a project with a goal.
 
-Wheel installs include all four packs, the example rules and the verification skill. Files beside the project configuration take precedence over these bundled defaults.
+Wheel installs include all five packs, the example rules and the verification skill. Files beside the project configuration take precedence over these bundled defaults.
 
 ## Changes in 0.4.0
 
@@ -43,10 +43,11 @@ Unconfigured commands earn no verification points. Empty unittest discovery and 
 
 The board reports why a Council was skipped or how many votes were valid and approved. A missing judge executable, failed process or malformed response now records an unavailable vote without dropping the other reviewers. The independent host reported Layer 1 at 93 and no Layer 2 result in round 003. No root cause or independent approval is confirmed.
 
-## 0.4.1 work in progress
+## Changes in 0.4.1
 
-The standalone local HUD manages an optional foreground `preview_cmd` relative to the trusted workspace. It stops before builds, switches and shutdown, then restarts after a round or archive restore. Demo, Docker and SSH never execute the preview command on the host. Four preview tests passed on Linux, including a real HTTP server across a round and archive restore. Native Windows process cleanup remains unverified.
-
-The Council score ring now says Final Score. On narrow screens the board input precedes the roster and full-width gallery. Chromium from a separate container checked both viewports, including a visible board input, zero horizontal overflow and no history overlap.
-
-The browser fixture starts a separate HTTP app through the HUD's preview command. An external Chromium client clicked Send & Run, waited for the two Python peers and reviewer, then opened the live preview and read "Alpha + Beta" over the LAN. This checks process lifetime and failover without vendor accounts.
+- **Web HUD Accounts & Roles Connect Wizard (`accounts.py`, `web.py`, `hud.py`, `cli.py`):** Top-bar `Accounts & Roles` modal covering all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) with live `Connected`/`Not logged in` detection (`$HOME` vs isolated profile count), 1-click `Import $HOME Login` (never touches `~/.ssh`/`~/.aws`), Codex `Device Login` (`codex login --device-auth` URL + 9-char code display & polling), role checkboxes (`Builder Team`, `Zone 2 Judge` with host-mode `opencode` warning/disable, single `Operator Co-Pilot` radio), `+ Add Failover Slot`, surgical TOML preservation + atomic write, and instant HUD roster hot-reload (interactive preview only in `demo` mode).
+- **Windows 11 Concurrency & Compatibility (`live.py`, `adapters.py`, `preview.py`, `tests/`):** Serialized `Pipeline.publish()` with `threading.RLock`, guaranteed temp-file close before `os.replace`, 8-attempt `PermissionError` backoff retry + temp cleanup, `hasattr(os, "geteuid")` guard in `adapters._copy_tree_for_scratch`, POSIX remote path fix in `tests/test_ssh_backend.py`, and `timeout=15` in `tests/test_demo_http.py`.
+- **Host & Docker Operator Co-Pilot (`advisor.py`, `web.py`):** Respects configured `judge_backend` (`host` runs read-only directly on host over an empty scratch dir without Docker; `docker` runs `:ro` with `docker_network` & `allow_oauth_egress`).
+- **Partial `builders_ready` + Persistent `preview_cmd` (`judge.py`, `preview.py`, `web.py`):** Requires `>= 1` successful builder plus passing `verify_cmd` to proceed to Zone 2 with `builders_ready = "<ok>/<total>"` and `PARTIAL_BUILDER_PARTICIPATION` warning (still fail-closed at `0/100` on `0` builders or `rc=42` staging refusal). Standalone local HUD manages `[foundry].preview_cmd`, stopping before builds/switches/shutdown and restarting after rounds or archive restores (never launched on host in `demo`, `docker`, or `ssh`).
+- **MCP/Bridge Pack & Blind End-User Trialist (`packs/mcp-and-bridge.toml`, `judge.py`, `README.md`, `docs/FIELD_NOTES.md`):** Added 5th pack for local MCP servers (HTTP/SSE), Windows/host HTTP bridges, and Chrome CDP via `host.docker.internal`, plus first-class Zone 2 `focus = "blind_user_trial"` (receives only `README.md`, screenshots, and user-facing workflows with zero internal code/gate spoilers).
+- **HUD Final Score & Mobile Polish:** Council score ring labels `Final Score` clearly; on narrow screens the board composer sits above the fold ahead of roster and gallery. External Chromium verified live preview (`Alpha + Beta`), Accounts & Roles modal, Co-Pilot, and zero overflow/overlap.

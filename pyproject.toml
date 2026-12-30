@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "darkbox-foundry"
-version = "0.4.0"
+version = "0.4.1"
 description = "Dual-Zone Multi-CLI Agent Factory: bring your own OAuth subscriptions (Codex, Grok, Claude Code, Antigravity, OpenCode), sync universal rules & skills, run Docker/Local Build Sandboxes with built-in Live Web HUD, and verify with an independent multi-vendor AI Judge Council."
 readme = "README.md"
 license = { file = "LICENSE" }

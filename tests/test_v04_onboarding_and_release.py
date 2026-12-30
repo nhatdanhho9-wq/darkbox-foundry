@@ -214,10 +214,14 @@ class TestV04OnboardingAndRelease(unittest.TestCase):
             "Single-Vendor",
             "Multi-Vendor",
             "codex login --device-auth",
+            "Accounts & Roles",
+            "packs/mcp-and-bridge.toml",
+            "blind_user_trial",
+            "preview_cmd",
         ):
-            self.assertIn(snippet, readme, f"README.md missing required v0.4.0 content: {snippet}")
+            self.assertIn(snippet, readme, f"README.md missing required v0.4.1 content: {snippet}")
 
-        for marker in ("Leader", "Peer-Flat", "Single-Vendor", "Multi-Vendor", "v0.2.0", "v0.3.0", "v0.4.0"):
+        for marker in ("Leader", "Peer-Flat", "Single-Vendor", "Multi-Vendor", "v0.2.0", "v0.3.0", "v0.4.0", "v0.4.1", "blind_user_trial", "3-Role Verification Model"):
             self.assertIn(marker, field_notes, f"docs/FIELD_NOTES.md missing {marker}")
 
         for marker in ("Web HUD Control Plane", "Operator Co-Pilot", "127.0.0.1", "advisor.py"):

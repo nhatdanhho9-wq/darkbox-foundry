@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.4.0 — AI Bootstrap Playbook
+# DarkBox Foundry v0.4.1 — AI Bootstrap Playbook
 
 > **Audience:** Developers or operators handing this repo to an AI assistant (`agy`, `claude`, `codex`, `grok`, or `opencode`) to audit the host, configure `>= 2` CLI slots, attach custom tools/environments, and run a verified loop.
 > **Zero external Python runtime deps** (`Python >= 3.11` stdlib, MIT). **BYOS:** users remain responsible for vendor CLI Terms of Service and rate limits. **Shared Arsenal:** `arsenal_dir` (default `./evo-arsenal`, mounted at `/arsenal` in Docker, exported as `$EVO_ARSENAL`) stores persistent local `bin/`, `lib/`, and `skills/`.
@@ -24,8 +24,8 @@ DarkBox Foundry is a **Dual-Zone Multi-CLI Agent Factory** with explicit, audite
    - **Explicit OAuth opt-in (`allow_oauth_egress = true`, with `docker_network = "bridge"` for cloud CLIs):** Mounts `/profile:ro` (copied to ephemeral `/tmp/foundry-home` on networked vendor runs) while keeping `/arsenal:ro` unless `arsenal_writable = true`. Builder writes go into a per-turn scratch `/workspace` (and scratch `/arsenal` if `arsenal_writable = true`); `promote_clean_tree()` copies changed files back to the host tree only if they contain no profile-file hash and no raw, Base64/Base64URL, Hex, reversed, URL-encoded, ROT13, or compressed copy of a profile secret, and skips untouched files via baseline hashes to prevent parallel overwrite races. Host Layer 1 also scans `/workspace` and `/arsenal` (`score = 0` on any hit); custom-cipher staging and network egress under `bridge` remain residual risks requiring dedicated low-privilege sandbox accounts and an egress allowlist.
    - **`--backend local`:** NOT a filesystem or network sandbox — isolates `HOME`/`CODEX_HOME` only and shares the host filesystem and network.
 3. **Zone 2 (Host Verification & Judge Council — `judge.py`, `doctor.py`):** Set `[foundry].judge_backend = "docker"` to run each reviewer with read-only workspace, Arsenal and Judge profile mounts. OpenCode is supported in that mode. Verification uses offline Docker unless both local builders and host review are selected. Host review runs **outside** Zone 1 (`cwd = ops_room_dir`, never mounted into Zone 1) with verified vendor read-only modes (`codex -s read-only`, `claude`/`grok --permission-mode plan`, `agy --mode plan`). **`opencode` lacks a native read-only CLI flag and is refused fail-closed on host Zone 2** (`ValueError` in `adapters.py`, `UNSAFE_ZONE2_JUDGE_ADAPTER` in `judge.py`, omitted from `[[judges]]` in `doctor.py`).
-   - **Layer 1 (0 tokens):** Scans `/workspace` + `/arsenal` for PEM keys, API/GitHub/AWS/Slack/Google tokens, private RFC 1918/6598 IPs, and exact/encoded/SHA-256 profile-secret fingerprints (forcing `score = 0` on any hit); runs `--verify-cmd` capturing `status`, `exit_code`, and redacted `stdout`/`stderr` (unconfigured verify caps at `50/100` and cannot pass alone).
-   - **Layer 2 (AI Council):** Parallel host Judges audit `BOARD.md`, `CAPABILITY_MAP.md`, workspace files, and up to 2 screenshots (`-i` on Codex); `final_score = 0.30*L1 + 0.70*CouncilAvg`. Loop auto-stops on `HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, or `PAUSED_BY_OPERATOR`.
+   - **Layer 1 (0 tokens):** Scans `/workspace` + `/arsenal` for PEM keys, API/GitHub/AWS/Slack/Google tokens, private RFC 1918/6598 IPs, and exact/encoded/SHA-256 profile-secret fingerprints (forcing `score = 0` on any hit); runs `--verify-cmd` capturing `status`, `exit_code`, and redacted `stdout`/`stderr` (unconfigured verify caps at `50/100` and cannot pass alone). Records `builders_ready = "<ok>/<total>"`: when `>= 1` builder succeeds and `verify_cmd` passes while a peer fails transiently, attaches `PARTIAL_BUILDER_PARTICIPATION` for Zone 2 Judges (still fail-closed at `0/100` on `0` successful builders or `rc=42` staging refusal).
+   - **Layer 2 (AI Council + Blind End-User Trialist):** Parallel Judges audit `BOARD.md`, `CAPABILITY_MAP.md`, workspace files, and up to 2 screenshots (`-i` on Codex); Judges with `focus = "blind_user_trial"` evaluate strictly as a first-time non-author user using only `README.md`, onboarding commands, screenshots, and user workflows (no internal code/gate spoilers). `final_score = 0.30*L1 + 0.70*CouncilAvg`. Loop auto-stops on `HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, or `PAUSED_BY_OPERATOR`.
 4. **Pluggable Environments & Custom Tools (`capabilities.py`, `packs/`):** `[environment]` sets `gpu` (`--gpus all`), `extra_mounts`, `extra_ports`, `extra_hosts`, `extra_env`, `extra_skill_dirs`; `[[tools]]` probes `online`/`offline` via `check_cmd` into `/workspace/CAPABILITY_MAP.md`, agent/judge prompts, and `/api/live`.
 5. **Archive-First Workspace + Shared Arsenal (`workspace.py`, `skill_sync.py`):** `--new-run` / HUD `+ New Project` atomically archives into `darkbox-runs/` (zero `rm -rf`; `<0.1s` restore via `switch-run`), keeping Shared Arsenal (`arsenal_dir` / `$EVO_ARSENAL`) intact and auto-syncing rules/skills across all 5 vendor CLIs.
 6. **Repository Module Map:**
@@ -39,17 +39,19 @@ DarkBox Foundry is a **Dual-Zone Multi-CLI Agent Factory** with explicit, audite
 | `darkbox_foundry/remote_workspace.py` | OpenSSH `tar` round-trip workspace upload/download sync (`upload_round`, `download_round`) for `backend = "ssh"` |
 | `contrib/kvm-cloudinit/` | Optional headless Linux KVM + cloud-init VM bootstrap and host-side L3 `nftables`/`iptables` firewall templates (RFC 5737 placeholders only) |
 | `darkbox_foundry/capabilities.py` | `[environment]` & `[[tools]]` parsing, pack merging, tool/toolchain probing, `CAPABILITY_MAP.md` & prompt summary renderer |
-| `darkbox_foundry/live.py` | Atomic `ops_room_dir/live_status.json` writer for the 4-stage live pipeline and per-builder/judge slot, elapsed, and failover telemetry |
-| `darkbox_foundry/advisor.py` | Read-only Realtime Operator Co-Pilot (`[copilot]` via disposable `:ro` Docker enclave or demo grounded advisor) and `preview_url` discovery |
+| `darkbox_foundry/accounts.py` | Web HUD **Accounts & Roles** connect wizard backend (5-CLI status, `$HOME` OAuth import, Codex device-auth URL/code polling, surgical TOML writer & hot-reload) |
+| `darkbox_foundry/live.py` | Thread-safe Windows/POSIX atomic `ops_room_dir/live_status.json` writer (`RLock` + `PermissionError` retry) for the 4-stage live pipeline and slot/failover telemetry |
+| `darkbox_foundry/preview.py` | Managed foreground `preview_cmd` process lifecycle for trusted local workspaces (stops on builds, project switches, and HUD shutdown) |
+| `darkbox_foundry/advisor.py` | Read-only Realtime Operator Co-Pilot (`[copilot]`, respects `judge_backend = "host" | "docker"` over an empty scratch dir, plus demo grounded advisor) and `preview_url` discovery |
 | `darkbox_foundry/sandbox.py` | Parallel round orchestrator, prompt builder, auto-sync, Hybrid Judge loop, stagnation & quorum auto-stop |
-| `darkbox_foundry/judge.py` | Zone 2 Layer 1 secret/LAN-IP hygiene + sandboxed verify command + Layer 2 parallel AI Judge Council |
+| `darkbox_foundry/judge.py` | Zone 2 Layer 1 secret/LAN-IP hygiene + partial `builders_ready` + sandboxed verify command + Layer 2 parallel AI Judge Council & `blind_user_trial` trialist |
 | `darkbox_foundry/skill_sync.py` | Universal `AGENTS.md` + `SKILL.md` + `extra_skill_dirs` synchronizer across all 5 vendor discovery paths |
 | `darkbox_foundry/workspace.py` | Archive-First `init_workspace`, `list_runs`, `switch_run`, `ensure_arsenal`, `merge_inbox_and_commit` |
-| `darkbox_foundry/web.py` + `hud.py` | Zero-dependency `ThreadingHTTPServer` Live Web HUD (`/`, `/demo/pulse`, `/api/live`, `/api/copilot`, `/api/file`, `/api/img`, `/api/inject`, `/api/new-project`, `/api/switch-run`, `/api/toggle-pause`) |
+| `darkbox_foundry/web.py` + `hud.py` | Zero-dependency `ThreadingHTTPServer` Live Web HUD (`/`, `/demo/pulse`, `/api/live`, `/api/accounts*`, `/api/copilot`, `/api/file`, `/api/img`, `/api/inject`, `/api/new-project`, `/api/switch-run`, `/api/toggle-pause`) |
 | `darkbox_foundry/demo.py` | Zero-credential disposable demo workspace (`foundry demo`) with sample Pulse preview & `pulse.png` gallery |
 | `install.sh`, `install.ps1`, `start.sh`, `start.bat` | Zero-prereq blank-machine installers (Linux/macOS/VPS + Windows `winget`) and 1-command `foundry up` launchers |
 | `Dockerfile.sandbox` + `docker-compose.yml` | Hardened Zone 1 container image with `ARG INSTALL_CLIS` selectable vendor CLI installation |
-| `packs/*.toml` | 4 ready-to-use environment packs (`web-fullstack`, `rust-web3`, `gpu-ml`, `mobile-adb`) |
+| `packs/*.toml` | 5 ready-to-use environment packs (`web-fullstack`, `rust-web3`, `gpu-ml`, `mobile-adb`, `mcp-and-bridge`) |
 
 ---
 
@@ -107,7 +109,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 **Gate Criteria:**
-- Version prints `darkbox-foundry 0.4.0`.
+- Version prints `darkbox-foundry 0.4.1`.
 - `py_compile` exits `0`.
 - `unittest` passes all tests with `0` failures and `0` errors.
 
@@ -208,7 +210,7 @@ Expected: non-root `uid=10001(foundry)`, binaries resolved in `/usr/local/bin`, 
 
 ## Phase 4 — Attach Pluggable Environments, Custom Tools & Ready-to-Use Packs
 
-DarkBox Foundry ships **4 ready-to-use environment packs** under `packs/`:
+DarkBox Foundry ships **5 ready-to-use environment packs** under `packs/`:
 
 | Pack File | Target Workload | Key `[environment]` Settings | Declared `[[tools]]` Probed |
 |---|---|---|---|
@@ -216,6 +218,7 @@ DarkBox Foundry ships **4 ready-to-use environment packs** under `packs/`:
 | `packs/rust-web3.toml` | Rust, Cargo Clippy, Solana/Anchor | Cargo registry cache mount; ports `8899`, `8545`; `RUST_BACKTRACE=1` | `rust-toolchain`, `cargo-clippy`, `anchor-cli`, `local-rpc-validator` |
 | `packs/gpu-ml.toml` | CUDA training & local LLM triage | **`gpu = true`** (`--gpus all`); HuggingFace cache mount; ports `8000`, `8100`, `8888` | `nvidia-gpu`, `pytorch-cuda`, `local-inference-api`, `ffmpeg-media` |
 | `packs/mobile-adb.toml` | Android ADB, Flutter, React Native | `/dev/bus/usb` mount; ports `5037`, `8081`; `ADB_SERVER_SOCKET=tcp:host.docker.internal:5037` | `adb-bridge`, `adb-connected-device`, `flutter-sdk`, `metro-bundler` |
+| `packs/mcp-and-bridge.toml` | MCP Servers (HTTP/SSE), Host Bridge, Chrome CDP | `host.docker.internal`; `MCP_SERVER_URL`, `HOST_BRIDGE_URL`, `CHROME_CDP_URL` | `local-mcp-server`, `host-http-bridge`, `chrome-cdp-browser` |
 
 ### Way 1 — Attach a Pack Permanently in `foundry.toml`
 

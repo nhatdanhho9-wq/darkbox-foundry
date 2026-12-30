@@ -2,7 +2,7 @@
 
 **Dual-Zone Multi-CLI Agent Factory: give two or more coding CLIs a shared workspace, a live 4-stage pipeline HUD, a read-only Operator Co-Pilot, and an independent multi-vendor Judge Council.**
 
-[![Version](https://img.shields.io/badge/version-0.4.0-38BDF8?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor) [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.4.1-38BDF8?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor) [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
 
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
@@ -70,29 +70,27 @@ Clone this repository and paste this prompt into your AI assistant (full guide: 
 Open this repository (darkbox-foundry) and read AI_BOOTSTRAP_PLAYBOOK.md from start to finish.
 1. Run `python3 -m darkbox_foundry.cli doctor` to audit my Python version, Git, Docker daemon/image, existing $HOME OAuth login sessions, and whether I have >= 2 CLI slots ready.
 2. If I have < 2 authenticated CLI slots, explain my exact options (`2x agy`, `agy + codex`, `claude + codex`, or `codex + grok`) and start `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` so I can preview the Live Web HUD locally at `http://127.0.0.1:8080/` immediately (use `--host 0.0.0.0` only on a trusted LAN).
-3. Generate `foundry.toml` via `python3 -m darkbox_foundry.cli doctor --write-config foundry.toml`, help me attach an environment pack from `packs/` (`web-fullstack.toml`, `rust-web3.toml`, `gpu-ml.toml`, or `mobile-adb.toml`) plus any custom `[[tools]]` I need, build `Dockerfile.sandbox` with `--build-arg INSTALL_CLIS="codex claude"` if Docker is available, run `init` + `sync-skills`, and verify the full test suite before reporting exact observed output.
+3. Generate `foundry.toml` via `python3 -m darkbox_foundry.cli doctor --write-config foundry.toml`, help me attach an environment pack from `packs/` (`web-fullstack.toml`, `rust-web3.toml`, `gpu-ml.toml`, `mobile-adb.toml`, or `mcp-and-bridge.toml`) plus any custom `[[tools]]` I need, build `Dockerfile.sandbox` with `--build-arg INSTALL_CLIS="codex claude"` if Docker is available, run `init` + `sync-skills`, and verify the full test suite before reporting exact observed output.
 ```
 
 ---
 
-## Why Peer-Flat + Multi-Vendor?
+## Why Peer-Flat + Multi-Vendor + 3-Role Verification?
 
-Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.3.0 -> v0.4.0` — read the full deep-dive and measured evidence in **[`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md)**.
+Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.1` — read the full deep-dive and measured evidence in **[`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md)**.
 
-### Hierarchical Leader-Worker Tickets vs. Peer-Flat + Shared Harness
+### 3-Role Verification Model (Builder Team + Technical/Security Judges + Blind End-User Trialist)
 
-| Dimension | Hierarchical Leader → Worker Tickets | Peer-Flat + Shared Harness + Realtime Operator Co-Pilot |
+- **Role 1 — Builder Team (`[[builders]]`, Zone 1):** Parallel flat peers read `BOARD.md`, `CAPABILITY_MAP.md`, and Git directly and cross-audit sibling diffs. If at least 1 builder succeeds and `verify_cmd` passes while a sibling hits a transient exit, Layer 1 attaches `PARTIAL_BUILDER_PARTICIPATION` for Zone 2 Judges instead of wiping valid work to `0/100` (still fail-closed at `0/100` on `0` successful builders or profile-staging refusal).
+- **Role 2 — Technical & Security Judges (`[[judges]]`, Zone 2):** Independent read-only multi-vendor reviewers (`codex -i` Vision QA, `grok` red-team, `claude`/`agy` architecture) audit code, security, and hygiene.
+- **Role 3 — Blind End-User Trialist (`focus = "blind_user_trial"`, Zone 2):** Evaluates strictly as a **first-time non-author user** using **only** `README.md`, onboarding commands, live HUD screenshots, and real user workflows (no internal `BOARD.md`, Layer 1 scores, or source spoilers) — catching broken buttons, config walls, and cold-start friction before shipping.
+
+### Hierarchical Leader-Worker Tickets vs. Peer-Flat & Single-Vendor vs. Multi-Vendor
+
+| Dimension / Setup | Legacy / Narrow Approach | DarkBox Foundry (`v0.4.1`) |
 |---|---|---|
-| **Context & speed** | Leader context becomes a single bottleneck; ticket handoffs burn turns before code lands. | Flat peers read `BOARD.md`, `CAPABILITY_MAP.md`, and Git directly and ship parallel slices on Round 1. |
-| **Defect & stub visibility** | Narrow ticket-scoped workers stay blind to sibling stubs and interface drift. | Peers cross-audit sibling diffs every round; independent Zone 2 Judge Council audits the whole tree read-only. |
-| **Strategic command** | An LLM middle-manager sits inside the worker loop and drifts from operator intent. | **1 Human Operator + 1 Realtime Read-Only Co-Pilot CLI (`[copilot]`)** steers directly via 1-click **Send Plan → Team Board** with zero worker bottleneck. |
-
-### Single-Vendor vs. 2–3 Multi-Vendor (Real Measured Catches)
-
-| Setup | Strengths | Honest Tradeoff / Measured Cross-Vendor Catches |
-|---|---|---|
-| **Single-Vendor (`2x agy`, `2x codex`, etc.)** | Fastest setup (`>= 2` isolated CLI slots meets the minimum peer/judge split) with uniform coding conventions. | Shares correlated blind spots across builder and reviewer — useful for fast prototyping, weaker for adversarial release gates. |
-| **2–3 Multi-Vendor (`codex` + `claude`/`agy` + `grok`)** | Orthogonal review lenses in Zone 2 catch bugs single-vendor reviews miss. | In our own `v0.2.0 -> v0.4.0` releases: **Vision QA (`codex -i`)** caught real `390×844` mobile contrast & Ready-dot bugs plus host-side `verify_cmd` execution exposure; **Red-Team (`grok`)** caught cumulative-vs-wall-clock timing math (`143.73s` vs `~90s`), `extra_mounts` wording, unauthenticated `0.0.0.0` HUD bind disclosure, and loopback SSH test gaps. |
+| **Coordination** | Hierarchical Leader → Worker tickets bottleneck context and leave workers blind to sibling stubs. | **Peer-Flat + Shared Harness** (`BOARD.md` + `CAPABILITY_MAP.md`) steered by **1 Human Operator + 1 Read-Only Co-Pilot (`[copilot]`)** via 1-click **Send Plan → Team Board**. |
+| **Vendor Diversity** | **Single-Vendor** (`2x agy`, `2x codex`) meets the `>= 2` slot minimum quickly but shares correlated blind spots. | **2–3 Multi-Vendor** (`codex` + `claude`/`agy` + `grok`) caught real `390×844` mobile contrast/Ready-dot bugs, host `verify_cmd` exposure, timing-math errors, and Windows/UX defects in dogfooding. |
 
 ---
 
@@ -113,25 +111,15 @@ Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.3.
    A failed gate skips the Council. A fast review can be provisional.
    The pipeline returns to idle when the loop stops.
 
-### Connecting a live advisor
+### Connecting Accounts & Live Co-Pilot (Web UI Wizard + Host/Docker Modes)
 
-The advisor runs in Docker even when builders run locally.
-Use a sandbox image containing your chosen CLI and a dedicated profile
-readable by UID 10001. The default image includes Codex and Claude.
-For Grok or AGY, add the corresponding CLI to your image.
-Cloud requests need an explicitly configured Docker network with outbound access.
-Review [network and mount settings](docs/SECURITY_MODEL.md) before enabling it.
+Click **`Accounts & Roles`** in the HUD header (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to configure all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth logins safely (never touches `~/.ssh` or `~/.aws`), run 1-click Codex `Device Login` (`codex login --device-auth` with live verification link + 9-char code polling), checkbox-assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Operator Co-Pilot**, append `+ Add Failover Slot`, and click **Save Roles to foundry.toml** to hot-reload immediately (interactive preview only in `demo` mode).
 
-The advisor receives recent board text, the verdict, capability notes, pipeline
-state and Git history. It sees an empty read-only directory in place of the
-project. Treat questions and context as data shared with the selected vendor.
+**Operator Co-Pilot** respects your configured `judge_backend`: `"host"` runs read-only directly on the host over an empty scratch directory (so `agy`, `codex`, `claude`, and `grok` work out-of-the-box without Docker); `"docker"` runs in a disposable `:ro` container using `docker_image`, `docker_network`, and `allow_oauth_egress`. Treat Co-Pilot questions and board context as data shared with the chosen vendor; see [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
 
 ### Repeating setup
 
-Run `foundry up --no-docker-build --no-serve` to prepare the project without
-building the image or opening a listener. Existing configuration is preserved.
-After changing CLI accounts, check `foundry doctor` and update the profile
-paths in `foundry.toml` before starting the next session.
+Run `foundry up --no-docker-build --no-serve` to prepare the project without building the image or opening a listener; existing configuration is preserved.
 
 ## System Requirements
 
@@ -179,7 +167,7 @@ preview_url = "http://127.0.0.1:3000/"
 
 The HUD starts the foreground command in the workspace, stops it before a build or project change, and restarts it after the run or archive restore. Closing the HUD server stops the process. Use `python` on Windows if needed. This runs generated code with your host permissions. Demo, Docker and SSH workspaces never launch this command on the host. For those backends, use an already running app with a reachable preview URL.
 
-## Key v0.4.0 Configuration Snippets (`foundry.toml`)
+## Key v0.4.1 Configuration Snippets (`foundry.toml`)
 
 See [`foundry.example.toml`](foundry.example.toml) for the full annotated template and [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) for every mount, network, Web HUD, and Co-Pilot security boundary.
 
@@ -267,6 +255,10 @@ Attach packs via `--pack packs/<name>.toml` or `packs = [...]` under `[foundry]`
 | [`packs/rust-web3.toml`](packs/rust-web3.toml) | Rust, Anchor, Solana / EVM | Cargo cache mount, RPC ports `8899/8545`, `rust-toolchain`, `cargo-clippy`, `anchor-cli`, `local-rpc-validator` |
 | [`packs/gpu-ml.toml`](packs/gpu-ml.toml) | PyTorch CUDA & Local Inference | `gpu = true` (`--gpus all`), HuggingFace cache, `nvidia-gpu`, `pytorch-cuda`, `local-inference-api`, `ffmpeg-media` |
 | [`packs/mobile-adb.toml`](packs/mobile-adb.toml) | Android ADB, Flutter, RN | `/dev/bus/usb` mount, `ADB_SERVER_SOCKET`, `adb-bridge`, `adb-connected-device`, `flutter-sdk`, `metro-bundler` |
+| [`packs/mcp-and-bridge.toml`](packs/mcp-and-bridge.toml) | MCP Server, Host Bridge, Chrome CDP | `host.docker.internal`, `local-mcp-server` (HTTP/SSE), `host-http-bridge`, `chrome-cdp-browser` |
+
+### Plugging In MCP Servers, Windows/Host Bridges & Android Phones (`[[tools]]` + `host.docker.internal`)
+Attach [`packs/mcp-and-bridge.toml`](packs/mcp-and-bridge.toml) (and/or [`packs/mobile-adb.toml`](packs/mobile-adb.toml) for Android phones) or add `[[tools]]` entries in `foundry.toml` pointing to `127.0.0.1` for host health checks and `host.docker.internal` in `[environment].extra_env` for Docker Zone 1 access. DarkBox probes every declared MCP server (HTTP/SSE), Windows/macOS host HTTP bridge, Chrome CDP browser, or ADB phone automatically into `/workspace/CAPABILITY_MAP.md` and the HUD so the AI team knows every connected tool without repeated manual prompts.
 
 ### Universal Rule & Skill Sync (`sync-skills`)
 One `AGENTS.md` + `skills/<name>/SKILL.md` (plus `[environment].extra_skill_dirs` and `$EVO_ARSENAL/skills/`) syncs automatically across every vendor (real copies in Docker/SSH mode; hidden `.foundry-backup` backups for conflicts):
@@ -302,8 +294,8 @@ bash -n install.sh start.sh && ./install.sh --check
 python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-proof" --live-host 127.0.0.1
 ```
 
-- **Linux + Docker release verification:** All `119/119` unit, Dual-Docker enclave, real loopback OpenSSH (`sshd`), live pipeline, Co-Pilot, installer, and HTTP tests pass with `0 skipped` (~38s); see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
-- **Browser acceptance (`scripts/check_demo.py`):** Exercises Desktop (`1440×900`) and Mobile (`390×844`) Chromium views (4-stage pipeline, 6 live agent cards, sample `pulse.png` gallery, `Open Live App` popup, interactive Co-Pilot + `Send Plan → Team Board`, `overflow=0`, `overlapPx=0`, green `#22C55E` Ready dot, `errors=[]`).
+- **Linux + Docker release verification (`v0.4.1`):** All unit, Windows 11 concurrency/compat, Accounts & Roles wizard, host/Docker Co-Pilot, partial `builders_ready`, `blind_user_trial`, `preview_cmd`, Dual-Docker enclave, real loopback OpenSSH (`sshd`), and HTTP tests pass with `0 skipped`; see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
+- **Browser acceptance (`scripts/check_demo.py`):** Exercises Desktop (`1440×900`) and Mobile (`390×844`) Chromium views (4-stage pipeline, 6 live agent cards, **Accounts & Roles** wizard modal, sample `pulse.png` gallery, `Open Live App` popup, interactive Co-Pilot + `Send Plan → Team Board`, `overflow=0`, `overlapPx=0`, green `#22C55E` Ready dot, `errors=[]`).
 - **Built-in Layer 1 Release Hygiene (`darkbox_foundry/judge.py`):** Blocks Zone 2 promotion on leaked private keys, cloud/vendor tokens, staged/obfuscated profile credentials, or RFC 1918 / RFC 6598 private LAN IP addresses.
 
 ## License
