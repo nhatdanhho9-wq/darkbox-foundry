@@ -38,6 +38,7 @@ class TrialBoundary(unittest.TestCase):
         self.assertEqual(len(prompts), 1)
         self.assertIn("Start using the green button", prompts[0])
         self.assertIn("user-facing pack", prompts[0])
+        self.assertIn("do NOT run shell commands", prompts[0])
         for spoiler in ("internal-", "LAYER 1 RESULT", "PARTIAL_BUILDER_PARTICIPATION", "WORKSPACE FILES"):
             self.assertNotIn(spoiler, prompts[0])
         self.assertEqual(len(seen), 1)
