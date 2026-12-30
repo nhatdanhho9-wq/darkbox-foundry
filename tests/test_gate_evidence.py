@@ -57,22 +57,72 @@ class GateEvidence(unittest.TestCase):
         self.assertIn("test_utf8", result["verification"]["stderr"])
         self.assertEqual(result["verification"]["exit_code"], 0)
 
-    def test_failed_peer_blocks_promotion_even_with_successful_verifier(self):
-        peers = [AgentSpec(f"Peer-{rc}", "custom", str(self.root / f"p{rc}"),
-                           binary=sys.executable, custom_args=["-c", f"raise SystemExit({rc})"])
-                 for rc in (0, 3)]
-        loop = run_foundry_loop(
-            workspace_dir=self.ws, runs_archive_dir=self.root / "runs", arsenal_dir=self.root / "arsenal",
-            ops_room_dir=self.ops, builders=peers, max_rounds=1, stagger_sec=0, probe_capabilities=False,
-            verify_cmd=[sys.executable, "-c", "from pathlib import Path; assert Path('BOARD.md').is_file()"])
-        turn = loop["rounds"][0]
-        self.assertEqual([a["rc"] for a in turn["agents"]], [0, 3])
-        self.assertFalse(turn["judge_pass"])
+    def test_zero_builders_fails_closed_while_partial_builder_success_proceeds_to_zone2(self):
+        # 1. Fail-closed when 0/2 builders succeed (score=0, Zone 2 skipped)
+        failing_peers = [
+            AgentSpec(f"Fail-{rc}", "custom", str(self.root / f"fail{rc}"),
+                      binary=sys.executable, custom_args=["-c", f"raise SystemExit({rc})"])
+            for rc in (1, 3)
+        ]
+        zero_loop = run_foundry_loop(
+            workspace_dir=self.ws, runs_archive_dir=self.root / "runs_zero", arsenal_dir=self.root / "arsenal_zero",
+            ops_room_dir=self.ops, builders=failing_peers, max_rounds=1, stagger_sec=0, probe_capabilities=False,
+            verify_cmd=[sys.executable, "-c", "from pathlib import Path; assert Path('BOARD.md').is_file()"],
+        )
+        zero_turn = zero_loop["rounds"][0]
+        self.assertEqual([a["rc"] for a in zero_turn["agents"]], [1, 3])
+        self.assertFalse(zero_turn["judge_pass"])
+        self.assertEqual(zero_turn["judge_score"], 0.0)
         self.assertIn("Council skipped (layer1_failed)", (self.ws / "BOARD.md").read_text(encoding="utf-8"))
-        saved = json.loads(next((self.ops / "verdicts").glob("*.json")).read_text())
-        self.assertTrue(saved["layer1"]["checks"]["verify_cmd_pass"])
-        self.assertFalse(saved["layer1"]["checks"]["builders_ready"])
-        self.assertFalse(saved["final_pass"])
+        saved_zero = json.loads(sorted((self.ops / "verdicts").glob("*.json"))[-1].read_text(encoding="utf-8"))
+        self.assertTrue(saved_zero["layer1"]["checks"]["verify_cmd_pass"])
+        self.assertEqual(saved_zero["layer1"]["checks"]["builders_ready"], "0/2")
+        self.assertFalse(saved_zero["final_pass"])
+
+        # 2. Partial builder success (1/2 succeeds + passing tests) proceeds to Zone 2 with PARTIAL_BUILDER_PARTICIPATION
+        ws2 = self.root / "ws_partial"
+        ops2 = self.root / "ops_partial"
+        ws2.mkdir()
+        captured_prompts = []
+
+        def fake_exec(spec, prompt, cwd, **kwargs):
+            if kwargs.get("read_only"):
+                captured_prompts.append(prompt)
+                payload = json.dumps({
+                    "pass": True,
+                    "score": 90,
+                    "blockers": [],
+                    "strengths": ["verified working app"],
+                    "summary": "partial participation noted; app passes tests",
+                })
+                return ExecResult(True, 0, payload, "", 0.05, False, [])
+            if spec.id == "Peer-OK":
+                (cwd / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
+                return ExecResult(True, 0, "Built app.py", "", 0.05, False, [])
+            return ExecResult(False, 1, "", "transient cli exit", 0.05, False, [])
+
+        partial_peers = [
+            AgentSpec("Peer-OK", "codex", str(self.root / "p_ok")),
+            AgentSpec("Peer-TransientFail", "agy", str(self.root / "p_fail")),
+        ]
+        judges = [AgentSpec("Judge-Codex", "codex", str(self.root / "j_codex"))]
+        partial_loop = run_foundry_loop(
+            workspace_dir=ws2, runs_archive_dir=self.root / "runs_p", arsenal_dir=self.root / "arsenal_p",
+            ops_room_dir=ops2, builders=partial_peers, judges=judges, max_rounds=1, stagger_sec=0,
+            probe_capabilities=False, executor=fake_exec,
+            verify_cmd=[sys.executable, "-c", "from pathlib import Path; assert Path('app.py').is_file()"],
+        )
+        pturn = partial_loop["rounds"][0]
+        self.assertTrue(pturn["judge_pass"])
+        self.assertEqual(pturn["judge_score"], 93.0)
+        saved_p = json.loads(sorted((ops2 / "verdicts").glob("*.json"))[-1].read_text(encoding="utf-8"))
+        self.assertEqual(saved_p["layer1"]["checks"]["builders_ready"], "1/2")
+        self.assertTrue(saved_p["layer1"]["checks"]["partial_builder_participation"])
+        self.assertTrue(any("PARTIAL_BUILDER_PARTICIPATION" in w for w in saved_p["layer1"].get("warnings", [])))
+        self.assertEqual(saved_p["layer2"]["judges_ok"], 1)
+        self.assertEqual(len(captured_prompts), 1)
+        self.assertIn("PARTIAL_BUILDER_PARTICIPATION", captured_prompts[0])
+        self.assertIn("PARTIAL_BUILDER_PARTICIPATION", (ws2 / "BOARD.md").read_text(encoding="utf-8"))
 
     def test_unavailable_judges_leave_diagnostics_without_casting_votes(self):
         judges = [

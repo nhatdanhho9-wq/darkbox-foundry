@@ -163,9 +163,11 @@ class TestSSHBackend(unittest.TestCase):
             probe_home = root / "remote_home"
             for d in (probe_ws, probe_ars / "bin", probe_ars / "lib", probe_home):
                 d.mkdir(parents=True)
+            remote_ws_posix = "/tmp/foundry-remote-ws" if os.name == "nt" else probe_ws.as_posix()
+            remote_ars_posix = "/tmp/foundry-remote-ars" if os.name == "nt" else probe_ars.as_posix()
             real_cfg = self._sample_ssh(
-                remote_workspace=str(probe_ws),
-                remote_arsenal=str(probe_ars),
+                remote_workspace=remote_ws_posix,
+                remote_arsenal=remote_ars_posix,
             )
             custom_spec = AgentSpec(
                 "Agent-Quote",

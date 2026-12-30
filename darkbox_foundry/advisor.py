@@ -1,4 +1,4 @@
-"""HUD advice uses a bounded context and a disposable read-only Docker mount."""
+"""HUD advice uses a bounded context and a disposable read-only scratch dir (host or Docker)."""
 import http.client
 import json
 import subprocess
@@ -54,7 +54,18 @@ def configure(options):
         "adapter", "profile_dir", "profile_dirs", "model", "reasoning_effort") if k in options})
 
 
-def advise(question, state, workspace, spec, image, network, arsenal_dir=None):
+def advise(
+    question,
+    state,
+    workspace,
+    spec,
+    image,
+    network,
+    arsenal_dir=None,
+    *,
+    judge_backend=None,
+    allow_oauth_egress=False,
+):
     verdict = state["latest_verdict"]
     phase = state["live_status"]["phase"]
     board = state["board_md"].strip()
@@ -71,6 +82,9 @@ def advise(question, state, workspace, spec, image, network, arsenal_dir=None):
         return f"{DEMO_LABEL}\n{phase} · Final Score {outcome}. Latest note: {last}\nNext: {action}"
     if not spec:
         raise ValueError("Configure [copilot] in foundry.toml first.")
+    eff_judge_backend = str(judge_backend or state.get("judge_backend") or "docker").strip().lower()
+    if eff_judge_backend not in ("host", "docker"):
+        raise ValueError(f"Unsupported Co-Pilot judge_backend: {eff_judge_backend!r}")
     cap = workspace / "CAPABILITY_MAP.md"
     try:
         log = subprocess.run(
@@ -92,9 +106,20 @@ def advise(question, state, workspace, spec, image, network, arsenal_dir=None):
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         root.chmod(0o755)
-        result = run_with_failover(run_agent_local, spec, prompt, root, read_only=True,
-                                   judge_backend="docker", docker_image=image, docker_network=network,
-                                   arsenal_dir=arsenal_dir, timeout_sec=90)
-    if not result.ok or not result.stdout.strip():
-        raise RuntimeError("CLI unavailable")
-    return result.stdout.strip()[:6000]
+        exec_kwargs = {
+            "read_only": True,
+            "judge_backend": eff_judge_backend,
+            "arsenal_dir": arsenal_dir,
+            "timeout_sec": 90,
+        }
+        if eff_judge_backend == "docker":
+            exec_kwargs.update(
+                docker_image=image,
+                docker_network=network,
+                allow_oauth_egress=bool(allow_oauth_egress),
+            )
+        result = run_with_failover(run_agent_local, spec, prompt, root, **exec_kwargs)
+    reply = (result.stdout or "").strip()
+    if not result.ok or not reply:
+        raise RuntimeError(f"Co-Pilot CLI unavailable (judge_backend={eff_judge_backend}, rc={result.rc})")
+    return reply[:6000]

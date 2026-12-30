@@ -360,14 +360,22 @@ def create_hud_server(
                 try:
                     with pilot_lock:
                         context = state()
+                        context["judge_backend"] = judge_backend
                         reply = advisor.advise(
                             message.strip(), context, workspace_dir, pilot,
                             docker_image, docker_network, arsenal_dir=arsenal_dir,
+                            judge_backend=judge_backend,
+                            allow_oauth_egress=allow_oauth_egress,
                         )
                     payload = dict(ok=True, reply=reply, label=context["copilot"])
                     self._send(200, json.dumps(payload).encode(), "application/json")
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                    self._send(502, b'{"ok":false,"error":"Check the Docker image, CLI login and network."}', "application/json")
+                    hint = (
+                        "Co-Pilot CLI failed in host mode. Check the CLI login, binary on PATH, and network."
+                        if judge_backend == "host"
+                        else "Check the Docker image, CLI login and network."
+                    )
+                    self._send(502, json.dumps({"ok": False, "error": hint}).encode("utf-8"), "application/json")
                 return
             with worker_lock:
                 if parsed.path in ("/api/new-project", "/api/switch-run") and _running():

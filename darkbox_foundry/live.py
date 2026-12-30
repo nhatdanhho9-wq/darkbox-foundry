@@ -1,5 +1,6 @@
 """Publish coherent snapshots across concurrent builder and judge threads."""
 import json
+import os
 import threading
 import time
 from functools import wraps
@@ -7,19 +8,47 @@ from inspect import signature
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+_REPLACE_RETRIES = 8
+
 
 class Pipeline:
     def __init__(self, ops):
-        self.path = ops / "live_status.json"
-        self.lock = threading.Lock()
+        self.path = Path(ops) / "live_status.json"
+        self.lock = threading.RLock()
         self.data = {"phase": "IDLE", "builders": [], "judges": []}
 
     def publish(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.data["updated_at"] = time.time()
-        with NamedTemporaryFile(dir=self.path.parent, mode="w", delete=False) as out:
-            json.dump(self.data, out)
-        Path(out.name).replace(self.path)
+        with self.lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.data["updated_at"] = time.time()
+            tmp_path = None
+            try:
+                with NamedTemporaryFile(
+                    dir=self.path.parent,
+                    prefix=".live_status_",
+                    suffix=".tmp",
+                    mode="w",
+                    encoding="utf-8",
+                    delete=False,
+                ) as out:
+                    tmp_path = Path(out.name)
+                    json.dump(self.data, out)
+                    out.flush()
+                for attempt in range(_REPLACE_RETRIES):
+                    try:
+                        os.replace(tmp_path, self.path)
+                        tmp_path = None
+                        break
+                    except PermissionError:
+                        if attempt == _REPLACE_RETRIES - 1:
+                            raise
+                        time.sleep(min(0.05, 0.015 + attempt * 0.005))
+            finally:
+                if tmp_path is not None:
+                    try:
+                        tmp_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
     def phase(self, name, **fields):
         with self.lock:
@@ -51,17 +80,18 @@ def tracked(fn):
         try:
             return fn(*args, pipeline=pipeline, **kwargs)
         finally:
-            for group in ("builders", "judges"):
-                for row in pipeline.data[group]:
-                    if row["status"] == "running":
-                        row["status"] = "interrupted"
-            pipeline.phase("IDLE")
+            with pipeline.lock:
+                for group in ("builders", "judges"):
+                    for row in pipeline.data[group]:
+                        if row["status"] == "running":
+                            row["status"] = "interrupted"
+                pipeline.phase("IDLE")
     return run
 
 
 def snapshot(ops):
     try:
-        data = json.loads((ops / "live_status.json").read_text())
+        data = json.loads((Path(ops) / "live_status.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return Pipeline(ops).data
     for row in data["builders"] + data["judges"]:

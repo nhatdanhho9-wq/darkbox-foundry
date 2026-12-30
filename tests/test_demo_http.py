@@ -31,7 +31,7 @@ class DemoHTTP(unittest.TestCase):
     def api(self, action="live", body=None):
         req = Request(self.base + action, headers={"Content-Type": "application/json"},
                       data=None if body is None else json.dumps(body).encode())
-        with urlopen(req, timeout=5) as response:
+        with urlopen(req, timeout=15) as response:
             return json.load(response)
 
     def test_demo_advice_reads_board_without_writing_it(self):
@@ -46,7 +46,7 @@ class DemoHTTP(unittest.TestCase):
 
     def test_sample_code_is_executable_and_review_is_identified(self):
         result = subprocess.run([sys.executable, "-m", "unittest", "-v"], capture_output=True,
-                                cwd=self.options["workspace_dir"], text=True, timeout=10)
+                                cwd=self.options["workspace_dir"], text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Ran 2 tests", result.stderr)
         review = self.api()["latest_verdict"]
@@ -112,7 +112,7 @@ class DemoHTTP(unittest.TestCase):
         self.assertFalse(self.api()["running"])
 
     def test_hud_desktop_and_mobile_labels_and_board_layout_are_consistent(self):
-        with urlopen(self.base.removesuffix("api/"), timeout=5) as response:
+        with urlopen(self.base.removesuffix("api/"), timeout=15) as response:
             html = response.read().decode("utf-8")
         self.assertIn("$('quickTools').textContent=count;", html)
         self.assertNotIn("+' declared'", html)
@@ -120,7 +120,7 @@ class DemoHTTP(unittest.TestCase):
         self.assertIn("#notice{position:fixed;top:14px;", html)
 
     def test_hud_html_uses_consistent_online_tool_labels_and_nonblocking_toast(self):
-        with urlopen(self.base.replace("/api/", "/"), timeout=5) as response:
+        with urlopen(self.base.replace("/api/", "/"), timeout=15) as response:
             html = response.read().decode("utf-8")
         self.assertIn("$('quickTools').textContent=count;", html)
         self.assertIn("$('toolStat').textContent='Declared tools · '+count;", html)

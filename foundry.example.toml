@@ -29,7 +29,8 @@ pass_threshold = 85
 # preview_cmd = ["python3", "timer_app.py"]
 
 # Optional Realtime Operator Co-Pilot (1 chosen read-only Chief-of-Staff CLI inside the Live Web HUD)
-# Requires a Docker image containing the CLI and a readable isolated profile.
+# Respects `judge_backend`: "host" runs read-only directly on the host (works without Docker on Windows/macOS/Linux);
+# "docker" runs inside a disposable read-only Docker mount using `docker_image` + `docker_network`.
 # Supported adapters: "agy", "claude", "codex", or "grok". Never mutates /workspace directly.
 # [copilot]
 # adapter = "codex"
@@ -72,6 +73,30 @@ kind = "browser"
 endpoint = ""
 check_cmd = "playwright --version"
 description = "Headless browser automation for real-DOM checks and desktop/mobile screenshots."
+
+# Optional MCP Server (HTTP/SSE), Windows/Host HTTP Bridge & Chrome CDP (or merge `packs/mcp-and-bridge.toml`)
+# DarkBox probes these automatically into `/workspace/CAPABILITY_MAP.md` so builders & judges know connected bridges.
+# [[tools]]
+# name = "local-mcp-server"
+# kind = "mcp"
+# endpoint = "http://127.0.0.1:3100/health"
+# check_cmd = "curl -sf http://127.0.0.1:3100/health"
+# description = "Local MCP Server (HTTP/SSE); Docker Zone 1 reaches it via http://host.docker.internal:3100/sse."
+#
+# [[tools]]
+# name = "host-http-bridge"
+# kind = "http"
+# endpoint = "http://127.0.0.1:8925/health"
+# check_cmd = "curl -sf http://127.0.0.1:8925/health"
+# description = "Windows/macOS/Linux host HTTP bridge (Docker Zone 1 address: http://host.docker.internal:8925)."
+#
+# [[tools]]
+# name = "chrome-cdp-browser"
+# kind = "browser"
+# endpoint = "http://127.0.0.1:9222/json/version"
+# check_cmd = "curl -sf http://127.0.0.1:9222/json/version"
+# description = "Host Chrome CDP endpoint (Docker Zone 1 address: http://host.docker.internal:9222)."
+# For physical Android phones over ADB, also attach `packs/mobile-adb.toml`.
 
 # Zone 1: Dirty Build Sandbox peer agents (zero production credentials inside!)
 # Agents launch in listed order (put your strongest architect/auditor first so they claim core scope).
@@ -128,4 +153,4 @@ id = "Judge-Claude"
 adapter = "claude"
 profile_dir = "~/.darkbox-profiles/claude-judge"
 model = "claude-opus-4-6"
-focus = "product_and_comms"
+focus = "blind_user_trial"  # First-time non-author end-user trialist (README, UI clicks, onboarding friction)

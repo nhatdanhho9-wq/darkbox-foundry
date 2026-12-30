@@ -237,6 +237,9 @@ def run_foundry_loop(
             f"PASS={judge_res['final_pass']} | Score={judge_res['final_score']}/100 | mode={jmode}\n"
             f"Layer1={json.dumps(judge_res['layer1']['checks'], ensure_ascii=False)}"
         )
+        l1_warnings = judge_res["layer1"].get("warnings") or []
+        if l1_warnings:
+            verdict_msg += "\nWarnings: " + " ; ".join(str(w) for w in l1_warnings[:4])
         council = judge_res["layer2"]
         if council.get("skipped"):
             verdict_msg += f"\nCouncil skipped ({council['reason']})"

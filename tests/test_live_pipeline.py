@@ -116,3 +116,136 @@ class LivePipeline(unittest.TestCase):
                 advisor.advise("Next?", state, self.ws, spec, "image", "none", arsenal_dir=self.options["arsenal_dir"]),
                 "Review tests",
             )
+
+    def test_copilot_supports_host_mode_and_docker_mode_over_http(self):
+        from urllib.request import Request, urlopen
+
+        # 1. Host mode (judge_backend="host") works directly without Docker across supported CLIs
+        for ad in ("agy", "codex", "claude", "grok"):
+            spec = advisor.configure(dict(adapter=ad, profile_dir=str(self.root / f"prof-{ad}")))
+            state = dict(latest_verdict={"final_score": 88}, backend="local", judge_backend="host",
+                         board_md="host board note", live_status=live.snapshot(self.ops))
+
+            def check_host(s, prompt, cwd, **kw):
+                self.assertEqual(s.adapter, ad)
+                self.assertTrue(kw["read_only"])
+                self.assertEqual(kw["judge_backend"], "host")
+                self.assertNotIn("docker_image", kw)
+                self.assertFalse(cwd.is_relative_to(self.ws))
+                self.assertEqual(list(cwd.iterdir()), [])
+                return ExecResult(True, 0, f"{ad} host advice", "", 0.02, False, [])
+
+            with patch.object(advisor, "run_agent_local", check_host):
+                reply = advisor.advise(
+                    "Status?", state, self.ws, spec, "darkbox-foundry-sandbox:latest", "none",
+                    arsenal_dir=self.options["arsenal_dir"], judge_backend="host",
+                )
+                self.assertEqual(reply, f"{ad} host advice")
+
+        # 2. Docker mode forwards docker_image, docker_network, and allow_oauth_egress
+        spec_docker = advisor.configure(dict(adapter="codex", profile_dir=str(self.root / "prof-docker")))
+        state_docker = dict(latest_verdict={}, backend="docker", judge_backend="docker",
+                            board_md="docker board note", live_status=live.snapshot(self.ops))
+
+        def check_docker(s, prompt, cwd, **kw):
+            self.assertTrue(kw["read_only"])
+            self.assertEqual(kw["judge_backend"], "docker")
+            self.assertEqual(kw["docker_image"], "custom-sandbox:v1")
+            self.assertEqual(kw["docker_network"], "bridge")
+            self.assertTrue(kw["allow_oauth_egress"])
+            self.assertFalse(cwd.is_relative_to(self.ws))
+            return ExecResult(True, 0, "docker advice", "", 0.02, False, [])
+
+        with patch.object(advisor, "run_agent_local", check_docker):
+            reply = advisor.advise(
+                "Check build", state_docker, self.ws, spec_docker, "custom-sandbox:v1", "bridge",
+                arsenal_dir=self.options["arsenal_dir"], judge_backend="docker", allow_oauth_egress=True,
+            )
+            self.assertEqual(reply, "docker advice")
+
+        # 3. Live HUD POST /api/copilot respects backend="local", judge_backend="host" (no HTTP 502)
+        captured = {}
+
+        def fake_host_cli(s, prompt, cwd, **kw):
+            captured.update(adapter=s.adapter, judge_backend=kw["judge_backend"], read_only=kw["read_only"])
+            return ExecResult(True, 0, "Host Co-Pilot OK", "", 0.01, False, [])
+
+        opts = dict(
+            self.options,
+            backend="local",
+            judge_backend="host",
+            copilot={"adapter": "agy", "profile_dir": str(self.root / "prof-agy")},
+        )
+        with patch.object(advisor, "run_agent_local", fake_host_cli):
+            with create_hud_server(port=0, **opts) as server:
+                thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+                thread.start()
+                try:
+                    req = Request(
+                        f"http://127.0.0.1:{server.server_port}/api/copilot",
+                        data=json.dumps({"message": "What failed?"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urlopen(req, timeout=15) as resp:
+                        self.assertEqual(resp.status, 200)
+                        body = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(body["ok"])
+                    self.assertEqual(body["reply"], "Host Co-Pilot OK")
+                    self.assertEqual(captured, {"adapter": "agy", "judge_backend": "host", "read_only": True})
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_pipeline_publish_concurrent_threads_and_windows_permission_retry(self):
+        import os
+
+        pipeline = live.Pipeline(self.ops)
+        errors = []
+        specs = [
+            AgentSpec(f"Agent-{i}", "codex", profile_dir=str(self.root / f"p{i}"))
+            for i in range(6)
+        ]
+
+        def writer(idx):
+            try:
+                for step in range(25):
+                    pipeline.agent(specs[idx], "builders", status="running" if step < 24 else "done")
+                    if step % 5 == 0:
+                        pipeline.phase("BUILD_TEAM", round=step // 5 + 1)
+                    snap = live.snapshot(self.ops)
+                    self.assertIn("phase", snap)
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=writer, args=(i,)) for i in range(len(specs))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+        self.assertEqual(errors, [], f"Concurrent publish/snapshot raised errors: {errors}")
+        final = live.snapshot(self.ops)
+        self.assertEqual(len(final["builders"]), len(specs))
+        self.assertTrue(all(r["status"] == "done" for r in final["builders"]))
+        self.assertEqual(list(self.ops.glob(".live_status_*.tmp")), [])
+
+        # Transient PermissionError (Windows WinError 5) recovers via retry loop
+        real_replace = os.replace
+        calls = {"n": 0}
+
+        def flaky_replace(src, dst):
+            calls["n"] += 1
+            if calls["n"] <= 3:
+                raise PermissionError(13, "Access is denied")
+            return real_replace(src, dst)
+
+        with patch.object(live.os, "replace", side_effect=flaky_replace), patch.object(live.time, "sleep"):
+            pipeline.phase("LAYER1_GATE")
+        self.assertEqual(calls["n"], 4)
+        self.assertEqual(live.snapshot(self.ops)["phase"], "LAYER1_GATE")
+        self.assertEqual(list(self.ops.glob(".live_status_*.tmp")), [])
+
+        # Persistent PermissionError cleans up temp file before propagating
+        with patch.object(live.os, "replace", side_effect=PermissionError(13, "Access is denied")), patch.object(live.time, "sleep"):
+            with self.assertRaises(PermissionError):
+                pipeline.phase("ZONE2_COUNCIL")
+        self.assertEqual(list(self.ops.glob(".live_status_*.tmp")), [])

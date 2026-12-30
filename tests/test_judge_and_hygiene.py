@@ -501,6 +501,63 @@ class TestJudgeAndHygiene(unittest.TestCase):
             self.assertNotIn(long_tok, clean_verdict["layer1"]["verification"]["stdout"])
             self.assertNotIn(long_tok, json.dumps(clean_verdict))
 
+    def test_zone2_blind_user_trial_focus_prompt_and_role_tagging(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws, ops = root / "ws", root / "ops"
+            ws.mkdir()
+            (ws / "BOARD.md").write_text("# Board\nShipped onboarding modal.\n", encoding="utf-8")
+            (ws / "README.md").write_text("# Demo App\nRun `python3 app.py` to launch.\n", encoding="utf-8")
+            (ws / "hud.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+            prompts_by_judge: dict[str, str] = {}
+
+            def fake_exec(spec: AgentSpec, prompt: str, cwd: pathlib.Path, **kwargs):
+                prompts_by_judge[spec.id] = prompt
+                payload = json.dumps({
+                    "pass": True,
+                    "score": 92,
+                    "blockers": [],
+                    "strengths": ["smooth onboarding"],
+                    "summary": "evaluated cleanly",
+                })
+                return ExecResult(ok=True, rc=0, stdout=payload, stderr="", elapsed_sec=0.02, rate_limited=False, cmd=[])
+
+            judges = [
+                AgentSpec("Judge-Tech", "codex", str(root / "jt"), focus="code_and_vision"),
+                AgentSpec("Judge-Trialist", "claude", str(root / "ju"), focus="blind_user_trial"),
+                AgentSpec("Judge-TrialAlias", "grok", str(root / "ja"), focus="user_trial"),
+            ]
+            res = run_hybrid_judge(
+                ws, ops, judges,
+                verify_cmd=[sys.executable, "-c", "print('ok')"],
+                mode="council",
+                executor=fake_exec,
+            )
+            self.assertTrue(res["final_pass"])
+            by_id = {j["judge"]: j for j in res["layer2"]["judges"]}
+            self.assertEqual(by_id["Judge-Tech"]["role"], "technical_judge")
+            self.assertEqual(by_id["Judge-Trialist"]["role"], "blind_user_trial")
+            self.assertEqual(by_id["Judge-TrialAlias"]["role"], "blind_user_trial")
+            self.assertIn("BLIND END-USER TRIALIST", prompts_by_judge["Judge-Trialist"])
+            self.assertIn("first-time, non-author user", prompts_by_judge["Judge-Trialist"])
+            self.assertIn("README.MD EXCERPT", prompts_by_judge["Judge-Trialist"])
+            self.assertIn("Run `python3 app.py` to launch.", prompts_by_judge["Judge-Trialist"])
+            self.assertIn("hud.png", prompts_by_judge["Judge-Trialist"])
+            self.assertNotIn("BLIND END-USER TRIALIST", prompts_by_judge["Judge-Tech"])
+
+    def test_mcp_and_bridge_pack_loads_cleanly_and_exposes_host_gateway_tools(self) -> None:
+        from darkbox_foundry.cli import load_config
+
+        pack_path = REPO_ROOT / "packs" / "mcp-and-bridge.toml"
+        self.assertTrue(pack_path.is_file(), "Missing packs/mcp-and-bridge.toml")
+        merged = load_config(REPO_ROOT / "foundry.example.toml", extra_packs=["packs/mcp-and-bridge.toml"])
+        tool_names = {t["name"] for t in merged.get("tools", [])}
+        self.assertTrue({"local-mcp-server", "host-http-bridge", "chrome-cdp-browser"}.issubset(tool_names))
+        self.assertIn("host.docker.internal:host-gateway", merged["environment"]["extra_hosts"])
+        self.assertIn("MCP_SERVER_URL", merged["environment"]["extra_env"])
+        self.assertIn("HOST_BRIDGE_URL", merged["environment"]["extra_env"])
+        self.assertIn("CHROME_CDP_URL", merged["environment"]["extra_env"])
+
 
 if __name__ == "__main__":
     unittest.main()

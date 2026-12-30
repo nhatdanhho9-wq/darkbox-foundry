@@ -1,0 +1,39 @@
+# DarkBox Foundry Environment Pack — MCP Servers, Windows/Host HTTP Bridge & Chrome CDP
+# Attach via `--pack packs/mcp-and-bridge.toml` or `packs = ["packs/mcp-and-bridge.toml"]` under `[foundry]`.
+# DarkBox probes every declared `[[tools]]` automatically into `/workspace/CAPABILITY_MAP.md`
+# and the Live Web HUD so all builders & judges know connected bridges without repeated manual prompts.
+# Combine with `packs/mobile-adb.toml` when also attaching a physical Android phone over ADB.
+
+[pack]
+name = "mcp-and-bridge"
+version = "0.4.1"
+description = "Local MCP Server (HTTP/SSE), Windows/macOS/Linux Host HTTP Bridge, and Chrome DevTools Protocol (CDP) via host.docker.internal."
+
+[environment]
+gpu = false
+extra_mounts = []
+extra_ports = []
+extra_hosts = ["host.docker.internal:host-gateway"]
+extra_env = { MCP_SERVER_URL = "http://host.docker.internal:3100/sse", HOST_BRIDGE_URL = "http://host.docker.internal:8925", CHROME_CDP_URL = "http://host.docker.internal:9222" }
+extra_skill_dirs = ["./skills"]
+
+[[tools]]
+name = "local-mcp-server"
+kind = "mcp"
+endpoint = "http://127.0.0.1:3100/health"
+check_cmd = "curl -sf http://127.0.0.1:3100/health"
+description = "Local MCP Server (HTTP/SSE) reachable from Docker Zone 1 via http://host.docker.internal:3100/sse."
+
+[[tools]]
+name = "host-http-bridge"
+kind = "http"
+endpoint = "http://127.0.0.1:8925/health"
+check_cmd = "curl -sf http://127.0.0.1:8925/health"
+description = "Windows/macOS/Linux host HTTP bridge for desktop actions or local tools (Docker address: http://host.docker.internal:8925)."
+
+[[tools]]
+name = "chrome-cdp-browser"
+kind = "browser"
+endpoint = "http://127.0.0.1:9222/json/version"
+check_cmd = "curl -sf http://127.0.0.1:9222/json/version"
+description = "Host Chrome/Chromium DevTools Protocol (CDP) endpoint for real logged-in browser testing (Docker address: http://host.docker.internal:9222)."
