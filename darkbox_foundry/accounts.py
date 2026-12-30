@@ -60,6 +60,9 @@ _URL_RE = re.compile(r"https://auth\.openai\.com/codex/device[^\s\)\"']*", re.IG
 _FALLBACK_URL_RE = re.compile(r"https://[^\s\)\"']*device[^\s\)\"']*", re.IGNORECASE)
 _CODE_RE = re.compile(r"\b([A-Z0-9]{4}-[A-Z0-9]{4,5})\b")
 _FALLBACK_CODE_RE = re.compile(r"(?:code|enter)[^A-Z0-9\n]{0,24}\b([A-Z0-9]{3,5}-[A-Z0-9]{4,5})\b", re.IGNORECASE)
+_PROSE_CODE_STOPWORDS = frozenset({
+    "USER-CODE", "AUTH-CODE", "SIGN-CODE", "ONE-TIME", "OPEN-LINK", "STEP-CODE",
+})
 _TABLE_HEADER_RE = re.compile(r"^\s*(\[\[?\s*[A-Za-z0-9_.\-\"' ]+\s*\]\]?)\s*(?:#.*)?$")
 _SAVE_LOCK = threading.Lock()
 
@@ -75,20 +78,37 @@ def parse_device_auth_output(text: str) -> Tuple[str, str]:
     url = url_match.group(0).rstrip(".,;:") if url_match else ""
     scrubbed = re.sub(r"https?://\S+", " ", clean)
 
+    def _usable(cand: str) -> bool:
+        up = cand.upper()
+        if up in _PROSE_CODE_STOPWORDS or up.startswith(("HTTP-", "UTF-", "TLS-", "SHA-")):
+            return False
+        return any(c.isalpha() for c in up) or any(c.isdigit() for c in up)
+
     code = ""
-    fb = _FALLBACK_CODE_RE.search(scrubbed)
-    if fb:
-        cand = fb.group(1).upper()
-        if any(c.isdigit() for c in cand) or cand == fb.group(1):
+    # Prefer digit-bearing codes after "code"/"enter" first, then anywhere, before pure-letter fallbacks.
+    alpha_fallback = ""
+    for m in _FALLBACK_CODE_RE.finditer(scrubbed):
+        raw_cand = m.group(1)
+        cand = raw_cand.upper()
+        if not _usable(cand):
+            continue
+        if any(c.isdigit() for c in cand):
             code = cand
+            break
+        if not alpha_fallback and raw_cand == cand:
+            alpha_fallback = cand
     if not code:
         for m in _CODE_RE.finditer(scrubbed):
             cand = m.group(1)
-            if cand.startswith(("HTTP-", "UTF-", "TLS-", "SHA-")):
+            if not _usable(cand):
                 continue
-            if any(c.isalpha() for c in cand) or any(c.isdigit() for c in cand):
+            if any(c.isdigit() for c in cand):
                 code = cand
                 break
+            if not alpha_fallback:
+                alpha_fallback = cand
+    if not code:
+        code = alpha_fallback
     if code and not url:
         url = CODEX_DEVICE_URL
     return url, code
