@@ -196,7 +196,7 @@ class TestInstallersAndFoundryUp(unittest.TestCase):
         self.assertIn("Single-Vendor", field_notes)
 
         self.assertIn("Web HUD Control Plane", security)
-        self.assertIn("Operator Co-Pilot", security)
+        self.assertIn("Command Advisor", security)
         self.assertIn("127.0.0.1", security)
         self.assertIn("read-only", security.lower())
 

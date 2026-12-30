@@ -348,7 +348,7 @@ def probe_tool(
             cmd = spec.check_cmd.strip()
             argv = None
             python_check = re.fullmatch(r'python3 -c "([^"]+)"', cmd)
-            if re.fullmatch(r"[A-Za-z0-9_-]+ +(?:--version|-V|devices|version)", cmd):
+            if re.fullmatch(r"[A-Za-z0-9_+-]+ +(?:--version|-version|-V|devices|version)", cmd):
                 argv = cmd.split()
                 if argv[0] in ("python3", "python"):
                     argv[0] = sys.executable

@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.4.1 — Zone 1 Dirty Build Sandbox Image (Zero Production Secrets)
+# DarkBox Foundry v0.4.2 — Zone 1 Dirty Build Sandbox Image (Zero Production Secrets)
 #
 # Build with default CLIs (codex + claude):
 #   docker build -f Dockerfile.sandbox -t darkbox-foundry-sandbox:latest .

@@ -1,8 +1,10 @@
 # DarkBox Foundry
 
-**Dual-Zone Multi-CLI Agent Factory: give two or more coding CLIs a shared workspace, a live 4-stage pipeline HUD, a read-only Operator Co-Pilot, and an independent multi-vendor Judge Council.**
+[English](README.md) | [Tiếng Việt](README.vi.md)
 
-[![Version](https://img.shields.io/badge/version-0.4.1-38BDF8?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor) [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
+**Dual-Zone Multi-CLI Agent Factory: give two or more coding CLIs a shared workspace, a live 4-stage pipeline HUD, a read-only Command Advisor, and an independent multi-vendor Judge Council.**
+
+[![Version](https://img.shields.io/badge/version-0.4.2-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor) [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
 
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
@@ -39,7 +41,7 @@ codex login --device-auth
 Inside a fresh clone (Python `>= 3.11` + Git, zero `pip` deps required):
 
 ```bash
-# Instant 0-credential interactive HUD (4-Stage Pipeline + Demo Co-Pilot + sample Pulse gallery + Open Live App)
+# Instant 0-credential interactive HUD (4-Stage Pipeline + Demo Command Advisor + sample Pulse gallery + Open Live App)
 python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080
 
 # 1-command onboarding: runs doctor, builds sandbox image if Docker is running (skip with --no-docker-build),
@@ -69,6 +71,25 @@ Open this repository (darkbox-foundry) and read AI_BOOTSTRAP_PLAYBOOK.md from st
 
 ---
 
+## Recommended Operating Model: 3-Tier Commander + Built-in MCP
+
+| Tier | People and models | Responsibility |
+|---|---|---|
+| **Tier 0 — Commander AI** | A human directing Antigravity, Claude Code, Cursor, Codex CLI, Grok CLI, or MCP-capable ChatGPT, Claude or Gemini Web | Plan host setup and device wiring. With separate host permission, install dependencies. Use MCP to steer the mission, inspect evidence and resolve human decisions. |
+| **Tier 1 — Peer Builders** | 2–3 coding CLIs from different vendors in Zone 1 | Split work on `BOARD.md`, cross-audit changes, run an isolated self-trial and capture screenshots. |
+| **Tier 2 — Independent Judge Council** | A strong reasoning model for review, a vision model for Visual QA, and a Blind User Trialist (`focus = "blind_user_trial"`) | Check the build, review real screenshots and try the documented workflow from a clean start. Report blockers independently of the builders. |
+
+For example, have the Commander ask for a mobile checkout screen, have peers implement and test it, then have the trialist complete a purchase with test data. Inspect the resulting PNG and verdict before starting the next round. The [field notes](docs/FIELD_NOTES.md) document where independent review caught real defects.
+
+### Connect AI (MCP)
+
+- **Local stdio** — from an installed checkout, use `foundry mcp --print-config` or [`.mcp.json.example`](.mcp.json.example). Give the client an absolute config path. From source, run `python3 -m darkbox_foundry.cli mcp --config foundry.toml`.
+- **Remote HTTP** — use **Connect AI (MCP) → Copy MCP Config** in the HUD. Configure a reachable HTTPS endpoint for `POST /mcp` on a client that supports this transport and authentication method. Non-loopback binds require `Authorization: Bearer <token>` and reject invalid or missing credentials with HTTP 401. Set `FOUNDRY_MCP_TOKEN` or `--mcp-token`, or use the generated `mcp.token` in `ops_room_dir` (POSIX mode `0600`). Loopback access is open unless a token is configured.
+- **First call** — ask the client to call `darkbox_status`, inspect `darkbox_read_verdict`, then list and retrieve a PNG via `darkbox_screenshot`. Review any `ACTION_NEEDED:` entries before starting a round.
+- **Trust boundary** — MCP gives full factory control and visual inspection without an arbitrary host root shell. Rounds can execute project code. Use isolation and grant access only to trusted clients. Keep the rest of the HUD private behind a separate login. Never publish the token or put it in a shared board.
+
+The **EN | VI** switch changes both the HUD and the report language. Choose **AI reports** in Command Advisor to override the report language separately. In `[foundry]`, set `ui_language` and `report_language` to `"en"` or `"vi"` for independent defaults. Both default to English. Existing `[copilot]` and `POST /api/copilot` integrations remain supported. Use `[advisor]` and `POST /api/advisor` for new setups.
+
 ## Why Peer-Flat + Multi-Vendor + 3-Role Verification?
 
 Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.1` — read the full deep-dive and measured evidence in **[`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md)**.
@@ -81,9 +102,9 @@ Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.
 
 ### Hierarchical Leader-Worker Tickets vs. Peer-Flat & Single-Vendor vs. Multi-Vendor
 
-| Dimension / Setup | Legacy / Narrow Approach | DarkBox Foundry (`v0.4.1`) |
+| Dimension / Setup | Legacy / Narrow Approach | DarkBox Foundry (`v0.4.2`) |
 |---|---|---|
-| **Coordination** | Hierarchical Leader → Worker tickets bottleneck context and leave workers blind to sibling stubs. | **Peer-Flat + Shared Harness** (`BOARD.md` + `CAPABILITY_MAP.md`) steered by **1 Human Operator + 1 Read-Only Co-Pilot (`[copilot]`)** via 1-click **Send Plan → Team Board**. |
+| **Coordination** | Hierarchical Leader → Worker tickets bottleneck context and leave workers blind to sibling stubs. | **Peer-Flat + Shared Harness** (`BOARD.md` + `CAPABILITY_MAP.md`) steered by **1 Human Operator + 1 Read-Only Command Advisor (`[advisor]`)** via 1-click **Send Plan → Team Board**. |
 | **Vendor Diversity** | **Single-Vendor** (`2x agy`, `2x codex`) meets the `>= 2` slot minimum quickly but shares correlated blind spots. | **2–3 Multi-Vendor** (`codex` + `claude`/`agy` + `grok`) caught real `390×844` mobile contrast/Ready-dot bugs, host `verify_cmd` exposure, timing-math errors, and Windows/UX defects in dogfooding. |
 
 ---
@@ -91,24 +112,24 @@ Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.
 ## Reading a live run
 
 1. Open **Pulse Monitor** in the demo: the gallery shows four HTTP responses (`3/4` pass because redirects count as healthy), and **Open Live App** opens the sample page in a new tab.
-2. Ask the Co-Pilot how to test the empty window, review the proposed plan, and send it to the board (saves a note without launching a round).
+2. Ask the Command Advisor how to test the empty window, review the proposed plan, and send it to the board (saves a note without launching a round).
 3. Use **Send & Run** to start builders (demo runs simulate turns; real runs require signed-in profiles and a working backend).
 4. Watch the 4-stage pipeline and agent cards as builders finish: slot numbers identify the active account without publishing profile paths, and failover counts span the current process.
 5. Check Layer 1 before reading Council votes: a failed gate skips the Council, a fast review can be provisional, and the pipeline returns to idle when the loop stops.
 
-### Connecting Accounts & Live Co-Pilot (Web UI Wizard + Host/Docker Modes)
+### Connecting Accounts & Live Command Advisor (Web UI Wizard + Host/Docker Modes)
 
 If `foundry up` opens the disposable demo, exit with Ctrl+C and run `foundry serve` in the same directory. Visit http://127.0.0.1:8787/ to connect real accounts. A failover slot backs up one builder and does not count as a second peer.
 
-Click **`Accounts & Roles`** in the HUD header (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to configure all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth logins safely (never touches `~/.ssh` or `~/.aws`), run 1-click Codex `Device Login` (`codex login --device-auth` with live verification link + one-time code polling), checkbox-assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Operator Co-Pilot**, append `+ Add Failover Slot`, and click **Save Roles to foundry.toml** to hot-reload immediately (interactive preview only in `demo` mode).
+Click **`Accounts & Roles`** in the HUD header (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to configure all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth logins safely (never touches `~/.ssh` or `~/.aws`), run 1-click Codex `Device Login` (`codex login --device-auth` with live verification link + one-time code polling), checkbox-assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Command Advisor**, append `+ Add Failover Slot`, and click **Save Roles to foundry.toml** to hot-reload immediately (interactive preview only in `demo` mode).
 
-The header splits the engine from logins. **HUD idle**, **Running**, and **Paused** describe only the foundry loop. **Sign in** means the roster is not logged in. **Ready to run** and **Accounts OK** appear only when every builder, judge, and Co-Pilot profile has a login file. **Demo only** is a preview and is never a live login. The login count inside **Accounts & Roles** counts selected profile folders. Several folders can still be the same account. On a phone, the vendor list scrolls above the footer so the next CLI card is not covered. `agy` slots pass `--no-server` so each `profile_dir` uses its own OAuth home instead of one shared daemon.
+The header splits the engine from logins. **HUD idle**, **Running**, and **Paused** describe only the foundry loop. **Sign in** means the roster is not logged in. **Ready to run** and **Accounts OK** appear only when every builder, judge, and Command Advisor profile has a login file. **Demo only** is a preview and is never a live login. The login count inside **Accounts & Roles** counts selected profile folders. Several folders can still be the same account. On a phone, the vendor list scrolls above the footer so the next CLI card is not covered. `agy` slots pass `--no-server` so each `profile_dir` uses its own OAuth home instead of one shared daemon.
 
 Docker starts offline. For trusted cloud builds only, set `docker_network = "bridge"` and `allow_oauth_egress = true` under `[foundry]`. This gives the container network access and read-only access to the selected profile. **Open Live App** starts `preview_cmd` only with `backend = "local"`. For Docker, provide a running app and a reachable preview URL.
 
 Each profile belongs to one role. Pick a role before clicking **+ Add Failover Slot**. If several peers use the same CLI, the first remaining peer in that role gets the backup. Use separate logins for independent review. The wizard separates shared folders in older configurations for you to review before saving. **Preview only** changes the demo only.
 
-**Operator Co-Pilot** respects your configured `judge_backend`: `"host"` runs read-only directly on the host over an empty scratch directory (so `agy`, `codex`, `claude`, and `grok` work out-of-the-box without Docker); `"docker"` runs in a disposable `:ro` container using `docker_image`, `docker_network`, and `allow_oauth_egress`. Treat Co-Pilot questions and board context as data shared with the chosen vendor; see [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
+**Command Advisor** respects your configured `judge_backend`: `"host"` runs read-only directly on the host over an empty scratch directory (so `agy`, `codex`, `claude`, and `grok` work out-of-the-box without Docker); `"docker"` runs in a disposable `:ro` container using `docker_image`, `docker_network`, and `allow_oauth_egress`. Treat Command Advisor questions and board context as data shared with the chosen vendor; see [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
 
 ### Repeating setup
 
@@ -129,7 +150,7 @@ Run `foundry up --no-docker-build --no-serve` to prepare the project without bui
 
 ```mermaid
 flowchart LR
-  OP["Human Operator + Read-Only Co-Pilot ([copilot])"] -->|1-click Send Plan| BOARD
+  OP["Human Operator + Read-Only Command Advisor ([advisor])"] -->|1-click Send Plan| BOARD
   subgraph Z1["Zone 1: Build Sandbox (Docker / SSH / Local)"]
     B1["Peer Builders 1..N (profile_dirs failover)"] <--> BOARD["BOARD.md + Git + darkbox-runs/"]
     ENV["[environment] + [[tools]] -> CAPABILITY_MAP.md"] --> B1
@@ -160,9 +181,9 @@ preview_url = "http://127.0.0.1:3000/"
 
 The HUD starts the foreground command in the workspace, stops it before a build or project change, and restarts it after the run or archive restore. Closing the HUD server stops the process. Use `python` on Windows if needed. This runs generated code with your host permissions. Demo, Docker and SSH workspaces never launch this command on the host. For those backends, use an already running app with a reachable preview URL.
 
-## Key v0.4.1 Configuration Snippets (`foundry.toml`)
+## Key v0.4.2 Configuration Snippets (`foundry.toml`)
 
-See [`foundry.example.toml`](foundry.example.toml) for the full annotated template and [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) for every mount, network, Web HUD, and Co-Pilot security boundary.
+See [`foundry.example.toml`](foundry.example.toml) for the full annotated template and [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) for every mount, network, Web HUD, and Command Advisor security boundary.
 
 ### 1. Dual-Docker Isolation + Ordered `profile_dirs` Failover + `preview_url`
 ```toml
@@ -186,15 +207,15 @@ model = "gpt-6.3-astra"
 reasoning_effort = "high"
 ```
 
-### 2. Realtime Read-Only Operator Co-Pilot (`[copilot]`)
+### 2. Realtime Read-Only Command Advisor (`[advisor]`)
 ```toml
-[copilot]
+[advisor]
 adapter = "codex"            # "agy", "claude", "codex", or "grok" (strictly read-only; never mutates /workspace)
-profile_dirs = ["~/.darkbox-profiles/codex-copilot"]
+profile_dirs = ["~/.darkbox-profiles/codex-advisor"]
 model = "gpt-6.3-astra"
 reasoning_effort = "medium"
 ```
-Chats with live context (`BOARD.md` tail, latest Zone 2 verdict, `CAPABILITY_MAP.md`, 4-stage pipeline status, recent `git log`) via `POST /api/copilot` and offers a 1-click **Send Plan → Team Board** button. In `foundry demo`, runs a deterministic zero-credential advisor labeled `Demo Co-Pilot — configure [copilot] in foundry.toml for live CLI`.
+Chats with live context (`BOARD.md` tail, latest Zone 2 verdict, `CAPABILITY_MAP.md`, 4-stage pipeline status, recent `git log`) via `POST /api/advisor` and offers a 1-click **Send Plan → Team Board** button. In `foundry demo`, runs a deterministic zero-credential advisor labeled `Demo Command Advisor — configure [advisor] in foundry.toml for live CLI`.
 
 ### 3. Universal Remote VM / VPS Backend (`backend = "ssh"`)
 ```toml
@@ -249,11 +270,13 @@ Attach packs via `--pack packs/<name>.toml` or `packs = [...]` under `[foundry]`
 | [`packs/web-fullstack.toml`](packs/web-fullstack.toml) | Node / TS / Python Web + E2E | Ports `3000/5173/8080`, `node-runtime`, `playwright-browser`, `local-dev-server`, `postgres-local` |
 | [`packs/rust-web3.toml`](packs/rust-web3.toml) | Rust, Anchor, Solana / EVM | Cargo cache mount, RPC ports `8899/8545`, `rust-toolchain`, `cargo-clippy`, `anchor-cli`, `local-rpc-validator` |
 | [`packs/gpu-ml.toml`](packs/gpu-ml.toml) | PyTorch CUDA & Local Inference | `gpu = true` (`--gpus all`), HuggingFace cache, `nvidia-gpu`, `pytorch-cuda`, `local-inference-api`, `ffmpeg-media` |
-| [`packs/mobile-adb.toml`](packs/mobile-adb.toml) | Android ADB, Flutter, RN | `/dev/bus/usb` mount, `ADB_SERVER_SOCKET`, `adb-bridge`, `adb-connected-device`, `flutter-sdk`, `metro-bundler` |
+| [`packs/mobile-adb.toml`](packs/mobile-adb.toml) | Android ADB, Flutter, RN | Host ADB probes, optional private bridge, `adb-bridge`, `adb-connected-device`, `flutter-sdk`, `metro-bundler` |
 | [`packs/mcp-and-bridge.toml`](packs/mcp-and-bridge.toml) | MCP Server, Host Bridge, Chrome CDP | `host.docker.internal`, `local-mcp-server` (HTTP/SSE), `host-http-bridge`, `chrome-cdp-browser` |
 
 ### Plugging In MCP Servers, Windows/Host Bridges & Android Phones (`[[tools]]` + `host.docker.internal`)
-Attach [`packs/mcp-and-bridge.toml`](packs/mcp-and-bridge.toml) (and/or [`packs/mobile-adb.toml`](packs/mobile-adb.toml) for Android phones) or add `[[tools]]` entries in `foundry.toml` pointing to `127.0.0.1` for host health checks and `host.docker.internal` in `[environment].extra_env` for Docker Zone 1 access. DarkBox probes every declared MCP server (HTTP/SSE), Windows/macOS host HTTP bridge, Chrome CDP browser, or ADB phone automatically into `/workspace/CAPABILITY_MAP.md` and the HUD so the AI team knows every connected tool without repeated manual prompts.
+Plug in the device or start the local service. Ask **Command Advisor** or an external Commander connected via MCP to help wire and verify it. Choose **+ Attach Tool / Device**, supply a health endpoint or supported version check, and put a concrete invocation in `usage_hint`. **Refresh Capabilities** updates the HUD and `CAPABILITY_MAP.md`. The hint also reaches builder prompts. Use [`packs/mcp-and-bridge.toml`](packs/mcp-and-bridge.toml) for external services. The built-in MCP server works independently.
+
+An online host probe alone cannot prove Docker access. On Linux, a trusted `[environment]` setting such as `extra_devices = ["/dev/video0"]` maps a device into Docker Zone 1 via `--device`. Check permissions first. On Windows, install the right driver and verify a private bridge from the container. For ADB, enable USB debugging and authorize the phone before running `adb devices`. Never expose the ADB port publicly. Review trusted TOML probes carefully because compound commands execute on the host.
 
 ### Universal Rule & Skill Sync (`sync-skills`)
 One `AGENTS.md` + `skills/<name>/SKILL.md` (plus `[environment].extra_skill_dirs` and `$EVO_ARSENAL/skills/`) syncs automatically across every vendor (real copies in Docker/SSH mode; hidden `.foundry-backup` backups for conflicts):
@@ -289,8 +312,8 @@ bash -n install.sh start.sh && ./install.sh --check
 python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-proof" --live-host 127.0.0.1
 ```
 
-- **Linux + Docker release verification (`v0.4.1`):** All unit, Windows 11 concurrency/compat, Accounts & Roles wizard, host/Docker Co-Pilot, partial `builders_ready`, `blind_user_trial`, `preview_cmd`, Dual-Docker enclave, real loopback OpenSSH (`sshd`), and HTTP tests pass with `0 skipped`; see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
-- **Browser acceptance (`scripts/check_demo.py`):** Exercises Desktop (`1440×900`) and Mobile (`390×844`) Chromium views (4-stage pipeline, 6 live agent cards, **Accounts & Roles** wizard modal, sample `pulse.png` gallery, `Open Live App` popup, interactive Co-Pilot + `Send Plan → Team Board`, `overflow=0`, `overlapPx=0`, green `#22C55E` HUD idle dot, `errors=[]`).
+- **Linux + Docker release verification (`v0.4.1`):** All unit, Windows 11 concurrency/compat, Accounts & Roles wizard, host/Docker Command Advisor, partial `builders_ready`, `blind_user_trial`, `preview_cmd`, Dual-Docker enclave, real loopback OpenSSH (`sshd`), and HTTP tests pass with `0 skipped`; see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
+- **Browser acceptance (`scripts/check_demo.py`):** Exercises Desktop (`1440×900`) and Mobile (`390×844`) Chromium views (4-stage pipeline, 6 live agent cards, **Accounts & Roles** wizard modal, sample `pulse.png` gallery, `Open Live App` popup, interactive Command Advisor + `Send Plan → Team Board`, `overflow=0`, `overlapPx=0`, separate engine and login indicators, `errors=[]`).
 - **Built-in Layer 1 Release Hygiene (`darkbox_foundry/judge.py`):** Blocks Zone 2 promotion on leaked private keys, cloud/vendor tokens, staged/obfuscated profile credentials, or RFC 1918 / RFC 6598 private LAN IP addresses.
 
 ## License

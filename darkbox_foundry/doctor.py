@@ -1,6 +1,6 @@
 """Environment diagnostics, OAuth session discovery & auto-config generator (`foundry doctor`).
 
-Core product principle (v0.4.1):
+Core product principle (v0.4.2):
   - DarkBox Foundry is a multi-agent Dual-Zone orchestrator requiring a **minimum
     of `>= 2` CLI slots** for real peer collaboration and independent adversarial
     judging (e.g., `2x agy`, `agy + codex`, `claude + codex`, `codex + grok`).
@@ -364,7 +364,7 @@ def validate_cli_slots(
         _check_role_paths("Judge", j.profile_dirs)
     if copilot:
         cp_paths = copilot.get("profile_dirs") or ([copilot["profile_dir"]] if copilot.get("profile_dir") else [])
-        _check_role_paths("Co-Pilot", [str(p) for p in cp_paths if p])
+        _check_role_paths("Command Advisor", [str(p) for p in cp_paths if p])
 
     warnings: List[str] = []
     if not meets_min:
@@ -381,7 +381,7 @@ def validate_cli_slots(
     if shared_role_profiles:
         warnings.append(
             f"Separate profile folders are required across roles ({', '.join(shared_role_profiles)} share or nest a profile_dir). "
-            "Keep Zone 1 Builders, Zone 2 Judges, and Operator Co-Pilot on distinct isolated profiles per SECURITY_MODEL.md."
+            "Keep Zone 1 Builders, Zone 2 Judges, and Command Advisor on distinct isolated profiles per SECURITY_MODEL.md."
         )
     unsafe_judges = [j.id for j in judges if judge_backend == "host" and j.adapter.strip().lower() in UNSAFE_ZONE2_ADAPTERS]
     if not judges:
@@ -712,7 +712,7 @@ def generate_auto_config(
     judge_backend: str = "host",
     min_cli_slots: int = MIN_CLI_SLOTS,
 ) -> str:
-    """Render a runnable v0.4.1 `foundry.toml` enforcing the `>= 2` CLI slots architecture."""
+    """Render a runnable v0.4.2 `foundry.toml` enforcing the `>= 2` CLI slots architecture."""
     eff_backend = backend or str(doctor_report.get("recommended_backend") or "local")
     all_vendors = list(doctor_report.get("vendors") or [])
     if not all_vendors:
@@ -793,6 +793,8 @@ def generate_auto_config(
         'ops_room_dir = "./release-ops"',
         'rules_file = "./rules/AGENTS.example.md"',
         'skills_dir = "./skills"',
+        'ui_language = "en"',
+        'report_language = "en"',
         "max_rounds = 8",
         "stagnation_limit = 2",
         f"consensus_quorum = {quorum}",
@@ -802,6 +804,7 @@ def generate_auto_config(
         "# Optional Layer 2: Pluggable Environment (or merge a starter pack from ./packs/*.toml)",
         "[environment]",
         "gpu = false",
+        "extra_devices = []",
         "extra_mounts = []",
         "extra_ports = []",
         'extra_hosts = ["host.docker.internal:host-gateway"]',

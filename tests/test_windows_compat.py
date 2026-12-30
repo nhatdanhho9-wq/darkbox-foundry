@@ -90,12 +90,12 @@ class TestWindowsCompat(unittest.TestCase):
             prof = root / "prof"
             ws.mkdir()
             prof.mkdir()
-            spec = adapters.AgentSpec("Co-Pilot", "codex", str(prof))
+            spec = adapters.AgentSpec("Command Advisor", "codex", str(prof))
             captured: dict[str, object] = {}
 
             fake_proc = MagicMock()
             fake_proc.returncode = 0
-            fake_proc.communicate.return_value = ("Windows Co-Pilot OK", "")
+            fake_proc.communicate.return_value = ("Windows Command Advisor OK", "")
 
             def fake_popen(cmd, **kwargs):
                 captured["cmd"] = list(cmd)
@@ -111,7 +111,7 @@ class TestWindowsCompat(unittest.TestCase):
                 res = adapters.run_agent_local(spec, "Check status", ws, read_only=True, judge_backend="host")
 
             self.assertTrue(res.ok)
-            self.assertEqual(res.stdout, "Windows Co-Pilot OK")
+            self.assertEqual(res.stdout, "Windows Command Advisor OK")
             self.assertEqual(captured["cmd"][0], r"C:\Users\dev\npm\codex.cmd")
             self.assertIsNone(captured["start_new_session"])
 
@@ -119,7 +119,7 @@ class TestWindowsCompat(unittest.TestCase):
         repo = pathlib.Path(__file__).resolve().parent.parent
         for fname in ("start.sh", "start.bat"):
             txt = (repo / fname).read_text(encoding="utf-8")
-            self.assertIn("v0.4.1", txt, f"{fname} should carry v0.4.1 header")
+            self.assertIn("v0.4.2", txt, f"{fname} should carry v0.4.2 header")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.4.1 — AI Bootstrap Playbook
+# DarkBox Foundry v0.4.2 — AI Bootstrap Playbook
 
 > **Audience:** Developers or operators handing this repo to an AI assistant (`agy`, `claude`, `codex`, `grok`, or `opencode`) to audit the host, configure `>= 2` CLI slots, attach custom tools/environments, and run a verified loop.
 > **Zero external Python runtime deps** (`Python >= 3.11` stdlib, MIT). **BYOS:** users remain responsible for vendor CLI Terms of Service and rate limits. **Shared Arsenal:** `arsenal_dir` (default `./evo-arsenal`, mounted at `/arsenal` in Docker, exported as `$EVO_ARSENAL`) stores persistent local `bin/`, `lib/`, and `skills/`.
@@ -42,12 +42,13 @@ DarkBox Foundry is a **Dual-Zone Multi-CLI Agent Factory** with explicit, audite
 | `darkbox_foundry/accounts.py` | Web HUD **Accounts & Roles** connect wizard backend (5-CLI status, `$HOME` OAuth import, Codex device-auth URL/code polling, surgical TOML writer & hot-reload) |
 | `darkbox_foundry/live.py` | Thread-safe Windows/POSIX atomic `ops_room_dir/live_status.json` writer (`RLock` + `PermissionError` retry) for the 4-stage live pipeline and slot/failover telemetry |
 | `darkbox_foundry/preview.py` | Managed foreground `preview_cmd` process lifecycle for trusted local workspaces (stops on builds, project switches, and HUD shutdown) |
-| `darkbox_foundry/advisor.py` | Read-only Realtime Operator Co-Pilot (`[copilot]`, respects `judge_backend = "host" | "docker"` over an empty scratch dir, plus demo grounded advisor) and `preview_url` discovery |
+| `darkbox_foundry/advisor.py` | Read-only Realtime Command Advisor (`[advisor]`, respects `judge_backend = "host" | "docker"` over an empty scratch dir, plus demo grounded advisor) and `preview_url` discovery |
 | `darkbox_foundry/sandbox.py` | Parallel round orchestrator, prompt builder, auto-sync, Hybrid Judge loop, stagnation & quorum auto-stop |
 | `darkbox_foundry/judge.py` | Zone 2 Layer 1 secret/LAN-IP hygiene + partial `builders_ready` + sandboxed verify command + Layer 2 parallel AI Judge Council & `blind_user_trial` trialist |
 | `darkbox_foundry/skill_sync.py` | Universal `AGENTS.md` + `SKILL.md` + `extra_skill_dirs` synchronizer across all 5 vendor discovery paths |
 | `darkbox_foundry/workspace.py` | Archive-First `init_workspace`, `list_runs`, `switch_run`, `ensure_arsenal`, `merge_inbox_and_commit` |
-| `darkbox_foundry/web.py` + `hud.py` | Zero-dependency `ThreadingHTTPServer` Live Web HUD (`/`, `/demo/pulse`, `/api/live`, `/api/accounts*`, `/api/copilot`, `/api/file`, `/api/img`, `/api/inject`, `/api/new-project`, `/api/switch-run`, `/api/toggle-pause`) |
+| `darkbox_foundry/mcp_server.py` | Built-in MCP via `foundry mcp --config foundry.toml` (stdio) or `POST /mcp` (HTTP). Use `foundry mcp --print-config` for client settings. Keep tokens out of the workspace. |
+| `darkbox_foundry/web.py` + `hud.py` | Zero-dependency `ThreadingHTTPServer` Live Web HUD (`/`, `/demo/pulse`, `/api/live`, `/api/accounts*`, `/api/advisor`, `/api/file`, `/api/img`, `/api/inject`, `/api/new-project`, `/api/switch-run`, `/api/toggle-pause`) |
 | `darkbox_foundry/demo.py` | Zero-credential disposable demo workspace (`foundry demo`) with sample Pulse preview & `pulse.png` gallery |
 | `install.sh`, `install.ps1`, `start.sh`, `start.bat` | Zero-prereq blank-machine installers (Linux/macOS/VPS + Windows `winget`) and 1-command `foundry up` launchers |
 | `Dockerfile.sandbox` + `docker-compose.yml` | Hardened Zone 1 container image with `ARG INSTALL_CLIS` selectable vendor CLI installation |
@@ -109,7 +110,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 **Gate Criteria:**
-- Version prints `darkbox-foundry 0.4.1`.
+- Version prints `darkbox-foundry 0.4.2`.
 - `py_compile` exits `0`.
 - `unittest` passes all tests with `0` failures and `0` errors.
 

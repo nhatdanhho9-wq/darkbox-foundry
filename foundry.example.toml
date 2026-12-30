@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.4.1 — Example Multi-CLI Configuration
+# DarkBox Foundry v0.4.2 — Example Multi-CLI Configuration
 # Bring Your Own OAuth Subscriptions (Codex, Grok, Claude Code, Antigravity, OpenCode, or Custom CLI).
 # Core Principle: Configure >= 2 CLI slots for real Dual-Zone peer collaboration + independent judging.
 # Zero API keys required when using flat-rate CLI OAuth profiles.
@@ -17,6 +17,8 @@ arsenal_dir = "./evo-arsenal"
 ops_room_dir = "./release-ops"
 rules_file = "./rules/AGENTS.example.md"
 skills_dir = "./skills"
+ui_language = "en"      # HUD labels, "en" or "vi"
+report_language = "en"  # Builder, judge and advisor reports, "en" or "vi"
 max_rounds = 8
 stagnation_limit = 2
 consensus_quorum = 2
@@ -28,13 +30,13 @@ pass_threshold = 85
 # Trusted local backend only. The standalone HUD owns this foreground process.
 # preview_cmd = ["python3", "timer_app.py"]
 
-# Optional Realtime Operator Co-Pilot (1 chosen read-only Chief-of-Staff CLI inside the Live Web HUD)
+# Optional Realtime Command Advisor (1 chosen read-only Chief-of-Staff CLI inside the Live Web HUD)
 # Respects `judge_backend`: "host" runs read-only directly on the host (works without Docker on Windows/macOS/Linux);
 # "docker" runs inside a disposable read-only Docker mount using `docker_image` + `docker_network`.
 # Supported adapters: "agy", "claude", "codex", or "grok". Never mutates /workspace directly.
-# [copilot]
+# [advisor]
 # adapter = "codex"
-# profile_dirs = ["~/.darkbox-profiles/codex-copilot", "~/.darkbox-profiles/codex-copilot-2"]
+# profile_dirs = ["~/.darkbox-profiles/codex-advisor", "~/.darkbox-profiles/codex-advisor-2"]
 # model = "gpt-6.3-astra"
 # reasoning_effort = "high"
 
@@ -42,6 +44,7 @@ pass_threshold = 85
 # Customize GPU passthrough, read-only data mounts, exposed ports, host aliases, env vars, and extra skill directories.
 [environment]
 gpu = false  # set true to inject `--gpus all` in Docker Zone 1 mode
+extra_devices = []  # Docker Zone 1 only, e.g. ["/dev/video0"] after checking host permissions
 extra_mounts = []  # e.g. ["./fixtures:/fixtures:ro", "~/.cache/pip:/profile/.cache/pip:rw"]
 extra_ports = []   # e.g. ["3000:3000", "8080:8080"]
 extra_hosts = ["host.docker.internal:host-gateway"]
@@ -62,6 +65,7 @@ extra_skill_dirs = []  # e.g. ["./custom-skills"] — auto-synced by `foundry sy
 # Declarative Custom Tools & Services (probed into /workspace/CAPABILITY_MAP.md + Live Web HUD)
 [[tools]]
 name = "python-runtime"
+usage_hint = "Run python3 -m unittest discover -s tests from the project root."
 kind = "cli"
 endpoint = ""
 check_cmd = "python3 --version"

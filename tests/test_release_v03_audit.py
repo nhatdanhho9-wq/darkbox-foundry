@@ -1,4 +1,4 @@
-"""End-to-end DarkBox Foundry v0.4.1 release contract, security & zero-leak audit tests."""
+"""End-to-end DarkBox Foundry v0.4.2 release contract, security & zero-leak audit tests."""
 from __future__ import annotations
 
 import json
@@ -32,9 +32,9 @@ REAL_SECRET_RE = re.compile(
 
 class TestReleaseV03Audit(unittest.TestCase):
     def test_version_041_parity_and_zero_runtime_deps(self) -> None:
-        self.assertEqual(__version__, "0.4.1")
+        self.assertEqual(__version__, "0.4.2")
         pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyproject["project"]["version"], "0.4.1")
+        self.assertEqual(pyproject["project"]["version"], "0.4.2")
         self.assertEqual(pyproject["project"]["dependencies"], [])
         self.assertEqual(pyproject["project"]["requires-python"], ">=3.11")
 
@@ -46,10 +46,10 @@ class TestReleaseV03Audit(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("0.4.1", proc.stdout)
+        self.assertIn("0.4.2", proc.stdout)
 
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("0.4.1", readme)
+        self.assertIn("0.4.2", readme)
 
     def test_all_shipped_packs_parse_and_merge_via_load_config(self) -> None:
         packs_dir = REPO_ROOT / "packs"
@@ -213,7 +213,7 @@ class TestReleaseV03Audit(unittest.TestCase):
         playbook_path = REPO_ROOT / "AI_BOOTSTRAP_PLAYBOOK.md"
         self.assertTrue(playbook_path.is_file(), "AI_BOOTSTRAP_PLAYBOOK.md must exist")
         playbook = playbook_path.read_text(encoding="utf-8")
-        for phrase in ("0.4.1", "foundry doctor", "foundry demo", "INSTALL_CLIS", "CAPABILITY_MAP.md", "--serve", "Terms of Service", "rate limits", "arsenal_dir"):
+        for phrase in ("0.4.2", "foundry doctor", "foundry demo", "INSTALL_CLIS", "CAPABILITY_MAP.md", "--serve", "Terms of Service", "rate limits", "arsenal_dir"):
             self.assertIn(phrase, playbook, f"AI_BOOTSTRAP_PLAYBOOK.md missing required reference: {phrase}")
 
         # Public-ship comms hygiene: zero informal "Custom Toys" phrasing anywhere in docs
