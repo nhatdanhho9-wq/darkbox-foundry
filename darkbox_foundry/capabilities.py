@@ -352,6 +352,14 @@ def probe_tool(
                 argv = cmd.split()
                 if argv[0] in ("python3", "python"):
                     argv[0] = sys.executable
+            elif cmd in {
+                "nvidia-smi --query-gpu=name,memory.total --format=csv,noheader",
+                "python3 -I --version",
+                "python -I --version",
+            }:
+                argv = cmd.split()
+                if argv[0] in ("python3", "python"):
+                    argv[0] = sys.executable
             elif python_check:
                 argv = [sys.executable, "-c", python_check[1]]
             # Other compound commands are for trusted local TOML only.

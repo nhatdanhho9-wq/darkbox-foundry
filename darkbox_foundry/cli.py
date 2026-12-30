@@ -1,4 +1,4 @@
-"""DarkBox Foundry CLI (`foundry up | doctor | demo | init | sync-skills | capabilities | run | serve | judge | list-runs | switch-run`)."""
+"""DarkBox Foundry CLI (`foundry up | doctor | demo | init | sync-skills | capabilities | run | serve | judge | mcp | list-runs | switch-run`)."""
 from __future__ import annotations
 
 import argparse
@@ -12,6 +12,7 @@ import pathlib
 import shlex
 import signal
 import sys
+import tempfile
 import threading
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -241,7 +242,7 @@ def main(argv: List[str] | None = None) -> int:
         description="DarkBox Foundry — Dual-Zone Multi-CLI Agent Factory",
     )
     ap.add_argument("-V", "--version", action="version", version=f"darkbox-foundry {__version__}")
-    ap.add_argument("-c", "--config", default="foundry.toml", help="Path to foundry TOML config")
+    ap.add_argument("-c", "--config", default=None, help="Path to foundry TOML config (default: foundry.toml)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_up = sub.add_parser("up", help="Prepare Foundry and launch the HUD or credential-free demo")
@@ -310,11 +311,14 @@ def main(argv: List[str] | None = None) -> int:
 
     p_mcp = sub.add_parser("mcp", help="Run the newline-delimited MCP server over stdio")
     p_mcp.add_argument("-c", "--config", default=argparse.SUPPRESS)
+    p_mcp.add_argument("--demo", action="store_true", help="Serve a disposable zero-credential demo workspace over stdio")
     p_mcp.add_argument("--print-config", action="store_true", help="Print a client configuration and exit")
     for subparser in (p_demo, p_run, p_serve, p_up):
         subparser.add_argument("--mcp-token", help="Bearer token for POST /mcp (prefer FOUNDRY_MCP_TOKEN)")
 
     args = ap.parse_args(argv)
+    config_explicit = args.config is not None
+    args.config = args.config or "foundry.toml"
     if args.cmd == "mcp":
         if args.print_config:
             print(json.dumps({"mcpServers": {"darkbox": {"command": sys.executable, "args": [
@@ -322,6 +326,21 @@ def main(argv: List[str] | None = None) -> int:
             ]}}}, indent=2))
             return 0
         args.host, args.port = "127.0.0.1", 0
+        default_cfg = pathlib.Path(args.config).expanduser().resolve()
+        if args.demo or (not config_explicit and not default_cfg.is_file()):
+            from .demo import prepare_demo
+
+            with tempfile.TemporaryDirectory(prefix="foundry-mcp-demo-") as temp:
+                options = prepare_demo(pathlib.Path(temp))
+                with create_hud_server(host="127.0.0.1", port=0, **options) as srv:
+                    worker = threading.Thread(target=srv.serve_forever, daemon=True)
+                    worker.start()
+                    try:
+                        srv.mcp.stdio()
+                    finally:
+                        srv.shutdown()
+                        worker.join()
+            return 0
     if args.cmd == "up":
         return _up(args)
 

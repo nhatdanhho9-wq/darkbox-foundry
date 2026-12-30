@@ -218,6 +218,8 @@ class TestI18nAdvisorAndHotplug(unittest.TestCase):
         _, live = self._call(base, "/api/live")
         self.assertIn("Connect Android USB debugging on test phone", live["action_needed"])
         self.assertTrue(any(t["name"] == "usb-cam-check" and t["usage_hint"] == "Read frames from /dev/video0" for t in live["tools"]))
+        self.assertEqual(live["capabilities"]["environment"]["extra_devices"], ["/dev/video0"])
+        self.assertNotIn("extra_env", live["capabilities"]["environment"])
 
         # Remove tool cleanly
         code_rm, rm = self._call(base, "/api/tools/remove", {"name": "usb-cam-check"})

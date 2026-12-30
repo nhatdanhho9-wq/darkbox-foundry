@@ -106,8 +106,9 @@ def tool_request(body, remove=False):
     fields["kind"] = fields["kind"] or "cli"
     command = fields["check_cmd"]
     if command and not re.fullmatch(
-        r"(?:python3?|node|npm|git|playwright|docker|go|rustc|cargo|adb|ffmpeg|cmake|java|gcc) (?:--version|-V)"
-        r"|adb (?:devices|version)|go version|nvidia-smi --version", command
+        r"(?:python3?|node|npm|git|playwright|docker|go|rustc|cargo|adb|ffmpeg|flutter|anchor|solana|cmake|make|java|gcc|clang|rg|uv|ollama) (?:--version|-V)"
+        r"|python3? -I --version|ffmpeg -version|adb (?:devices|version)|go version"
+        r"|nvidia-smi (?:--version|--query-gpu=name,memory\.total --format=csv,noheader)", command
     ):
         raise ValueError("Use a version probe such as python3 --version, adb devices, or an HTTP endpoint.")
     if fields["endpoint"]:

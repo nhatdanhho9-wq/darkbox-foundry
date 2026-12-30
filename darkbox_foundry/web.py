@@ -30,6 +30,18 @@ from .workspace import ensure_arsenal, init_workspace, inject_board_note, list_r
 SKIP_DIRS = {".git", "node_modules", "target", ".venvs", "venv", "__pycache__"}
 
 
+def _public_environment(env: Dict[str, Any]) -> Dict[str, Any]:
+    """Expose device and mount overrides. Never send raw environment values."""
+    return {
+        "gpu": bool(env.get("gpu")),
+        "extra_devices": list(env.get("extra_devices") or []),
+        "extra_mounts": list(env.get("extra_mounts") or []),
+        "extra_ports": list(env.get("extra_ports") or []),
+        "extra_hosts": list(env.get("extra_hosts") or []),
+        "extra_env_preview": dict(env.get("extra_env_preview") or {}),
+    }
+
+
 def _safe_workspace_path(workspace_dir: pathlib.Path, rel: str) -> Optional[pathlib.Path]:
     try:
         root = workspace_dir.resolve()
@@ -239,8 +251,21 @@ def create_hud_server(
             for key in tuning.keys() & patch.keys():
                 tuning[key] = int(patch[key])
 
-    mcp = MCPServer(workspace_dir, ops_room_dir, config_path, lambda: server.server_address,
-                    resolve_token(host, ops_room_dir, mcp_token), apply_settings)
+    mcp = MCPServer(
+        workspace_dir,
+        ops_room_dir,
+        config_path,
+        lambda: server.server_address,
+        resolve_token(host, ops_room_dir, mcp_token),
+        apply_settings,
+        defaults={
+            **tuning,
+            **languages,
+            "backend": backend,
+            "judge_backend": judge_backend,
+            "docker_network": docker_network,
+        },
+    )
     preview = Preview(workspace_dir, preview_cmd if backend == "local" else None)
     closed = False
     capability_lock = threading.Lock()
@@ -363,6 +388,19 @@ def create_hud_server(
             if parsed.path in ("/", "/index.html"):
                 self._send(200, HUD_HTML.encode("utf-8"))
                 return
+            if parsed.path == "/mcp":
+                auth = self.headers.get("Authorization", "").encode()
+                if mcp.token and not hmac.compare_digest(auth, ("Bearer " + mcp.token).encode()):
+                    self._send(401, b'{"error":"Bearer token required"}', "application/json")
+                    return
+                self.send_response(405)
+                self.send_header("Allow", "POST")
+                self.send_header("Content-Type", "application/json")
+                body = b'{"error":"Use POST /mcp with JSON-RPC 2.0"}'
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if parsed.path == "/demo/pulse" and backend == "demo":
                 self._send(200, pathlib.Path(__file__).with_name("pulse.html").read_bytes())
                 return
@@ -397,7 +435,7 @@ def create_hud_server(
                     "toolchains": [{"name": c["name"], "status": c["status"]} for c in caps["toolchains"]],
                     "tools": [{k: t.get(k, "") for k in ("name", "kind", "description", "usage_hint", "status", "latency_ms")}
                               for t in caps["tools"]],
-                    "environment": {"gpu": caps["environment"]["gpu"]},
+                    "environment": _public_environment(caps.get("environment") or {}),
                     "arsenal": data["arsenal"],
                 }
                 data["tools"] = data["capabilities"]["tools"]
@@ -464,8 +502,9 @@ def create_hud_server(
             persistent = backend != "demo" and config_path is not None
             if path == "/api/settings/language":
                 patch = {k: settings.language(body[k]) for k in languages if k in body}
-                if not patch and "language" in body:
-                    patch = dict.fromkeys(languages, settings.language(body["language"]))
+                if not patch and ("language" in body or "lang" in body):
+                    chosen = body["language"] if "language" in body else body["lang"]
+                    patch = dict.fromkeys(languages, settings.language(chosen))
                 if not patch:
                     raise ValueError("Choose ui_language or report_language.")
                 if persistent:

@@ -1,6 +1,6 @@
-# DarkBox Foundry — Engineering Field Notes (v0.2.0 -> v0.4.1)
+# DarkBox Foundry — Engineering Field Notes (v0.2.0 -> v0.4.2)
 
-These field notes record concrete architectural lessons from dogfooding DarkBox Foundry on its own codebase across `v0.2.0`, `v0.3.0`, `v0.4.0`, and `v0.4.1`. Every pattern below comes from real multi-agent runs, independent host gates, 3-vendor Zone 2 reviews, and blind end-user trials.
+These field notes record concrete architectural lessons from dogfooding DarkBox Foundry on its own codebase across `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.4.1`, and `v0.4.2`. Every pattern below comes from real multi-agent runs, independent host gates, 3-vendor Zone 2 reviews, and blind end-user trials.
 
 ---
 
@@ -13,12 +13,12 @@ Most multi-agent frameworks copy a traditional software org chart: one **Leader 
 | **Context bottleneck** | Every architectural invariant, diff, and error must funnel through the single Leader's context window; compaction drops subtle details. | Every peer reads the real repository, `CAPABILITY_MAP.md`, and `BOARD.md` directly. No manager summarization tax. |
 | **Turn overhead** | Multi-turn ticket drafting, assignment, status polling, and re-triage burn 30–40% of agent turns before code moves. | Peers self-claim non-overlapping slices in Round 1 and land tested code immediately. |
 | **Cross-audit & stub catching** | Workers only see their own ticket; nobody checks whether a sibling shipped a stub, broke a shared contract, or hardcoded a workaround. | Peers read each other's commits and `BOARD.md` updates, rotating upward to fix failing `[HOST GATE VERDICT]` items and audit sibling modules. |
-| **Who holds command?** | The Leader LLM acts as middle management, often drifting from operator intent. | **1 Human Operator + 1 Realtime Read-Only Command Advisor CLI** (`[copilot]`) holds strategic command without sitting inside the builder loop as a bottleneck. |
+| **Who holds command?** | The Leader LLM acts as middle management, often drifting from operator intent. | **1 Human Operator + 1 Realtime Read-Only Command Advisor CLI** (`[advisor]`, with backward-compatible `[copilot]` alias) or external Commander AI via built-in MCP holds strategic command without sitting inside the builder loop as a bottleneck. |
 | **Quality enforcement** | Leader grades its own delegated work (high risk of self-congratulatory PASS). | **Zone 2 Hybrid Judge** runs outside Zone 1: Layer 1 deterministic checks (`verify_cmd` + zero-leak/profile hygiene) + Layer 2 independent multi-vendor read-only Council. |
 
 ### Why Human + 1 Command Advisor + Peer-Flat Works in Practice
 
-Removing the LLM middle-manager does **not** mean removing direction. The Operator still steers goals, pauses runs, switches archived projects, and reviews verdicts in the Web HUD. Adding a single optional **read-only Command Advisor** (`[copilot]` + `POST /api/copilot`) gives the human a fast Chief-of-Staff that reads `BOARD.md`, the latest Zone 2 verdict, `CAPABILITY_MAP.md`, live pipeline telemetry, and recent git history — and drafts a crisp instruction that the human approves with one click (**Send Plan -> Team Board**).
+Removing the LLM middle-manager does **not** mean removing direction. The Operator still steers goals, pauses runs, switches archived projects, and reviews verdicts in the Web HUD. Adding a single optional **read-only Command Advisor** (`[advisor]` + `POST /api/advisor`, with backward-compatible `[copilot]` / `POST /api/copilot` aliases) gives the human a fast Chief-of-Staff that reads `BOARD.md`, the latest Zone 2 verdict, `CAPABILITY_MAP.md`, live pipeline telemetry, and recent git history — and drafts a crisp instruction that the human approves with one click (**Send Plan -> Team Board**).
 
 ---
 
@@ -67,14 +67,15 @@ Running a blind first-time user trial on Windows 11 (`Python 3.14`) and a fresh-
 
 ---
 
-## 4. Dogfooding Timeline (`v0.2.0 -> v0.3.0 -> v0.4.0 -> v0.4.1`)
+## 4. Dogfooding Timeline (`v0.2.0 -> v0.3.0 -> v0.4.0 -> v0.4.1 -> v0.4.2`)
 
 | Release | Key Engineering Upgrades | Verified Hardening Outcomes |
 |---|---|---|
 | **`v0.2.0`** | Dual-Zone loop, Archive-First workspaces, Universal `sync-skills`, zero-dep Live HUD. | Baseline multi-CLI orchestration without vendor lock-in or pip dependencies. |
 | **`v0.3.0`** | Fail-closed Docker defaults (`--network none`, `/profile` denied, `/arsenal:ro`), scratch promote + profile fingerprinting, `opencode` host Zone 2 refusal, SHA-256 read-only guard, 3-layer Pluggable Environments (`packs/` + `CAPABILITY_MAP.md`), Desktop + Mobile Playwright E2E. | Passed full 78-test suite + real Docker non-root (`UID 10001`, `CapEff=0`) + real browser DOM clicks across a separate Docker network namespace. |
-| **`v0.4.0`** | Dual-Docker Zone 2 (`judge_backend = "docker"` + sandboxed `verify_cmd`), ordered `profile_dirs` 5-hour quota failover, universal `backend = "ssh"` + optional `contrib/kvm-cloudinit/` kit, zero-prereq `install.sh`/`install.ps1` + `foundry up`, atomic `live_status.json` 4-stage pipeline + `Open Live App` preview, and read-only Realtime Command Advisor (`[copilot]` + `POST /api/copilot`). | Clean git release tagged `v0.4.0`, zero secret/private-IP leaks, real loopback OpenSSH test, full Playwright desktop/mobile E2E, and `119/119` passing tests with `0` skipped on Linux + Docker. |
-| **`v0.4.1`** | Web HUD **Accounts & Roles** connect wizard (`/api/accounts*` + Codex device-auth + TOML preservation + hot-reload), Windows 11 atomic `live.py` lock/retry + test parity, host & Docker Command Advisor (`judge_backend` aware), `builders_ready` partial-participation scoring (`PARTIAL_BUILDER_PARTICIPATION`), persistent HUD-owned `preview_cmd`, `packs/mcp-and-bridge.toml`, and first-class Zone 2 `focus = "blind_user_trial"`. | Closed all 5 real Windows 11 + fresh-clone `AGY + Codex` blind-user bugs; verified with `>= 128` passing tests (`0` skipped), zero-leak hygiene, and Desktop + Mobile Chromium E2E exercising the Accounts wizard, Command Advisor, and Open Live App. |
+| **`v0.4.0`** | Dual-Docker Zone 2 (`judge_backend = "docker"` + sandboxed `verify_cmd`), ordered `profile_dirs` 5-hour quota failover, universal `backend = "ssh"` + optional `contrib/kvm-cloudinit/` kit, zero-prereq `install.sh`/`install.ps1` + `foundry up`, atomic `live_status.json` 4-stage pipeline + `Open Live App` preview, and read-only Realtime Command Advisor (`[advisor]`, legacy `[copilot]`). | Clean git release tagged `v0.4.0`, zero secret/private-IP leaks, real loopback OpenSSH test, full Playwright desktop/mobile E2E, and `119/119` passing tests with `0` skipped on Linux + Docker. |
+| **`v0.4.1`** | Web HUD **Accounts & Roles** connect wizard (`/api/accounts*` + Codex device-auth + TOML preservation + hot-reload), Windows 11 atomic `live.py` lock/retry + test parity, host & Docker Command Advisor (`judge_backend` aware), `builders_ready` partial-participation scoring (`PARTIAL_BUILDER_PARTICIPATION`), persistent HUD-owned `preview_cmd`, `packs/mcp-and-bridge.toml`, and first-class Zone 2 `focus = "blind_user_trial"`. | Closed all 5 real Windows 11 + fresh-clone `AGY + Codex` blind-user bugs; verified with `155` passing tests (`0` skipped), zero-leak hygiene, and Desktop + Mobile Chromium E2E exercising the Accounts wizard, Command Advisor, and Open Live App. |
+| **`v0.4.2`** | Built-in zero-dep **DarkBox MCP Control Plane** (`stdio` + fail-closed `POST /mcp` Bearer auth on non-loopback, 12 safe tools incl. PNG `image` blocks), Precision Industrial Foundry carbon/copper HUD overhaul with `@keyframes` & `prefers-reduced-motion`, open-port `+ Attach Tool / Device` + `extra_devices` + cross-platform `packs/`, **Command Advisor** (`Cố Vấn Điều Hành`) unbound onboarding + **Action Needed** strip, and full bilingual `EN | VI` HUD + `report_language` + `README.vi.md`. | Verified with full stdlib unit & MCP E2E suite (`0` skipped), real `stdio` + non-loopback HTTP `401`/`200` transcripts, zero-leak hygiene, and Desktop + Mobile Chromium real-DOM bilingual/MCP checks. |
 
 ---
 

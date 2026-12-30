@@ -177,6 +177,9 @@ class TestMCPServerE2E(unittest.TestCase):
         }
         self.assertEqual(set(tool_names), expected)
         self.assertEqual(len(TOOLS), 12)
+        patch_schema = next(t for t in listed["result"]["tools"] if t["name"] == "darkbox_config")["inputSchema"]["properties"]["patch"]
+        self.assertIs(patch_schema.get("additionalProperties"), False)
+        self.assertNotIn("additionalProperties", patch_schema["properties"])
 
         def call_tool(name: str, arguments: dict | None = None, req_id: int = 1):
             c, body = self._post_mcp(
@@ -397,14 +400,125 @@ class TestMCPServerE2E(unittest.TestCase):
         self.assertNotIn(self.secret_token, proc.stdout)
 
     def test_resolve_token_loopback_vs_explicit_and_non_loopback(self) -> None:
-        ops = self.root / "tok-ops"
-        ops.mkdir()
+        ops = self.root / "tok-ops" / "nested"
         self.assertEqual(resolve_token("127.0.0.1", ops), "")
         self.assertEqual(resolve_token("localhost", ops), "")
         self.assertEqual(resolve_token("127.0.0.1", ops, "explicit-token-abc"), "explicit-token-abc")
         auto = resolve_token("0.0.0.0", ops)
         self.assertGreaterEqual(len(auto), 40)
         self.assertEqual(resolve_token("0.0.0.0", ops), auto)
+
+    def test_stdio_without_config_uses_disposable_demo_and_explicit_missing_config_fails(self) -> None:
+        empty_cwd = self.root / "no-config-cwd"
+        empty_cwd.mkdir()
+        requests = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": None},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": None},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "darkbox_status", "arguments": None}},
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "darkbox_tools",
+                    "arguments": {
+                        "action": "attach",
+                        "name": "cam-probe",
+                        "kind": "device",
+                        "check_cmd": "ffmpeg -version",
+                        "usage_hint": "Capture from /dev/video0",
+                        "extra_devices": ["/dev/video0"],
+                    },
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "darkbox_config",
+                    "arguments": {"action": "patch", "patch": {"verify_cmd": ["python3", "-m", "unittest", "discover", "-v"]}},
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {"name": "darkbox_screenshot", "arguments": {"path": "pulse.png"}},
+            },
+        ]
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(REPO_ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        proc = subprocess.run(
+            [sys.executable, "-m", "darkbox_foundry.cli", "mcp"],
+            input="\n\n".join(json.dumps(r) for r in requests) + "\n\n",
+            cwd=str(empty_cwd),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(list(empty_cwd.iterdir()), [], "Demo stdio fallback must not write files into cwd")
+        stdout_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        self.assertEqual(len(stdout_lines), 6, stdout_lines)
+        by_id = {msg["id"]: msg for msg in (json.loads(ln) for ln in stdout_lines)}
+        self.assertEqual(len(by_id[2]["result"]["tools"]), 12)
+        self.assertFalse(by_id[3]["result"]["isError"])
+        self.assertFalse(by_id[4]["result"]["isError"], by_id[4])
+        self.assertFalse(by_id[5]["result"]["isError"], by_id[5])
+        self.assertEqual(by_id[6]["result"]["content"][0]["type"], "image")
+        self.assertTrue(base64.b64decode(by_id[6]["result"]["content"][0]["data"]).startswith(b"\x89PNG\r\n\x1a\n"))
+
+        # Explicit missing --config must remain fail-closed (rc=2)
+        missing = subprocess.run(
+            [sys.executable, "-m", "darkbox_foundry.cli", "mcp", "--config", str(empty_cwd / "missing.toml")],
+            input='{"jsonrpc":"2.0","id":1,"method":"ping"}\n',
+            cwd=str(empty_cwd),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("CONFIG_NOT_FOUND", missing.stderr)
+
+    def test_mcp_edge_cases_read_only_config_tail_1_and_get_mcp_method_guard(self) -> None:
+        server = self._start_hud(host="0.0.0.0")
+        port = server.server_port
+        token = server.mcp.token
+
+        # GET /mcp without Bearer fails closed with 401; with valid Bearer returns 405 Method Not Allowed
+        with self.assertRaises(HTTPError) as no_auth:
+            urlopen(Request(f"http://127.0.0.1:{port}/mcp", method="GET"), timeout=10)
+        self.assertEqual(no_auth.exception.code, 401)
+        with self.assertRaises(HTTPError) as wrong_method:
+            urlopen(
+                Request(f"http://127.0.0.1:{port}/mcp", headers={"Authorization": f"Bearer {token}"}, method="GET"),
+                timeout=10,
+            )
+        self.assertEqual(wrong_method.exception.code, 405)
+
+        # tail_lines=1 with round filter returns exactly 1 heading line (not the whole round)
+        code, brd = self._post_mcp(
+            port,
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "darkbox_read_board", "arguments": {"round": 1, "tail_lines": 1}}},
+            token=token,
+        )
+        self.assertEqual(code, 200)
+        lines = json.loads(brd["result"]["content"][0]["text"])["board"].splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("Round 001", lines[0])
+
+        # darkbox_config action="read" must not apply an accompanying patch
+        code, cfg_read = self._post_mcp(
+            port,
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "darkbox_config", "arguments": {"action": "read", "patch": {"max_rounds": 99}}}},
+            token=token,
+        )
+        self.assertEqual(code, 200)
+        self.assertNotEqual(json.loads(cfg_read["result"]["content"][0]["text"])["settings"].get("max_rounds"), 99)
 
 
 if __name__ == "__main__":

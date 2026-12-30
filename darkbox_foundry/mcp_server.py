@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import tomllib
+from urllib.parse import urlsplit
 
 from . import __version__
 from .accounts import write_toml_atomic
@@ -34,6 +35,7 @@ def resolve_token(host, ops, token=None):
     except ValueError:
         pass
     path = Path(ops) / "mcp.token"
+    path.parent.mkdir(parents=True, exist_ok=True)
     try:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
@@ -60,10 +62,15 @@ SETTINGS = set(LIMITS) | set(CHOICES) | set(COMMANDS)
 STR = {"type": "string"}
 INT = {"type": "integer"}
 ARGV = {"type": "array", "items": STR}
-PATCH = {"type": "object", "properties": {
-    **{k: dict(INT, minimum=a, maximum=b) for k, (a, b) in LIMITS.items()},
-    **{k: dict(STR, enum=v) for k, v in CHOICES.items()}, **dict.fromkeys(COMMANDS, ARGV)},
-    "additionalProperties": False}
+PATCH = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        **{k: dict(INT, minimum=a, maximum=b) for k, (a, b) in LIMITS.items()},
+        **{k: dict(STR, enum=v) for k, v in CHOICES.items()},
+        **dict.fromkeys(COMMANDS, ARGV),
+    },
+}
 
 
 def tool(tool_id, summary, actions="", required=(), **params):
@@ -97,7 +104,8 @@ TOOLS = [
                      "additionalProperties": False}),
     tool("tools", "List, attach or remove a tool, or refresh CAPABILITY_MAP.md.",
          "list attach remove refresh", name=STR, kind=STR, description=STR, usage_hint=STR,
-         endpoint=STR, check_cmd={"oneOf": [STR, ARGV]}, environment={"type": "object"}),
+         endpoint=STR, check_cmd={"oneOf": [STR, ARGV]}, environment={"type": "object"},
+         gpu={"type": "boolean"}, extra_ports=ARGV, extra_hosts=ARGV, extra_mounts=ARGV, extra_devices=ARGV),
 ]
 SCHEMAS = {t["name"]: t["inputSchema"] for t in TOOLS}
 PRIVATE = re.compile(r"(?i)(?:auth|secret|token|credential|password|private[_-]?key|id_rsa|id_ed25519|"
@@ -136,22 +144,23 @@ def validate_patch(patch):
             cmd = " ".join(v)
             # Only fixed, shell-free invocations. Never allow interpreter code or arbitrary scripts.
             pattern = (r"python3? -m http\.server [1-9]\d{3,4}(?: --bind 127\.0\.0\.1)?" if k == "preview_cmd"
-                       else r"(?:python3? (?:--version|-m (?:unittest(?: discover(?: -s tests)?)?|pytest)(?: -q)?)|pytest(?: -q)?|git --version)")
+                       else r"(?:python3? (?:--version|-m (?:unittest(?: discover(?: -s tests)?)?|pytest)(?: -[qv])?)|pytest(?: -[qv])?|git --version)")
             if any(" " in s for s in v) or not re.fullmatch(pattern, cmd):
                 raise ValueError("Unsupported command. Configure custom commands locally.")
 
 
 class MCPServer:
-    def __init__(self, workspace, ops, config, address, token, apply_settings=None):
+    def __init__(self, workspace, ops, config, address, token, apply_settings=None, defaults=None):
         self.root, self.ops = Path(workspace).resolve(), Path(ops)
         self.config, self.address, self.token = config, address, token
         self.apply_settings = apply_settings
         self.lock = threading.Lock()
+        self.defaults = dict(defaults or {})
         self.overrides = {}
 
     def api(self, route, payload=None):
         host, port = self.address()[:2]
-        conn = http.client.HTTPConnection("127.0.0.1" if host == "0.0.0.0" else host, port, timeout=45)
+        conn = http.client.HTTPConnection("127.0.0.1" if host in ("0.0.0.0", "::", "") else host, port, timeout=45)
         headers = {"Content-Type": "application/json"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
@@ -223,7 +232,8 @@ class MCPServer:
             self.overrides.update(patch)
         if patch and self.apply_settings:
             self.apply_settings(patch)
-        public = {k: v for k, v in foundry.items() if k in SETTINGS}
+        merged = {**self.defaults, **foundry}
+        public = {k: v for k, v in merged.items() if k in SETTINGS}
         # Locally configured custom argv may include positional credentials.
         for key in public.keys() & set(COMMANDS):
             try:
@@ -238,6 +248,8 @@ class MCPServer:
         state = self.api("accounts")
         vendors = state["vendors"]
         if action == "assign":
+            if "adapter" not in args or "roles" not in args:
+                raise ValueError("adapter and roles are required")
             roles = args["roles"]
             if not isinstance(roles, list) or set(roles) - {"advisor", "judge", "builder"}:
                 raise ValueError("Invalid roles")
@@ -312,7 +324,7 @@ class MCPServer:
                 return self.read(path, True)
             return {"path": path, "content": self.read(path)}
         if name == "darkbox_read_board":
-            board = self.read("BOARD.md")
+            board = self.read("BOARD.md") if self.path("BOARD.md").is_file() else ""
             if "round" in args:
                 board = "".join(s for s in re.split(r"(?im)(?=^## \[Round )", board)
                                 if re.match(r"(?i)^## \[Round 0*" + str(args["round"]) + r"\b", s))
@@ -321,7 +333,7 @@ class MCPServer:
                 keep = max(1, args["tail_lines"])
                 # A round filter's heading must survive a short tail.
                 if lines and lines[0].lower().startswith("## [round") and len(lines) > keep:
-                    board = "\n".join([lines[0], *lines[-(keep - 1):]])
+                    board = lines[0] if keep == 1 else "\n".join([lines[0], *lines[-(keep - 1):]])
                 else:
                     board = "\n".join(lines[-keep:])
             return {"board": board, "project_brain": self.read("PROJECT_BRAIN.md")
@@ -332,13 +344,23 @@ class MCPServer:
                 return json.loads(files[-1].read_text(encoding="utf-8"))
             return {"status": "pending"}
         if name == "darkbox_config":
-            return self.settings(args.get("patch", {}))
+            return self.settings({} if action == "read" else args.get("patch", {}))
         if name == "darkbox_accounts":
             return self.accounts(action, args)
         if name == "darkbox_tools":
             if action != "list":
                 route = {"refresh": "capabilities/refresh", "attach": "tools/add", "remove": "tools/remove"}[action]
-                self.api(route, {k: v for k, v in args.items() if k != "action"})
+                env_keys = ("gpu", "extra_ports", "extra_hosts", "extra_mounts", "extra_devices")
+                payload = {k: v for k, v in args.items() if k not in ("action", *env_keys)}
+                top_env = {k: args[k] for k in env_keys if k in args}
+                if top_env:
+                    raw_env = payload.get("environment")
+                    if raw_env is not None and not isinstance(raw_env, dict):
+                        raise ValueError("environment must be an object")
+                    merged_env = dict(raw_env or {})
+                    merged_env.update(top_env)
+                    payload["environment"] = merged_env
+                self.api(route, payload)
             return self.api("live")["capabilities"]
         if name == "darkbox_directive" or (name == "darkbox_run_control" and action == "start"):
             rounds = args.get("extra_rounds", 1) if action == "start" else args.get("trigger_rounds", 0)
@@ -358,14 +380,17 @@ class MCPServer:
             return self.api("toggle-pause", {})
         if name == "darkbox_projects":
             if action == "switch":
-                run = args["run_name"]
-                if run not in [r["name"] for r in live["runs"]["archived_runs"]] or "/" in run or "\\" in run:
+                run = args.get("run_name")
+                if not run or run not in [r["name"] for r in live["runs"]["archived_runs"]] or "/" in run or "\\" in run:
                     raise ValueError("Unknown archive")
                 return self.api("switch-run", {"run_name": run})
             if action == "new":
+                title = args.get("title")
+                if not title or not title.strip():
+                    raise ValueError("title is required")
                 patch = {k: args[k] for k in (*COMMANDS, "report_language") if k in args}
                 validate_patch(patch)
-                data = self.api("new-project", {"title": args["title"], "goal": args.get("mission", "")})
+                data = self.api("new-project", {"title": title, "goal": args.get("mission", "")})
                 if args.get("mission"):
                     self.mission(args["mission"])
                 if patch:
@@ -398,7 +423,9 @@ class MCPServer:
         if "id" not in request:
             return None
         response["id"] = request["id"]
-        method, params = request["method"], request.get("params", {})
+        method = request["method"]
+        raw_params = request.get("params")
+        params = {} if raw_params is None else raw_params
         if not isinstance(params, dict):
             return error(-32602, "Invalid params")
         if method == "initialize":
@@ -420,8 +447,10 @@ class MCPServer:
             if not isinstance(name, str) or name not in SCHEMAS:
                 return error(-32602, "Unknown tool")
             try:
+                raw_args = params.get("arguments")
+                tool_args = {} if raw_args is None else raw_args
                 with self.lock:
-                    output = self.call(name, params.get("arguments", {}))
+                    output = self.call(name, tool_args)
                 if name == "darkbox_screenshot" and output.get("type") == "image":
                     block = output
                 else:
@@ -448,6 +477,8 @@ class MCPServer:
 
     def stdio(self):
         for line in sys.stdin.buffer:
+            if not line.strip():
+                continue
             response = self.process(line)
             if response is not None:
                 print(json.dumps(response, separators=(",", ":")), flush=True)
@@ -462,8 +493,8 @@ class MCPServer:
             return send(401, {"error": "Bearer token required"})
         origin = handler.headers.get("Origin")
         if not self.token:
-            host = handler.headers.get("Host", "").split(":")[0].lower()
             try:
+                host = (urlsplit("//" + handler.headers.get("Host", "")).hostname or "").lower()
                 local = host == "localhost" or ipaddress.ip_address(host).is_loopback
             except ValueError:
                 local = False

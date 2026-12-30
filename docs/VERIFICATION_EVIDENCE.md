@@ -8,6 +8,12 @@ The test client reached a disposable demo bound to all interfaces via loopback. 
 
 The refreshed screenshots below match all 15 files with the same names in the lab screenshot directory. Both runs measured zero horizontal overflow, clipped controls, account footer overlap and console errors. The Linux suite passed 195 tests in 52.560 seconds. The lab stores this run's separate MCP transcript, geometry reports and SHA-256 manifest in `/workspace/evidence/r010-agent05/`. The earlier host gate reported 80/100 without a breakdown or council votes. These local checks do not establish an independent release verdict.
 
+## Round 010 · MCP schema, live devices, and stdio without a config file
+
+`darkbox_config` publishes `additionalProperties: false` beside `properties`, not inside that object. `GET /mcp` returns 401 without a Bearer token on a non-loopback bind, and 405 when the token is valid. `foundry mcp` with no config file serves a disposable demo over stdio and leaves the working directory empty. An explicit missing `--config` still exits 2 with `CONFIG_NOT_FOUND`. `/api/live` reports `extra_devices`, mounts, ports, and hosts, and omits raw environment values. Approved probes such as `ffmpeg -version`, `python3 -I --version`, and the GPU `nvidia-smi` query run without a shell.
+
+A later Linux run passed **197 tests in 55.433 seconds** (`0` failures, `0` skipped), including `tests/test_mcp_server.py`, `tests/test_i18n_and_hotplug.py`, and `tests/test_packs_cross_platform.py`. `scan_secret_hygiene(check_private_ips=True)` returned `{"clean": true, "hits": []}`. `docs/assets/` and `/workspace/screenshots/` each contain 26 PNG names and the SHA-256 of every shared name matches. Eleven of those names are byte-identical aliases of the 15 captures above (`foundry-hud-desktop-1440x900.png`, `foundry-hud-mobile-390x844.png`, and the role and two-peer aliases). This note does not replace a new host-gate score.
+
 ## Round 009 · Built-in MCP
 
 On Linux, the subprocess and live HUD checks passed with temporary workspaces. Reproduce them from the repository root with the following command. The optional evidence file contains the actual requests and response bodies, including the Base64 image. It records whether authorization was supplied and omits the credential.
