@@ -17,6 +17,7 @@ from .adapters import AgentSpec, ExecResult, describe_isolation, run_agent_local
 from .capabilities import EnvironmentConfig, ToolSpec, discover_capabilities, write_capability_map
 from .doctor import validate_cli_slots
 from .hud import HUD_HTML
+from .preview import Preview
 from . import advisor, live
 from .sandbox import run_foundry_loop
 from .ssh_backend import SSHConfig
@@ -135,6 +136,7 @@ def create_hud_server(
     config_dir: Optional[pathlib.Path] = None,
     ssh_config: Optional[SSHConfig | Dict[str, Any]] = None,
     preview_url: str = "",
+    preview_cmd: Optional[Sequence[str]] = None,
     copilot: Optional[dict] = None,
     external_running: Optional[threading.Event] = None,
     executor: Callable[..., ExecResult] = run_agent_local,
@@ -155,6 +157,8 @@ def create_hud_server(
         return data
 
     worker_lock = threading.RLock()
+    preview = Preview(workspace_dir, preview_cmd if backend == "local" else None)
+    closed = False
     capability_lock = threading.Lock()
     last_probe = 0.0
     snapshot: Dict[str, Any] = {}
@@ -204,6 +208,7 @@ def create_hud_server(
         with worker_lock:
             if _running():
                 return True
+            preview.stop()
             worker_state["running"] = True
             worker_state["error"] = ""
         if pause_file.exists():
@@ -239,6 +244,8 @@ def create_hud_server(
             finally:
                 with worker_lock:
                     worker_state["running"] = False
+                    if not closed and not worker_state["error"]:
+                        preview.start()
 
         threading.Thread(target=_bg, daemon=True).start()
         return True
@@ -269,9 +276,13 @@ def create_hud_server(
                 sample = backend == "demo" and "pulse.png" in data["screenshots"]
                 data["preview_url"] = "/demo/pulse" if sample else advisor.preview(
                     workspace_dir, preview_url, env_config, self.server.server_port)
+                with worker_lock:
+                    if preview.command and not preview.running():
+                        data["preview_url"] = ""
+                    data["preview_error"] = preview.error
                 data["judge_backend"] = judge_backend
                 data["running"] = _running()
-                data["worker_error"] = worker_state.get("error", "")
+                data["worker_error"] = worker_state.get("error") or data["preview_error"]
                 data["isolation"] = describe_isolation(
                     backend=backend,
                     docker_network=docker_network,
@@ -393,6 +404,7 @@ def create_hud_server(
                 if not title:
                     self._send(400, b'{"ok":false,"error":"missing_title"}', "application/json")
                     return
+                preview.stop()
                 res = init_workspace(
                     workspace_dir, runs_archive_dir, arsenal_dir,
                     new_run=True, archive_label=_infer_current_slug(), run_title=title, agent_count=len(builders),
@@ -413,7 +425,9 @@ def create_hud_server(
                 return
             if parsed.path == "/api/switch-run":
                 rname = str(body.get("run_name") or "").strip()
+                preview.stop()
                 res = switch_run(workspace_dir, runs_archive_dir, rname, save_current_as=_infer_current_slug())
+                preview.start()
                 if res["ok"]:
                     _move_verdicts(res["previous_saved_to"], rname)
                     _capabilities(refresh=True)
@@ -421,4 +435,22 @@ def create_hud_server(
                 return
             self._send(404, b'{"ok":false}', "application/json")
 
-    return ThreadingHTTPServer((host, port), HudHandler)
+    class HudServer(ThreadingHTTPServer):
+        def _stop_preview(self):
+            nonlocal closed
+            with worker_lock:
+                closed = True
+                preview.stop()
+
+        def shutdown(self):
+            super().shutdown()
+            self._stop_preview()
+
+        def server_close(self):
+            self._stop_preview()
+            super().server_close()
+
+    server = HudServer((host, port), HudHandler)
+    if not _running():
+        preview.start()
+    return server

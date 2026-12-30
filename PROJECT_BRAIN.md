@@ -42,3 +42,7 @@ Run `python3 scripts/check_demo.py "$DEMO_URL" "$HOME/foundry-browser-proof"` ag
 Unconfigured commands earn no verification points. Empty unittest discovery and failed peer participation prevent promotion. A fast review by a single member of a larger Council is provisional. Both the offline Dual-Docker integration (`tests/test_docker_dual_zone.py`) and the live authenticated `2x agy` Dual-Docker run (`backend="docker"` + `judge_backend="docker"`, `UID 10001`, `CapEff=0`, `/workspace:ro` Judge, `workspace_untouched=true`, `HYBRID_JUDGE_PASSED(score=97.2,round=1)`, plus live `:ro` Docker Co-Pilot in `16.49s`) passed; multi-vendor signed-in live Council runs require signed-in accounts for each vendor on the operator host.
 
 The board reports why a Council was skipped or how many votes were valid and approved. A missing judge executable, failed process or malformed response now records an unavailable vote without dropping the other reviewers. The independent host reported Layer 1 at 93 and no Layer 2 result in round 003. No root cause or independent approval is confirmed.
+
+## 0.4.1 work in progress
+
+The standalone local HUD manages an optional foreground `preview_cmd` relative to the trusted workspace. It stops before builds, switches and shutdown, then restarts after a round or archive restore. Demo, Docker and SSH never execute the preview command on the host. Four preview tests passed on Linux, including a real HTTP server across a round and archive restore. Native Windows process cleanup remains unverified.

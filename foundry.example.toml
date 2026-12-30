@@ -25,6 +25,8 @@ pass_threshold = 85
 # Optional live app preview link for the HUD header ("Open Live App" button).
 # Also auto-read from workspace/PREVIEW_URL.txt or detected from live HTTP [environment].extra_ports.
 # preview_url = "http://127.0.0.1:3000/"
+# Trusted local backend only. The standalone HUD owns this foreground process.
+# preview_cmd = ["python3", "timer_app.py"]
 
 # Optional Realtime Operator Co-Pilot (1 chosen read-only Chief-of-Staff CLI inside the Live Web HUD)
 # Requires a Docker image containing the CLI and a readable isolated profile.

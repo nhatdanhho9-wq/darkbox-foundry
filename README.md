@@ -167,6 +167,18 @@ flowchart LR
 
 ---
 
+### Keep a local app running between rounds
+
+For a trusted local workspace, add these lines to the existing `[foundry]` table and run `foundry serve`. Use the port your app listens on.
+
+```toml
+backend = "local"
+preview_cmd = ["python3", "timer_app.py"]
+preview_url = "http://127.0.0.1:3000/"
+```
+
+The HUD starts the foreground command in the workspace, stops it before a build or project change, and restarts it after the run or archive restore. Closing the HUD server stops the process. Use `python` on Windows if needed. This runs generated code with your host permissions. Demo, Docker and SSH workspaces never launch this command on the host. For those backends, use an already running app with a reachable preview URL.
+
 ## Key v0.4.0 Configuration Snippets (`foundry.toml`)
 
 See [`foundry.example.toml`](foundry.example.toml) for the full annotated template and [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) for every mount, network, Web HUD, and Co-Pilot security boundary.

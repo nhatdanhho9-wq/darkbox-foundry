@@ -10,6 +10,7 @@ import subprocess
 import json
 import pathlib
 import shlex
+import signal
 import sys
 import threading
 from typing import Any, Dict, List, Optional, Sequence
@@ -152,6 +153,7 @@ def _build_hud_server(
         "host": host,
         "port": port,
         "copilot": fcfg.get("copilot"),
+        "preview_cmd": fcfg.get("preview_cmd"),
         "preview_url": str(fcfg.get("preview_url") or ""),
         "name": str(fcfg.get("name") or "DarkBox Foundry"),
         "backend": str(fcfg.get("backend") or "local"),
@@ -384,11 +386,17 @@ def main(argv: List[str] | None = None) -> int:
             ssh_cfg=ssh_cfg,
         )
         print(f"DarkBox Foundry Live HUD listening on http://{args.host}:{srv.server_port}", flush=True)
+        # Route service-manager termination through the preview cleanup path.
+        previous = None
+        if threading.current_thread() is threading.main_thread():
+            previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
         try:
             srv.serve_forever()
         except KeyboardInterrupt:
             pass
         finally:
+            if previous is not None:
+                signal.signal(signal.SIGTERM, previous)
             srv.server_close()
         return 0
 
