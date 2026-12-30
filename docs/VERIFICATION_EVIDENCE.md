@@ -27,6 +27,23 @@ The lab transcript is in `/workspace/evidence/r009_v042_mcp_e2e.json`. These che
   - Exercised live `EN <-> VI` toggle without page reload (`Cố Vấn Điều Hành`, `reports=vi`, `0px` overflow), **Command Advisor** unbound notice + **Connect AI (MCP)** modal (`Local stdio` + `Remote HTTP` password-masked Bearer token + `Copy MCP Config`), **+ Attach Tool / Device** (`BrowserProbe` + `usage_hint`) + **Refresh Capabilities** + removal, **Action Needed** strip (`ACTION_NEEDED:` marker + quick-open `Accounts & Roles`), **Switch Project**, and **Accounts & Roles** (including local TOML save & two-peer `Alpha + Beta` fixture).
   - Refreshed all 15 captures across `docs/assets/` and `/workspace/screenshots/` with 100% SHA-256 parity: [Desktop EN](assets/foundry-hud-desktop.png), [Mobile EN](assets/foundry-hud-mobile.png), [Desktop VI](assets/vi-desktop.png), [Mobile VI](assets/vi-mobile.png), [MCP Desktop](assets/mcp-desktop.png), [MCP Mobile](assets/mcp-mobile.png), [Accounts Desktop](assets/accounts-desktop.png), [Accounts Mobile](assets/accounts-mobile.png).
 
+## Round 009 · Control Studio acceptance
+
+Linux passed `python3 -m py_compile darkbox_foundry/*.py tests/*.py scripts/*.py` and `python3 -m unittest discover -s tests -q` (195 tests in 53.251 seconds, zero skips). The live Chromium run used a disposable demo bound to all interfaces and a separate loopback two-peer fixture. Run the browser test on a fresh demo with the following command.
+
+```sh
+python3 scripts/check_demo.py http://127.0.0.1:18185 /tmp/foundry-check --live-host 127.0.0.1
+```
+
+| Viewport | English | Vietnamese | Remote HTTP | Accounts | Horizontal overflow | Board clearance | Footer overlap | Console errors |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 1440×900 | [HUD](assets/foundry-hud-desktop.png) | [VI](assets/vi-desktop.png) | [MCP](assets/mcp-desktop.png) | [Roles](assets/accounts-desktop.png) | 0 px | 22 px | 0 px | 0 |
+| 390×844 | [HUD](assets/foundry-hud-mobile.png) | [VI](assets/vi-mobile.png) | [MCP](assets/mcp-mobile.png) | [Roles](assets/accounts-mobile.png) | 0 px | 26 px | 0 px | 0 |
+
+Chromium 161 changed EN → VI → EN without reloading and checked the report selector, translated prompt, tabular numerals, animation rules and reduced-motion setting. It opened MCP from the unbound advisor notice and read back both JSON configurations from the clipboard. It attached a Python version probe, refreshed capabilities, removed the probe and opened Accounts from a live `ACTION_NEEDED:` note. It ran the demo project, asked the simulated advisor, posted the plan and switched back to Pulse Monitor. The deterministic two-peer fixture passed at 97.2 and served the verified output in a new tab.
+
+A separate real configuration check saved four distinct Codex profiles and reloaded the roster at both viewport sizes. This exercised local file persistence without signing in to any provider. In the lab, `/workspace/evidence/r009-agent05/` contains the geometry reports, logs and SHA-256 manifest for 15 matching screenshots. Physical Windows and macOS operation and the independent three-vendor release verdict remain unverified.
+
 ## Round 008 · 0.4.1 history
 
 Linux on lab-box passed compilation, the installer check and all 155 tests (0 skipped), including `tests/test_account_gate.py` (`roster_account_gate`, `agy --no-server` per-slot server isolation, and dual-slot failover auth-file verification) and HUD label regression checks. The repository scan with private IP detection returned zero hits.
