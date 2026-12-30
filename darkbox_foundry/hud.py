@@ -468,6 +468,20 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  #agents{grid-template-columns:repeat(7,minmax(0,1fr))}
  .project{padding-block:12px}
 }
+#switchModal{width:min(460px,94vw);padding:22px}
+#switchModal p{margin:12px 0;color:#d5d6da}
+#switchModal strong{display:block;color:#ffd289;overflow-wrap:anywhere}
+#switchModal button,#separateLink{display:block;width:100%;margin-top:10px;white-space:normal;padding:9px 10px}
+#separateLink,#spawnSeparate{color:#86edcd;background:#0d3027;border:1px solid #25b685;text-align:center;border-radius:6px}
+#switchError{color:#ffb7b7}
+#savedLabel{display:flex;align-items:center;gap:9px;font-weight:600;color:#e5d6c1;font-size:13px;min-width:0}
+#runSelect{min-width:0;max-width:210px}
+#simulateLive{margin:0 0 8px}
+@media(max-width:820px){
+ #savedLabel{grid-column:1/-1;grid-row:1}
+ #runSelect{flex:1;max-width:none}
+ .project .flex{grid-template-columns:1fr 1fr}
+}
 </style>
 </head>
 <body>
@@ -484,7 +498,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
   <div><div class="kicker"><span class="hatch"></span> Active project</div><h1 id="foundryName">Workspace</h1></div>
   <svg id="forge" viewBox="0 0 560 110" aria-hidden="true" fill="none" stroke="#ff903c"></svg>
   <div class="flex">
-   <select id="runSelect" aria-label="Archived projects"></select>
+   <label id="savedLabel">Saved Projects <select id="runSelect" aria-label="Saved Projects"></select></label>
    <button id="switchBtn">Switch Project</button><button id="newBtn">+ New Project</button>
   </div>
  </div>
@@ -581,7 +595,19 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  <p class="bad" id="projectError" role="alert"></p>
  <div class="flex"><button type="button" id="cancelBtn">Cancel</button><button class="primary">Create project</button></div>
 </form></dialog>
-<dialog id="fileModal"><div class="spread"><h2 id="modalTitle">File</h2><button id="closeBtn">Close</button></div><pre id="modalContent"></pre></dialog>
+<dialog id="switchModal" aria-labelledby="switchTitle">
+ <h2 id="switchTitle">Switch Project</h2>
+ <p>Current project<strong id="switchCurrent"></strong></p>
+ <p>Saved project<strong id="switchTarget"></strong></p>
+ <p id="switchRunning" class="warn">This project is running. Switching here waits for the current turn to finish.</p>
+ <p>Separate boxes isolate project files and processes. They share AI account quotas.</p>
+ <div id="switchError" role="alert"></div>
+ <button id="stopSwitch">Stop, Archive &amp; Switch Here</button>
+ <button id="spawnSeparate">Keep Running &amp; Open Separate Box</button>
+ <a id="separateLink" hidden target="_blank" rel="noopener noreferrer">Open Separate Box ↗</a>
+ <button id="cancelSwitch" autofocus>Cancel</button>
+</dialog>
+<dialog id="fileModal" ><div class="spread"><h2 id="modalTitle">File</h2><button id="closeBtn">Close</button></div><pre id="modalContent"></pre></dialog>
 <dialog id="accountsModal" aria-labelledby="accountsModalTitle">
  <div class="acc-wrap">
   <div class="acc-head spread">
@@ -861,14 +887,17 @@ function render(d){
   accountPill.title=tr(gate.detail||'');
   $('pauseBtn').textContent=d.paused?'Resume':'Pause';
   const runs=d.runs.archived_runs, select=$('runSelect');
-  const archives=JSON.stringify(runs.map(r=>r.name));
+  const archives=document.documentElement.lang+JSON.stringify(runs.map(r=>r.name));
   if(select.dataset.archives!==archives){
+    const previous=select.value;
     select.dataset.archives=archives;
-    select.replaceChildren(...runs.slice().reverse().map(r=>new Option(r.name.replace(/^\d{8}_\d{6}_/,'').replaceAll('_',' '),r.name)));
+    select.replaceChildren(...runs.slice().reverse().map(r=>new Option(r.name.replace(/^\d{8}_\d{6}_/,'').replaceAll('_',' ')+' ('+tr('archived')+')',r.name)));
     if(!runs.length) select.add(new Option('No archived projects',''));
+    if(runs.some(r=>r.name===previous))select.value=previous;
     select.disabled=!runs.length;
   }
-  $('switchBtn').disabled=d.running||!runs.length;
+  $('switchBtn').disabled=!runs.length;
+  $('switchRunning').hidden=!d.running;
   $('newBtn').disabled=d.running;
   if(latest.board_md!==d.board_md){
     if(latest.runs?.active_workspace.title!==d.runs.active_workspace.title)expanded=false;
@@ -951,7 +980,8 @@ async function post(path,data={}){
     if($('accountsModal').open){
       showAccBanner(e.message,'warn');
       $('accountsBanner').scrollIntoView({block:'nearest'});
-    }else if($('toolModal').open)$('toolError').textContent=e.message;
+    }else if($('switchModal').open)$('switchError').textContent=e.message;
+    else if($('toolModal').open)$('toolError').textContent=e.message;
     else if($('projectModal').open)$('projectError').textContent=e.message;
     else tell(e.message);
   }
@@ -1009,9 +1039,39 @@ $('projectForm').onsubmit=async e=>{
     $('humanInput').value='';
   }
 };
-$('switchBtn').onclick=async()=>{
-  if(await post('switch-run',{run_name:$('runSelect').value}))$('humanInput').value='';
+$('switchBtn').onclick=()=>{
+  const select=$('runSelect'),modal=$('switchModal');
+  modal.dataset.run=select.value;
+  $('switchCurrent').textContent=$('foundryName').textContent;
+  $('switchTarget').textContent=select.selectedOptions[0].text;
+  $('switchError').textContent='';
+  $('separateLink').hidden=true;
+  $('cancelSwitch').textContent='Cancel';
+  modal.showModal();
 };
+$('cancelSwitch').onclick=()=>$('switchModal').close();
+$('switchModal').oncancel=e=>{if($('cancelSwitch').disabled)e.preventDefault();};
+async function switchProject(mode){
+  const modal=$('switchModal'),buttons=modal.querySelectorAll('button');
+  buttons.forEach(b=>b.disabled=true);
+  $('switchError').textContent='';
+  try{
+    const result=await post('switch',{run_name:modal.dataset.run,mode});
+    if(!result)return;
+    if(mode==='spawn_separate'){
+      const link=$('separateLink');
+      link.href=result.url;
+      link.hidden=false;
+      $('cancelSwitch').textContent='Close';
+      link.focus();
+    }else{
+      $('humanInput').value='';
+      modal.close();
+    }
+  }finally{buttons.forEach(b=>b.disabled=false);}
+}
+$('stopSwitch').onclick=()=>switchProject('stop_and_switch');
+$('spawnSeparate').onclick=()=>switchProject('spawn_separate');
 let accountsDraft=null, devicePollTimer=null, activeDeviceSession=null;
 function stopDevicePoll(){
   if(devicePollTimer){clearInterval(devicePollTimer);devicePollTimer=null;}
@@ -1536,6 +1596,10 @@ const vi={
  'Active project':'Dự án hiện tại','Connect AI (MCP)':'Kết nối AI (MCP)','Accounts & Roles':'Tài khoản & Vai trò',
  'Open Live App':'Mở ứng dụng','Demo only':'Chỉ mô phỏng','HUD idle':'Đang nghỉ','Ready to run':'Sẵn sàng','Sign in':'Đăng nhập','Accounts OK':'Đã đăng nhập',
  'Pause':'Tạm dừng','Resume':'Tiếp tục','Paused':'Đã tạm dừng','Running':'Đang chạy','Connecting':'Đang kết nối','Offline':'Mất kết nối',
+ 'Saved Projects':'Kho dự án','archived':'đã lưu','Current project':'Dự án hiện tại','Saved project':'Dự án đã lưu',
+ 'This project is running. Switching here waits for the current turn to finish.':'Dự án đang chạy. Nếu đổi tại đây, hệ thống sẽ đợi lượt hiện tại kết thúc.',
+ 'Separate boxes isolate project files and processes. They share AI account quotas.':'Mỗi hộp có tệp dự án và tiến trình riêng. Các hộp dùng chung hạn mức tài khoản AI.',
+ 'Stop, Archive & Switch Here':'Dừng, lưu và đổi tại đây','Keep Running & Open Separate Box':'Tiếp tục chạy và mở hộp riêng','Open Separate Box ↗':'Mở hộp riêng ↗',
  'Simulate Live':'Xem thử chạy sống','Stop simulation · Sample quota':'Dừng mô phỏng · Hạn mức mẫu',
  'WORKING':'ĐANG CHẠY','IDLE':'NGHỈ','COOLDOWN':'ĐANG CHỜ',
  'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','No archived projects':'Chưa có dự án lưu','Archived projects':'Dự án đã lưu',

@@ -68,7 +68,38 @@ def check(browser, base, out, device, width, height):
         expect(loc("#arsenalStat")).to_contain_text("$EVO_ARSENAL")
         report["labels"] = loc("#toolStat,#quickTools,#chainStat,#arsenalStat").all_inner_texts()
         expect(loc("#pipeline > div")).to_have_count(4)
-        expect(loc("#agents > div")).to_have_count(6)
+        expect(loc("#agents > div")).to_have_count(7)
+        expect(loc("#agents .gauge svg")).to_have_count(14)
+        expect(loc("#savedLabel")).to_contain_text("Saved Projects")
+        paints = loc("#mcpBtn,#accountsBtn,#newBtn,#preview,#pauseBtn").evaluate_all(
+            "buttons=>buttons.map(b=>getComputedStyle(b).backgroundImage)")
+        if len(set(paints)) != 5:
+            raise RuntimeError(paints)
+        button("Simulate Live").click()
+        for role in ("builder", "judge", "advisor"):
+            card = loc(f".{role}-card.working").first
+            expect(card.locator(".gauge")).to_have_count(2)
+            expect(card).to_contain_text("5h")
+            expect(card).to_contain_text("7d")
+            expect(card.locator("time[data-kind=reset]")).to_have_count(2)
+        timer = loc(".cooldown time[data-kind=cooldown]").first
+        expect(timer).to_be_visible()
+        expect(timer).not_to_have_text(timer.inner_text(), timeout=3500)
+        def animations():
+            return page.evaluate("() => document.getAnimations().map(a=>a.animationName)")
+        report["preview_motion"] = animations()
+        if not {"scanSweep", "pulseRing", "flow"} <= set(report["preview_motion"]):
+            raise RuntimeError(report["preview_motion"])
+        if page.evaluate("document.documentElement.scrollWidth-innerWidth"):
+            raise RuntimeError("Live preview overflow")
+        loc("#agents").screenshot(path=out / f"quota-{device}.png")
+        page.emulate_media(reduced_motion="reduce")
+        if set(animations()) & {"scanSweep", "pulseRing", "flow", "heat"}:
+            raise RuntimeError("Motion persisted in reduced mode")
+        page.emulate_media(reduced_motion="no-preference")
+        loc("#simulateLive").click()
+        expect(loc("#agents .working")).to_have_count(0)
+        page.evaluate("scrollTo(0,0)")
         expect(loc("#galleryBox img")).to_be_visible()
         if not loc("#galleryBox img").first.evaluate("img => img.naturalWidth >= 600"):
             raise RuntimeError("Sample PNG did not load")
@@ -288,7 +319,17 @@ def check(browser, base, out, device, width, height):
         expect(loc("#notice")).to_be_hidden(timeout=8000)
         button("Switch Project").scroll_into_view_if_needed()
         page.screenshot(path=out / f"switch-before-{device}.png")
-        click("Switch Project", "switch-run")
+        button("Switch Project").click()
+        expect(loc("#switchModal")).to_be_visible()
+        expect(loc("#switchTarget")).to_contain_text("archived")
+        expect(loc("#spawnSeparate")).to_be_visible()
+        if loc("#switchModal").evaluate("m=>m.scrollWidth-m.clientWidth"):
+            raise RuntimeError("Switch dialog overflow")
+        page.screenshot(path=out / f"switch-modal-{device}.png", animations="disabled")
+        loc("#cancelSwitch").click()
+        expect(loc("#switchModal")).to_be_hidden()
+        button("Switch Project").click()
+        click("Stop, Archive & Switch Here", "switch")
         expect(loc("#foundryName")).to_have_text("Pulse Monitor")
         expect(loc("#councilBox")).to_contain_text("95.8")
         expect(button("pulse.py")).to_be_visible()
