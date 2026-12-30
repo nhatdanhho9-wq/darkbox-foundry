@@ -476,7 +476,7 @@ def _copy_tree_for_scratch(src: pathlib.Path, dst: pathlib.Path) -> None:
             dirs_exist_ok=True,
             ignore=shutil.ignore_patterns(".git", "__pycache__"),
         )
-    if os.geteuid() == 0:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
         for dirpath, _dirnames, filenames in os.walk(dst):
             os.chmod(dirpath, 0o777)
             for name in filenames:

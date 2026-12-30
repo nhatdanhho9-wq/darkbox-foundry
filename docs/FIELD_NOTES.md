@@ -1,6 +1,6 @@
-# DarkBox Foundry — Engineering Field Notes (v0.2.0 -> v0.4.0)
+# DarkBox Foundry — Engineering Field Notes (v0.2.0 -> v0.4.1)
 
-These field notes record concrete architectural lessons from dogfooding DarkBox Foundry on its own codebase across `v0.2.0`, `v0.3.0`, and `v0.4.0`. Every pattern below comes from real multi-agent runs, independent host gates, and 3-vendor Zone 2 reviews.
+These field notes record concrete architectural lessons from dogfooding DarkBox Foundry on its own codebase across `v0.2.0`, `v0.3.0`, `v0.4.0`, and `v0.4.1`. Every pattern below comes from real multi-agent runs, independent host gates, 3-vendor Zone 2 reviews, and blind end-user trials.
 
 ---
 
@@ -44,17 +44,40 @@ Running 4–6 instances of one model family (for example, all Gemini or all Clau
 
 ---
 
-## 3. Dogfooding Timeline (`v0.2.0 -> v0.3.0 -> v0.4.0`)
+## 3. The 3-Role Verification Model (Builder Team + Technical/Security Judges + Blind End-User Trialist)
+
+Unit tests and code/security judges catch bugs inside the repository, yet a real first-time user can still hit broken buttons, 502 errors, platform file locks, or 65-line config-editing friction on cold start. DarkBox Foundry v0.4.1 formalizes a **3-Role Verification Model**:
+
+| Role | Zone & Execution | What It Evaluates |
+|---|---|---|
+| **1. Builder Team** (`[[builders]]`) | Zone 1 (Docker / SSH / Local parallel peers) | Designs, implements, writes real tests, cross-audits sibling commits, and emits `STATUS: MISSION_COMPLETE` only after passing verification. |
+| **2. Technical & Security Judges** (`[[judges]]`) | Zone 2 (`read_only=True`, Docker `:ro` or host plan mode) | Audits architecture, edge cases, hygiene/secret boundaries, benchmarks, and multimodal UI screenshots (`-i` Vision QA). |
+| **3. Blind End-User Trialist** (`focus = "blind_user_trial"`) | Zone 2 (`read_only=True`, strict first-time user persona) | Tests strictly as a **non-author first-time user** using **only** `README.md`, onboarding commands, live HUD screenshots, and real user workflows (web clicks, CLI cold-start, desktop/mobile UX, or ADB/device trial) — catching onboarding friction, missing UI controls, and broken buttons before shipping. |
+
+### Real Catches from the v0.4.0 -> v0.4.1 Blind Real-User Trial (Windows 11 + Fresh-Clone `AGY + Codex`)
+
+Running a blind first-time user trial on Windows 11 (`Python 3.14`) and a fresh-clone `AGY + Codex` Pomodoro app build immediately surfaced 5 real production UX/platform bugs that Linux unit tests had missed:
+
+1. **Windows 11 parallel snapshot crash (`live.py`):** Concurrent builder threads replacing `live_status.json` raised `PermissionError: [WinError 5] Access is denied` (fixed with `threading.RLock` + bounded `PermissionError` retry/cleanup, plus fixing `test_ssh_backend.py` passing Windows `C:\...` temp paths to POSIX path validators and hardening `adapters.py` against missing `os.geteuid` on Windows).
+2. **Operator Co-Pilot HTTP 502 in host mode (`advisor.py`):** Hardcoding `judge_backend="docker"` broke `Ask` immediately for local/host users without Docker (fixed to respect configured `judge_backend` across both host read-only and Docker `:ro` modes).
+3. **Config-editing wall for non-expert users:** Users had to hand-edit 65 lines of `foundry.toml` before connecting accounts (fixed with the Web HUD **Accounts & Roles** connect wizard: 1-click `$HOME` OAuth import, Codex device-auth URL + one-time code polling, role checkboxes, `+ Add Failover Slot`, and atomic TOML saving with instant HUD roster hot-reload).
+4. **Harsh `builders_ready` wipeout & dying `Open Live App`:** When `Agent-Codex` shipped a working Pomodoro app passing `9/9` tests and `Agent-AGY` hit a transient `rc=1`, Layer 1 wiped the score to `0/100` and skipped Zone 2; and the built web app exited with the agent turn (fixed with partial-participation `builders_ready` + `PARTIAL_BUILDER_PARTICIPATION` warning for Zone 2 Judges while still failing closed on `0` successful builders, plus HUD-managed `preview_cmd`).
+5. **Hidden host tools & MCP servers:** Users had no ready-to-copy template for local HTTP/SSE MCP servers, Windows host bridges, or Chrome CDP (fixed with `packs/mcp-and-bridge.toml` + `CAPABILITY_MAP.md` auto-probing).
+
+---
+
+## 4. Dogfooding Timeline (`v0.2.0 -> v0.3.0 -> v0.4.0 -> v0.4.1`)
 
 | Release | Key Engineering Upgrades | Verified Hardening Outcomes |
 |---|---|---|
 | **`v0.2.0`** | Dual-Zone loop, Archive-First workspaces, Universal `sync-skills`, zero-dep Live HUD. | Baseline multi-CLI orchestration without vendor lock-in or pip dependencies. |
 | **`v0.3.0`** | Fail-closed Docker defaults (`--network none`, `/profile` denied, `/arsenal:ro`), scratch promote + profile fingerprinting, `opencode` host Zone 2 refusal, SHA-256 read-only guard, 3-layer Pluggable Environments (`packs/` + `CAPABILITY_MAP.md`), Desktop + Mobile Playwright E2E. | Passed full 78-test suite + real Docker non-root (`UID 10001`, `CapEff=0`) + real browser DOM clicks across a separate Docker network namespace. |
-| **`v0.4.0`** | Dual-Docker Zone 2 (`judge_backend = "docker"` + sandboxed `verify_cmd`), ordered `profile_dirs` 5-hour quota failover, universal `backend = "ssh"` + optional `contrib/kvm-cloudinit/` kit, zero-prereq `install.sh`/`install.ps1` + `foundry up`, atomic `live_status.json` 4-stage pipeline + `Open Live App` preview, and read-only Realtime Operator Co-Pilot (`[copilot]` + `POST /api/copilot`). | Clean git release tagged `v0.4.0`, zero secret/private-IP leaks, real loopback OpenSSH test, full Playwright desktop/mobile E2E, and `>= 105` passing tests with `0` skipped on Linux + Docker. |
+| **`v0.4.0`** | Dual-Docker Zone 2 (`judge_backend = "docker"` + sandboxed `verify_cmd`), ordered `profile_dirs` 5-hour quota failover, universal `backend = "ssh"` + optional `contrib/kvm-cloudinit/` kit, zero-prereq `install.sh`/`install.ps1` + `foundry up`, atomic `live_status.json` 4-stage pipeline + `Open Live App` preview, and read-only Realtime Operator Co-Pilot (`[copilot]` + `POST /api/copilot`). | Clean git release tagged `v0.4.0`, zero secret/private-IP leaks, real loopback OpenSSH test, full Playwright desktop/mobile E2E, and `119/119` passing tests with `0` skipped on Linux + Docker. |
+| **`v0.4.1`** | Web HUD **Accounts & Roles** connect wizard (`/api/accounts*` + Codex device-auth + TOML preservation + hot-reload), Windows 11 atomic `live.py` lock/retry + test parity, host & Docker Co-Pilot (`judge_backend` aware), `builders_ready` partial-participation scoring (`PARTIAL_BUILDER_PARTICIPATION`), persistent HUD-owned `preview_cmd`, `packs/mcp-and-bridge.toml`, and first-class Zone 2 `focus = "blind_user_trial"`. | Closed all 5 real Windows 11 + fresh-clone `AGY + Codex` blind-user bugs; verified with `>= 128` passing tests (`0` skipped), zero-leak hygiene, and Desktop + Mobile Chromium E2E exercising the Accounts wizard, Co-Pilot, and Open Live App. |
 
 ---
 
-## 4. Operational Rules of Thumb
+## 5. Operational Rules of Thumb
 
 1. **Start fail-closed, widen deliberately:** Keep `backend = "docker"`, `judge_backend = "docker"`, `docker_network = "none"`, `allow_oauth_egress = false`, and `arsenal_writable = false` until a workflow specifically requires cloud egress or writable shared tools.
 2. **Pool quotas with `profile_dirs`:** Configure 2+ OAuth profiles per high-throughput vendor slot so 429 / 5-hour limits fail over within the same turn instead of aborting a round.

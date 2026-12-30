@@ -65,6 +65,9 @@ class Preview:
                     os.killpg(process.pid, 0)
                     time.sleep(.02)
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
-        process.wait(timeout=3)
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
