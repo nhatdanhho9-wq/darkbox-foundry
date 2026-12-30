@@ -34,7 +34,7 @@ pass_threshold = 85
 # Supported adapters: "agy", "claude", "codex", or "grok". Never mutates /workspace directly.
 # [copilot]
 # adapter = "codex"
-# profile_dirs = ["~/.darkbox-profiles/codex-copilot", "~/.darkbox-profiles/codex-slot-2"]
+# profile_dirs = ["~/.darkbox-profiles/codex-copilot", "~/.darkbox-profiles/codex-copilot-2"]
 # model = "gpt-6.3-astra"
 # reasoning_effort = "high"
 

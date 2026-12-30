@@ -714,16 +714,16 @@ def generate_auto_config(
         if judge_backend == "docker" or str(v["adapter"]).strip().lower() not in UNSAFE_ZONE2_ADAPTERS
     ]
     judge_entries: List[Tuple[str, Dict[str, Any], str, str]] = []
-    if len(ro_installed) >= 2:
-        for v in ro_installed[:3]:
-            ad = str(v["adapter"])
-            pdir, note = _select_profile_for_backend(v, eff_backend)
-            judge_entries.append((f"Judge-{ad.capitalize()}", v, pdir, note))
-    elif len(ro_installed) == 1:
-        only_v = ro_installed[0]
-        ad = str(only_v["adapter"])
-        pdir1, note1 = _select_profile_for_backend(only_v, eff_backend)
-        judge_entries.append((f"Judge-{ad.capitalize()}", only_v, pdir1, note1))
+    used = {pathlib.Path(path).expanduser().resolve() for _, _, path, _ in builder_entries}
+    for vendor in ro_installed[:3]:
+        ad = str(vendor["adapter"])
+        judge_path = pathlib.Path(str(vendor["profile_dir"])).parent / f"{ad}-judge"
+        index = 1
+        while judge_path.expanduser().resolve() in used:
+            index += 1
+            judge_path = judge_path.with_name(f"{ad}-judge-{index}")
+        judge_entries.append((f"Judge-{ad.capitalize()}", vendor, judge_path.as_posix(),
+                              "# sign in separately for read-only review"))
 
     docker_image = str(doctor_report.get("docker_image") or DEFAULT_DOCKER_IMAGE)
     quorum = max(1, min(2, len(builder_entries)))

@@ -123,7 +123,7 @@ class AccountsWizard(unittest.TestCase):
         self.assertEqual(cmd["login_cmd"], "opencode auth login")
 
     def test_save_preserves_other_sections_reloads_roster_and_refuses_host_opencode_judge(self):
-        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")
+        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host", builders=[], judges=[])
         code, denied = self.call(base, "/api/accounts/save", {
             "copilot_adapter": "",
             "vendors": [{
@@ -144,7 +144,9 @@ class AccountsWizard(unittest.TestCase):
                     "adapter": "codex",
                     "builder": True,
                     "judge": True,
-                    "profile_dirs": ["~/.darkbox-profiles/codex-main", "~/.darkbox-profiles/codex-slot-2"],
+                    "profile_dirs": ["~/.darkbox-profiles/codex-main", "~/.darkbox-profiles/codex-slot-2", "~/review"],
+                    "role_profiles": {"builder": ["~/.darkbox-profiles/codex-main", "~/.darkbox-profiles/codex-slot-2"],
+                                      "judge": ["~/review"]},
                     "model": "gpt-6.3-astra",
                     "focus": "blind_user_trial",
                 },
@@ -158,7 +160,8 @@ class AccountsWizard(unittest.TestCase):
                     "adapter": "agy",
                     "builder": False,
                     "judge": True,
-                    "profile_dirs": ["~/.darkbox-profiles/agy-main"],
+                    "profile_dirs": ["~/.darkbox-profiles/agy-main", "~/advice"],
+                    "role_profiles": {"judge": ["~/.darkbox-profiles/agy-main"], "copilot": ["~/advice"]},
                     "model": "gemini-4-neon-xhigh",
                 },
             ],
@@ -203,7 +206,8 @@ class AccountsWizard(unittest.TestCase):
         })
         vendor["profile_dirs"].append("~/backup")
         vendor["role_profiles"]["builder"].append("~/backup")
-        vendor["role_profiles"]["copilot"].append("~/backup")
+        vendor["profile_dirs"].append("~/pilot-backup")
+        vendor["role_profiles"]["copilot"].append("~/pilot-backup")
         code, saved = self.call(base, "/api/accounts/save", state)
         self.assertEqual(code, 200, saved)
         parsed = tomllib.loads(self.cfg.read_text(encoding="utf-8"))
@@ -214,13 +218,69 @@ class AccountsWizard(unittest.TestCase):
         self.assertEqual(parsed["judges"], [{"id": "Trial", "adapter": "codex", "model": "review",
                                              "profile_dir": "~/trial", "focus": "blind_user_trial"}])
         self.assertEqual(parsed["copilot"]["model"], "chat")
-        self.assertEqual(parsed["copilot"]["profile_dirs"], ["~/pilot", "~/backup"])
+        self.assertEqual(parsed["copilot"]["profile_dirs"], ["~/pilot", "~/pilot-backup"])
         self.assertEqual(saved["slot_validation"]["builder_slots"], 2)
         original = self.cfg.read_bytes()
         code, state = self.call(base, "/api/accounts")
         code, saved = self.call(base, "/api/accounts/save", state)
         self.assertEqual(code, 200, saved)
         self.assertEqual(self.cfg.read_bytes(), original)
+
+    def test_overlap_including_aliases_and_backups_rejected_before_save(self):
+        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")
+        original = self.cfg.read_bytes()
+        for alias in ("~/build", str(self.home / "build"), "~/build/nested"):
+            code, result = self.call(base, "/api/accounts/save", {
+                "vendors": [{"adapter": "codex", "builder": True, "judge": True,
+                             "profile_dirs": ["~/build", "~/judge", alias],
+                             "role_profiles": {"builder": ["~/build"], "judge": ["~/judge", alias]}}],
+            })
+            self.assertEqual(code, 400, result)
+            self.assertIn("separate profile", result["error"])
+            self.assertEqual(original, self.cfg.read_bytes())
+        code, result = self.call(base, "/api/accounts/save", {
+            "copilot_adapter": "codex", "vendors": [{"adapter": "codex", "builder": True}],
+        })
+        self.assertEqual(code, 400, result)
+        self.assertIn("Co-Pilot", result["error"])
+        self.assertEqual(original, self.cfg.read_bytes())
+
+    def test_saved_pools_select_only_their_own_host_and_docker_slots(self):
+        from darkbox_foundry import advisor
+        from darkbox_foundry.adapters import ExecResult, build_command_and_env, run_with_failover
+        from darkbox_foundry.cli import _parse_specs
+
+        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")
+        pools = {role: [str(self.profiles / f"{role}-{n}") for n in (1, 2)]
+                 for role in ("builder", "judge", "copilot")}
+        code, saved = self.call(base, "/api/accounts/save", {
+            "copilot_adapter": "codex", "vendors": [{
+                "adapter": "codex", "builder": True, "judge": True,
+                "profile_dirs": sum(pools.values(), []), "role_profiles": pools,
+            }],
+        })
+        self.assertEqual(code, 200, saved)
+        parsed = tomllib.loads(self.cfg.read_text(encoding="utf-8"))
+        specs = {"builder": _parse_specs(parsed["builders"])[0], "judge": _parse_specs(parsed["judges"])[0],
+                 "copilot": advisor.configure(parsed["copilot"])}
+        for role, spec in specs.items():
+            seen = []
+
+            def check_slot(slot, prompt, cwd):
+                seen.append(slot.profile_dir)
+                readonly = role != "builder"
+                _, env = build_command_and_env(slot, prompt, cwd, read_only=readonly)
+                self.assertEqual(env["HOME"], slot.profile_dir)
+                self.assertEqual(env["CODEX_HOME"], slot.profile_dir)
+                args, _ = build_command_and_env(slot, prompt, cwd, read_only=readonly, backend="docker",
+                                                judge_backend="docker", allow_oauth_egress=True)
+                self.assertEqual([a for a in args if a.endswith(":/profile:ro")],
+                                 [slot.profile_dir + ":/profile:ro"])
+                retry = len(seen) == 1
+                return ExecResult(not retry, 75 if retry else 0, "", "", 0.01, retry, [])
+
+            self.assertTrue(run_with_failover(check_slot, spec, "check", self.root).ok)
+            self.assertEqual(seen, pools[role])
 
     def test_invalid_role_profile_rejected_before_disk_write(self):
         base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")
@@ -327,13 +387,15 @@ class AccountsWizard(unittest.TestCase):
                         "adapter": "codex",
                         "builder": True,
                         "judge": True,
-                        "profile_dirs": ["~/.darkbox-profiles/codex-main"],
+                        "profile_dirs": ["~/build", "~/review", "~/advice"],
+                        "role_profiles": {"builder": ["~/build"], "judge": ["~/review"], "copilot": ["~/advice"]},
                     },
                     {
                         "adapter": "agy",
                         "builder": True,
                         "judge": True,
-                        "profile_dirs": ["~/.darkbox-profiles/agy-main"],
+                        "profile_dirs": ["~/agy-build", "~/agy-review"],
+                        "role_profiles": {"builder": ["~/agy-build"], "judge": ["~/agy-review"]},
                     },
                 ],
             },

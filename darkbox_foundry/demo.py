@@ -108,7 +108,7 @@ def prepare_demo(root: Path) -> dict:
         adapter = vendor.lower()
         profile = str(root / "profiles" / adapter)
         builders.append(AgentSpec("Agent-" + vendor, adapter, profile, model="Demo"))
-        judge = AgentSpec("Judge-" + vendor, adapter, profile, model="Demo", focus=focus)
+        judge = AgentSpec("Judge-" + vendor, adapter, profile + "-judge", model="Demo", focus=focus)
         judges.append(judge)
         votes.append({"judge": judge.id, "adapter": adapter, "model": judge.model, "ok": True,
                       "verdict": {"pass": True, "score": score, "summary": summary, "blockers": []}})

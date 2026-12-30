@@ -589,6 +589,7 @@ def collect_accounts_state(
             "role_profiles": role_profiles,
             "peer_counts": {"builder": len(b_specs), "judge": len(j_specs)},
             "slots": slot_details,
+            "default_slot": default_slot,
             "next_failover_slot": _next_failover_slot(ad, configured_raw, profiles_root=eff_proot, home_dir=eff_home),
             "default_model": str(meta["default_model"]),
             "model": model,
@@ -780,6 +781,21 @@ def build_roles_from_payload(
     new_judges: List[AgentSpec] = []
     copilot_cfg: Optional[Dict[str, Any]] = None
     seen_adapters: set[str] = set()
+    owners: Dict[pathlib.Path, str] = {}
+
+    def reserve_profile(raw: str, role: str) -> None:
+        if raw == "~" or raw.startswith("~/"):
+            path = eff_home / raw[2:]
+        else:
+            path = pathlib.Path(raw)
+        try:
+            resolved = path.expanduser().resolve()
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f"Cannot resolve the selected {role} profile.") from exc
+        for other, owner in owners.items():
+            if owner != role and (resolved.is_relative_to(other) or other.is_relative_to(resolved)):
+                raise ValueError(f"Choose separate profile folders for {owner} and {role}, including backups.")
+        owners[resolved] = role
 
     for entry in raw_vendors:
         if not isinstance(entry, Mapping):
@@ -884,6 +900,13 @@ def build_roles_from_payload(
 
     new_builders.extend(custom_builders)
     new_judges.extend(custom_judges)
+    for role, peers in (("Builder", new_builders), ("Judge", new_judges)):
+        for peer in peers:
+            for path in peer.profile_dirs:
+                reserve_profile(path, role)
+    if copilot_cfg:
+        for path in copilot_cfg["profile_dirs"]:
+            reserve_profile(path, "Co-Pilot")
     return new_builders, new_judges, copilot_cfg
 
 

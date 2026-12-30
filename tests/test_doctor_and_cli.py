@@ -97,6 +97,8 @@ class TestDoctorAndCliV03(unittest.TestCase):
             toml_local = generate_auto_config(rep, project_name="home-auth-test", backend="local")
             parsed = tomllib.loads(toml_local)
             self.assertEqual(len(parsed["builders"]), 5)
+            for judge in parsed["judges"]:
+                self.assertEqual(pathlib.Path(judge["profile_dir"]), proot / (judge["adapter"] + "-judge"))
             b_map = {b["adapter"]: b["profile_dir"] for b in parsed["builders"]}
             self.assertEqual(pathlib.Path(b_map["codex"]).resolve(), (fake_home / ".codex").resolve())
             self.assertEqual(pathlib.Path(b_map["claude"]).resolve(), fake_home.resolve())
