@@ -1,5 +1,13 @@
 # DarkBox Foundry 0.4.2 verification
 
+## Round 010 · Bilingual dialogs and MCP clipboard verification
+
+Chromium 161 opened the Accounts, Attach Tool and Connect AI dialogs in Vietnamese on both 1440×900 and 390×844 viewports. Removing two builders raised the translated warning. Restoring a second builder cleared it. Switching to English restored board headings and preserved the original messages.
+
+The test client reached a disposable demo bound to all interfaces via loopback. At both widths, the HUD displayed a masked token and Chromium sent a successful JSON-RPC ping using the copied HTTP configuration. The browser reports record the result as `clipboard_ping`. Keep the output directory private because browser traces can contain temporary credentials.
+
+The refreshed screenshots below match all 15 files with the same names in the lab screenshot directory. Both runs measured zero horizontal overflow, clipped controls, account footer overlap and console errors. The Linux suite passed 195 tests in 52.560 seconds. The lab stores this run's separate MCP transcript, geometry reports and SHA-256 manifest in `/workspace/evidence/r010-agent05/`. The earlier host gate reported 80/100 without a breakdown or council votes. These local checks do not establish an independent release verdict.
+
 ## Round 009 · Built-in MCP
 
 On Linux, the subprocess and live HUD checks passed with temporary workspaces. Reproduce them from the repository root with the following command. The optional evidence file contains the actual requests and response bodies, including the Base64 image. It records whether authorization was supplied and omits the credential.
