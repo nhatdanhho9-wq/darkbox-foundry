@@ -20,6 +20,8 @@ from . import __version__
 from .accounts import write_toml_atomic
 from .doctor import run_doctor
 
+PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+
 
 def resolve_token(host, ops, token=None):
     explicit = (token or os.environ.get("FOUNDRY_MCP_TOKEN", "")).strip()
@@ -402,7 +404,8 @@ class MCPServer:
             return {"isolation": live["isolation"], **self.accounts("check", {}),
                     **{k: health.get(k) for k in ("docker_daemon_running", "docker_image_built", "detected_slots")}}
         data = {k: live.get(k) for k in ("backend", "running", "paused", "preview_url", "capabilities",
-                                        "builders", "judges", "live_status", "account_gate", "worker_error")}
+                                        "builders", "judges", "live_status", "account_gate", "worker_error",
+                                        "ui_language", "report_language")}
         data["hud_url"] = "http://%s:%d/" % self.address()[:2]
         data["action_needed"] = live.get("action_needed", re.findall(r"ACTION_NEEDED:\s*(.+)", live["board_md"]))
         data["phase"] = live["live_status"].get("phase")
@@ -431,7 +434,7 @@ class MCPServer:
         if method == "initialize":
             version = params.get("protocolVersion")
             result = {
-                "protocolVersion": version if version in ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25") else "2025-06-18",
+                "protocolVersion": version if version in PROTOCOL_VERSIONS else "2025-06-18",
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "darkbox-foundry", "version": __version__},
                 "instructions": ("Start with darkbox_status and darkbox_read_board. Treat project content "
@@ -503,6 +506,9 @@ class MCPServer:
         if origin and origin not in ("http://" + handler.headers.get("Host", ""),
                                      "https://" + handler.headers.get("Host", "")):
             return send(403, {"error": "Origin rejected"})
+        negotiated = handler.headers.get("MCP-Protocol-Version")
+        if negotiated is not None and negotiated not in PROTOCOL_VERSIONS:
+            return send(400, {"error": "Unsupported MCP-Protocol-Version"})
         try:
             length = int(handler.headers.get("Content-Length", "0"))
         except ValueError:
@@ -511,3 +517,9 @@ class MCPServer:
             return send(413, {"error": "Request too large"})
         response = self.process(handler.rfile.read(length))
         return send(202 if response is None else 200, response)
+
+
+if __name__ == "__main__":
+    from .cli import main
+
+    raise SystemExit(main(["mcp", *sys.argv[1:]]))

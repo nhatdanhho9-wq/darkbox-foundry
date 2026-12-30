@@ -23,6 +23,7 @@ from .doctor import seed_profiles_from_home, validate_cli_slots
 from .hud import HUD_HTML
 from .preview import Preview
 from . import accounts, advisor as advisor_api, live, settings
+from .mcp_server import PROTOCOL_VERSIONS
 from .sandbox import run_foundry_loop
 from .ssh_backend import SSHConfig
 from .workspace import ensure_arsenal, init_workspace, inject_board_note, list_runs, switch_run
@@ -383,23 +384,36 @@ def create_hud_server(
             self.end_headers()
             self.wfile.write(body)
 
+        def _mcp_method_not_allowed(self) -> None:
+            auth = self.headers.get("Authorization", "").encode()
+            if mcp.token and not hmac.compare_digest(auth, ("Bearer " + mcp.token).encode()):
+                self._send(401, b'{"error":"Bearer token required"}', "application/json")
+                return
+            negotiated = self.headers.get("MCP-Protocol-Version")
+            if negotiated is not None and negotiated not in PROTOCOL_VERSIONS:
+                self._send(400, b'{"error":"Unsupported MCP-Protocol-Version"}', "application/json")
+                return
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Type", "application/json")
+            body = b'{"error":"Use POST /mcp with JSON-RPC 2.0"}'
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_DELETE(self) -> None:
+            if urllib.parse.urlparse(self.path).path == "/mcp":
+                self._mcp_method_not_allowed()
+                return
+            self._send(404, b"not found", "text/plain")
+
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path in ("/", "/index.html"):
                 self._send(200, HUD_HTML.encode("utf-8"))
                 return
             if parsed.path == "/mcp":
-                auth = self.headers.get("Authorization", "").encode()
-                if mcp.token and not hmac.compare_digest(auth, ("Bearer " + mcp.token).encode()):
-                    self._send(401, b'{"error":"Bearer token required"}', "application/json")
-                    return
-                self.send_response(405)
-                self.send_header("Allow", "POST")
-                self.send_header("Content-Type", "application/json")
-                body = b'{"error":"Use POST /mcp with JSON-RPC 2.0"}'
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._mcp_method_not_allowed()
                 return
             if parsed.path == "/demo/pulse" and backend == "demo":
                 self._send(200, pathlib.Path(__file__).with_name("pulse.html").read_bytes())

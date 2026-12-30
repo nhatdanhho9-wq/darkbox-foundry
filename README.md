@@ -16,23 +16,20 @@
 ## 3 Onboarding Paths
 
 ### Path 1 — Zero-Prereq Blank Machine (`install.sh` / `install.ps1`)
-Download just `install.sh` or `install.ps1` from your trusted repository (no Git checkout needed; both accept `FOUNDRY_REPO_URL`). On fresh Linux (Ubuntu/Debian/Fedora/Arch), macOS, headless VPS, or clean Windows 10/11 (`winget` for Git, Python, Node.js LTS), it installs prerequisites, optional Docker and vendor CLIs (`codex`, `claude`, `opencode`), clones/updates the repo, and launches `foundry up` (allow time for package downloads and the first Docker build).
+Download just `install.sh` or `install.ps1` from your trusted repository (no Git checkout needed; both accept `FOUNDRY_REPO_URL`). On fresh Linux, macOS, headless VPS, or clean Windows 10/11 (`winget`), it installs prerequisites, optional Docker and vendor CLIs (`codex`, `claude`, `opencode`), clones/updates the repo, and launches `foundry up`.
 
 ```bash
-# Linux / macOS / headless VPS (supports --check and --dry-run)
+# Linux / macOS / headless VPS (--check / --dry-run supported)
 bash install.sh --check
-printf "Repository HTTPS clone URL: "
-read -r repo
+printf "Repository HTTPS clone URL: "; read -r repo
 bash install.sh --repo "$repo" --install-clis "codex claude"
-
-# Headless Linux server ($DISPLAY empty): keep HUD on 127.0.0.1 and tunnel from your laptop
+# Headless server ($DISPLAY empty): tunnel HUD locally & sign in without a browser
 ssh -L 8787:127.0.0.1:8787 <user>@<your-server-host>
-# Headless CLI OAuth sign-in without a local browser:
 codex login --device-auth
 ```
 
 ```powershell
-# Clean Windows 10/11 via winget (supports -Check and -DryRun)
+# Clean Windows 10/11 via winget (-Check / -DryRun supported)
 .\install.ps1 -Check
 .\install.ps1 -RepoUrl (Read-Host "Repository HTTPS clone URL") -InstallClis "codex claude"
 ```
@@ -41,22 +38,16 @@ codex login --device-auth
 Inside a fresh clone (Python `>= 3.11` + Git, zero `pip` deps required):
 
 ```bash
-# Instant 0-credential interactive HUD (4-Stage Pipeline + Demo Command Advisor + sample Pulse gallery + Open Live App)
+# Instant 0-credential interactive HUD (4-Stage Pipeline + Demo Command Advisor + Pulse preview)
 python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080
-
-# 1-command onboarding: runs doctor, builds sandbox image if Docker is running (skip with --no-docker-build),
-# writes foundry.toml if missing, runs init + sync-skills + capabilities, and opens the HUD
-# (falls back gracefully to interactive demo + login guide if < 2 authenticated CLI slots are ready)
+# 1-command onboarding: doctor + optional Docker build (--no-docker-build) + foundry.toml + init/sync/capabilities + HUD
 ./start.sh                    # or: start.bat on Windows
-# Optional editable install for the short `foundry` command.
-# A venv avoids PEP 668 on Ubuntu 24.04 / Debian 12+. Keep build isolation
-# enabled so pip can install setuptools in a fresh Python 3.12 environment.
-python3 -m venv .venv
-. .venv/bin/activate
+# Optional editable install for the short `foundry` command (venv avoids PEP 668 on Ubuntu 24.04 / Debian 12+)
+python3 -m venv .venv && . .venv/bin/activate
 python -m pip install -e . && foundry up --host 127.0.0.1 --port 8787
 ```
 
-Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) (or `:8787` with `foundry up`). The Web HUD has no built-in login and binds loopback (`127.0.0.1`) by default; pass `--host 0.0.0.0` only on a trusted LAN or behind an authenticated reverse proxy (see [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)).
+Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) (or `:8787` with `foundry up`). The Web HUD has no built-in login and binds loopback (`127.0.0.1`) by default; pass `--host 0.0.0.0` only on a trusted LAN or behind an authenticated reverse proxy ([`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)).
 
 ## 1-Prompt AI Install (Path 3 — Hand to Antigravity, Claude Code, Codex, or Grok)
 
@@ -119,21 +110,9 @@ Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.
 
 ### Connecting Accounts & Live Command Advisor (Web UI Wizard + Host/Docker Modes)
 
-If `foundry up` opens the disposable demo, exit with Ctrl+C and run `foundry serve` in the same directory. Visit http://127.0.0.1:8787/ to connect real accounts. A failover slot backs up one builder and does not count as a second peer.
+If `foundry up` opens the disposable demo, exit with Ctrl+C and run `foundry serve` at `http://127.0.0.1:8787/` to connect real accounts. Click **`Accounts & Roles`** (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to manage all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth safely (never touches `~/.ssh` or `~/.aws`), run 1-click Codex `Device Login` (`codex login --device-auth`), assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Command Advisor**, append `+ Add Failover Slot` (backups do not count as a second peer), and click **Save Roles to foundry.toml** (`Preview only` in demo).
 
-Click **`Accounts & Roles`** in the HUD header (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to configure all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth logins safely (never touches `~/.ssh` or `~/.aws`), run 1-click Codex `Device Login` (`codex login --device-auth` with live verification link + one-time code polling), checkbox-assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Command Advisor**, append `+ Add Failover Slot`, and click **Save Roles to foundry.toml** to hot-reload immediately (interactive preview only in `demo` mode).
-
-The header splits the engine from logins. **HUD idle**, **Running**, and **Paused** describe only the foundry loop. **Sign in** means the roster is not logged in. **Ready to run** and **Accounts OK** appear only when every builder, judge, and Command Advisor profile has a login file. **Demo only** is a preview and is never a live login. The login count inside **Accounts & Roles** counts selected profile folders. Several folders can still be the same account. On a phone, the vendor list scrolls above the footer so the next CLI card is not covered. `agy` slots pass `--no-server` so each `profile_dir` uses its own OAuth home instead of one shared daemon.
-
-Docker starts offline. For trusted cloud builds only, set `docker_network = "bridge"` and `allow_oauth_egress = true` under `[foundry]`. This gives the container network access and read-only access to the selected profile. **Open Live App** starts `preview_cmd` only with `backend = "local"`. For Docker, provide a running app and a reachable preview URL.
-
-Each profile belongs to one role. Pick a role before clicking **+ Add Failover Slot**. If several peers use the same CLI, the first remaining peer in that role gets the backup. Use separate logins for independent review. The wizard separates shared folders in older configurations for you to review before saving. **Preview only** changes the demo only.
-
-**Command Advisor** respects your configured `judge_backend`: `"host"` runs read-only directly on the host over an empty scratch directory (so `agy`, `codex`, `claude`, and `grok` work out-of-the-box without Docker); `"docker"` runs in a disposable `:ro` container using `docker_image`, `docker_network`, and `allow_oauth_egress`. Treat Command Advisor questions and board context as data shared with the chosen vendor; see [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
-
-### Repeating setup
-
-Run `foundry up --no-docker-build --no-serve` to prepare the project without building the image or opening a listener; existing configuration is preserved.
+The header splits engine state (**HUD idle** / **Running** / **Paused** / **Ready to run**) from logins (**Sign in** / **Accounts OK** / **Demo only**). Each profile belongs to one role (older shared folders are split in draft); `agy` passes `--no-server` so each `profile_dir` uses its own OAuth home. Docker starts offline (`docker_network = "bridge"` + `allow_oauth_egress = true` is opt-in for trusted cloud builds), and `preview_cmd` runs only with `backend = "local"`. **Command Advisor** respects `judge_backend` (`"host"` read-only on an empty scratch dir, or `"docker"` `:ro` enclave); repeat setup without rebuilding via `foundry up --no-docker-build --no-serve`.
 
 ## System Requirements
 
@@ -193,38 +172,27 @@ judge_backend = "docker"     # separate read-only /workspace:ro Judge enclaves
 docker_network = "none"      # default offline; set "bridge" + allow_oauth_egress = true for cloud CLIs
 allow_oauth_egress = false   # opt-in mounts /profile:ro; preview_cmd runs only in backend = "local"
 verify_cmd = ["python3", "-m", "unittest", "discover", "-v"]
-preview_url = ""             # optional live app URL (or workspace/PREVIEW_URL.txt / auto-detected extra_ports)
+preview_url = ""             # optional live app URL (or workspace/PREVIEW_URL.txt / extra_ports)
 
 [[builders]]
 id = "Agent-Codex"
 adapter = "codex"
-# Immediate in-turn failover across accounts on 429 / 5-hour quota / credit limits (5h cooldown)
-profile_dirs = [
-  "~/.darkbox-profiles/codex-slot-1",
-  "~/.darkbox-profiles/codex-slot-2",
-]
+profile_dirs = ["~/.darkbox-profiles/codex-slot-1", "~/.darkbox-profiles/codex-slot-2"]  # 5h cooldown failover
 model = "gpt-6.3-astra"
 reasoning_effort = "high"
 ```
 
-### 2. Realtime Read-Only Command Advisor (`[advisor]`)
+### 2. Realtime Read-Only Command Advisor (`[advisor]`) & Remote VM (`backend = "ssh"`)
 ```toml
 [advisor]
 adapter = "codex"            # "agy", "claude", "codex", or "grok" (strictly read-only; never mutates /workspace)
 profile_dirs = ["~/.darkbox-profiles/codex-advisor"]
 model = "gpt-6.3-astra"
 reasoning_effort = "medium"
-```
-Chats with live context (`BOARD.md` tail, latest Zone 2 verdict, `CAPABILITY_MAP.md`, 4-stage pipeline status, recent `git log`) via `POST /api/advisor` and offers a 1-click **Send Plan → Team Board** button. In `foundry demo`, runs a deterministic zero-credential advisor labeled `Demo Command Advisor — configure [advisor] in foundry.toml for live CLI`.
 
-### 3. Universal Remote VM / VPS Backend (`backend = "ssh"`)
-```toml
-[foundry]
-backend = "ssh"
-judge_backend = "docker"
-
+# Optional remote KVM / Proxmox / VPS backend (set backend = "ssh" in [foundry]):
 [ssh]
-host = "198.51.100.20"       # RFC 5737 placeholder — replace with your KVM/Proxmox/VPS host
+host = "198.51.100.20"       # RFC 5737 placeholder — replace with your VM IP or DNS hostname
 user = "foundry"
 port = 22
 key_path = "~/.ssh/darkbox_foundry_ed25519"
@@ -232,7 +200,7 @@ remote_workspace = "/workspace"
 remote_arsenal = "/opt/evo-arsenal"
 strict_host_key_checking = "accept-new"
 ```
-Each round streams the workspace (excluding `.git/`) over OpenSSH + `tar` into a fresh directory under `remote_workspace` and pulls back new/changed regular files before Zone 2 review. Optional Linux KVM + cloud-init + L3 firewall kit lives in [`contrib/kvm-cloudinit/README.md`](contrib/kvm-cloudinit/README.md) with CI dry runs and a separate Debian 12 KVM test of OpenSSH, tar and nftables.
+Command Advisor reads bounded live context via `POST /api/advisor` (1-click **Send Plan → Team Board**; deterministic zero-credential advisor in `foundry demo`). `backend = "ssh"` streams the workspace (excluding `.git/`) over OpenSSH + `tar` each round; optional KVM/cloud-init/L3 firewall kit lives in [`contrib/kvm-cloudinit/README.md`](contrib/kvm-cloudinit/README.md).
 
 ---
 

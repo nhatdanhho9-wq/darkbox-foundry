@@ -102,6 +102,16 @@ class TestMCPServerE2E(unittest.TestCase):
         self.assertIn(str(cfg.resolve()), entry["args"])
         self.assertIn("mcp", entry["args"])
 
+        mod_proc = subprocess.run(
+            [sys.executable, "-m", "darkbox_foundry.mcp_server", "--config", str(cfg), "--print-config"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(mod_proc.returncode, 0, mod_proc.stderr)
+        self.assertEqual(json.loads(mod_proc.stdout), printed)
+
     def test_non_loopback_http_mcp_fails_closed_401_and_persists_0600_token(self) -> None:
         server = self._start_hud(host="0.0.0.0")
         port = server.server_port
@@ -499,6 +509,27 @@ class TestMCPServerE2E(unittest.TestCase):
                 timeout=10,
             )
         self.assertEqual(wrong_method.exception.code, 405)
+
+        # Streamable HTTP: an unsupported protocol version is rejected after auth.
+        bad_version = Request(
+            f"http://127.0.0.1:{port}/mcp",
+            data=b'{"jsonrpc":"2.0","id":9,"method":"ping"}',
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                     "MCP-Protocol-Version": "1999-01-01"},
+            method="POST",
+        )
+        with self.assertRaises(HTTPError) as unsupported:
+            urlopen(bad_version, timeout=10)
+        self.assertEqual(unsupported.exception.code, 400)
+
+        # DELETE is not a session terminator here: 401 without a token, 405 with one.
+        with self.assertRaises(HTTPError) as delete_anon:
+            urlopen(Request(f"http://127.0.0.1:{port}/mcp", method="DELETE"), timeout=10)
+        self.assertEqual(delete_anon.exception.code, 401)
+        with self.assertRaises(HTTPError) as delete_auth:
+            urlopen(Request(f"http://127.0.0.1:{port}/mcp", headers={"Authorization": f"Bearer {token}"}, method="DELETE"), timeout=10)
+        self.assertEqual(delete_auth.exception.code, 405)
+        self.assertIn("POST", delete_auth.exception.headers.get("Allow", ""))
 
         # tail_lines=1 with round filter returns exactly 1 heading line (not the whole round)
         code, brd = self._post_mcp(

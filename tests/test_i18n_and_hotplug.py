@@ -227,6 +227,23 @@ class TestI18nAdvisorAndHotplug(unittest.TestCase):
         parsed_after = tomllib.loads(self.cfg.read_text(encoding="utf-8"))
         self.assertFalse(any(t["name"] == "usb-cam-check" for t in parsed_after.get("tools", [])))
 
+        # Flat top-level extra_devices on /api/tools/add is also accepted and validated
+        code_flat, flat = self._call(
+            base,
+            "/api/tools/add",
+            {
+                "name": "serial-probe",
+                "kind": "device",
+                "check_cmd": "python3 --version",
+                "usage_hint": "Read telemetry from /dev/ttyUSB0",
+                "extra_devices": ["/dev/ttyUSB0"],
+            },
+        )
+        self.assertEqual(code_flat, 200, flat)
+        parsed_flat = tomllib.loads(self.cfg.read_text(encoding="utf-8"))
+        self.assertEqual(parsed_flat["environment"]["extra_devices"], ["/dev/ttyUSB0"])
+        self.assertEqual(self._call(base, "/api/tools/remove", {"name": "serial-probe"})[0], 200)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,18 @@ class PackTests(unittest.TestCase):
                         self.assertEqual(spec.check_cmd, "")
                         self.assertTrue(spec.endpoint.startswith("http://"))
 
+    def test_playbook_does_not_reintroduce_usb_bus_or_adb_publish(self):
+        playbook = (PACKS.parent / "AI_BOOTSTRAP_PLAYBOOK.md").read_text(encoding="utf-8")
+        self.assertNotIn("/dev/bus/usb", playbook)
+        self.assertNotIn("5037:5037", playbook)
+        self.assertIn("extra_devices", playbook)
+        for name in ("mobile-adb.toml", "gpu-ml.toml"):
+            text = (PACKS / name).read_text(encoding="utf-8")
+            self.assertNotIn("/dev/bus/usb", text)
+            self.assertNotIn("5037:5037", text)
+            self.assertNotIn("| grep", text)
+            self.assertNotIn("| head", text)
+
     def test_mobile_host_probe_keeps_local_adb_server(self):
         cfg = caps.parse_environment_config(caps.load_pack_file(PACKS / "mobile-adb.toml"))
         self.assertFalse(cfg.extra_devices or cfg.extra_mounts)

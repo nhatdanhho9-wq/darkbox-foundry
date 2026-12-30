@@ -2,7 +2,7 @@
 
 ## Current release
 
-Round 011 adds inline project and tool validation in English and Vietnamese. Refreshing an unchanged tool list preserves keyboard focus. Run `scripts/check_demo.py` with `--live-host 127.0.0.1` to measure the active pipeline and status indicators at both viewport sizes. The two-peer fixture waits briefly for Chromium to finish measuring motion before the builders continue.
+Round 011 rejects an unsupported `MCP-Protocol-Version` with HTTP 400, answers `DELETE /mcp` with 401 or 405, exposes `python3 -m darkbox_foundry.mcp_server` + `ui_language`/`report_language` in `darkbox_status`, accepts flat top-level environment overrides (`extra_devices`, `gpu`, etc.) on `POST /api/tools/add`, trims `README.md` to 289 lines, and removes `/dev/bus/usb` / published ADB port 5037 from `AI_BOOTSTRAP_PLAYBOOK.md`. Round 011 also adds inline project and tool validation in English and Vietnamese, keeps keyboard focus across unchanged tool refreshes, and verifies active pipeline animations (`flow` / `live` and `none` under reduced motion) on 1440×900 and 390×844 Chromium (`198/198` tests OK, 0 skipped).
 
 Round 009 adds a shared 12-tool MCP dispatcher for local stdio and HTTP. Non-loopback HTTP requires a Bearer token. Local operators can copy client configuration from Connect AI (MCP). Network callers can request approved probes and constrained environment changes. Review other commands in the local configuration before restarting. See [the security model](docs/SECURITY_MODEL.md).
 

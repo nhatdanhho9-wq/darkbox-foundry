@@ -218,7 +218,7 @@ DarkBox Foundry ships **5 ready-to-use environment packs** under `packs/`:
 | `packs/web-fullstack.toml` | Node/TS/Python web apps + E2E | Ports `3000`, `5173`, `8080`; `NODE_ENV=development`; `host.docker.internal` | `node-runtime`, `playwright-browser`, `local-dev-server`, `postgres-local` |
 | `packs/rust-web3.toml` | Rust, Cargo Clippy, Solana/Anchor | Cargo registry cache mount; ports `8899`, `8545`; `RUST_BACKTRACE=1` | `rust-toolchain`, `cargo-clippy`, `anchor-cli`, `local-rpc-validator` |
 | `packs/gpu-ml.toml` | CUDA training & local LLM triage | **`gpu = true`** (`--gpus all`); HuggingFace cache mount; ports `8000`, `8100`, `8888` | `nvidia-gpu`, `pytorch-cuda`, `local-inference-api`, `ffmpeg-media` |
-| `packs/mobile-adb.toml` | Android ADB, Flutter, React Native | `/dev/bus/usb` mount; ports `5037`, `8081`; `ADB_SERVER_SOCKET=tcp:host.docker.internal:5037` | `adb-bridge`, `adb-connected-device`, `flutter-sdk`, `metro-bundler` |
+| `packs/mobile-adb.toml` | Android ADB, Flutter, React Native | No USB bus mount and no published `5037` port. Host probes are `adb version` and a Python `adb devices` check. Map one node with `extra_devices` only after checking permissions. | `adb-bridge`, `adb-connected-device`, `flutter-sdk`, `metro-bundler` |
 | `packs/mcp-and-bridge.toml` | MCP Servers (HTTP/SSE), Host Bridge, Chrome CDP | `host.docker.internal`; `MCP_SERVER_URL`, `HOST_BRIDGE_URL`, `CHROME_CDP_URL` | `local-mcp-server`, `host-http-bridge`, `chrome-cdp-browser` |
 
 ### Way 1 — Attach a Pack Permanently in `foundry.toml`

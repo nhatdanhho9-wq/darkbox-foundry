@@ -115,14 +115,21 @@ def tool_request(body, remove=False):
         url = urlsplit(fields["endpoint"])
         if url.username is not None or url.password is not None or url.query or url.fragment:
             raise ValueError("Supply an endpoint without credentials, query or fragment.")
-    env = body.get("environment", {})
+    raw_env = body.get("environment")
+    if raw_env is not None and not isinstance(raw_env, dict):
+        raise ValueError("Unsupported environment override.")
+    env = dict(raw_env or {})
+    env_keys = ("gpu", "extra_devices", "extra_ports", "extra_hosts", "extra_mounts")
+    for k in env_keys:
+        if k in body and k not in env:
+            env[k] = body[k]
     patterns = {
         "extra_devices": r"/dev/(?:video|ttyUSB|ttyACM|ttyS|hidraw|dri/renderD)\d+",
         "extra_ports": r"(?:127\.0\.0\.1:)?\d{1,5}:\d{1,5}(?:/(?:udp|tcp))?",
         "extra_hosts": r"[a-zA-Z0-9.-]+:(?:host-gateway|[0-9a-fA-F:.]+)",
         "extra_mounts": r"\./[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*:/[a-zA-Z0-9_/-]+:ro",
     }
-    if not isinstance(env, dict) or set(env) - {"gpu", *patterns}:
+    if set(env) - {"gpu", *patterns}:
         raise ValueError("Unsupported environment override.")
     if "gpu" in env and not isinstance(env["gpu"], bool):
         raise ValueError("gpu requires a boolean.")
