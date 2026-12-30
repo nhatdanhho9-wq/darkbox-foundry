@@ -17,6 +17,16 @@ FOUNDRY_MCP_EVIDENCE=/tmp/r009_v042_mcp_e2e.json python3 -m unittest discover -s
 
 The lab transcript is in `/workspace/evidence/r009_v042_mcp_e2e.json`. These checks used a standard-library client and did not require a paid account or external MCP service.
 
+## Round 009 · Full 0.4.2 Suite & Playwright Chromium Proof
+
+- **Syntax & stdlib test suite:** `python3 -m py_compile darkbox_foundry/*.py tests/*.py scripts/*.py` exited `0`, `bash -n install.sh start.sh && ./install.sh --check` exited `0`, and `python3 -m unittest discover -s tests -q` passed all **195 tests (`0` failures, `0` skipped)** — covering `tests/test_mcp_server.py`, `tests/test_mcp_server_proof.py`, `tests/test_i18n_and_hotplug.py`, `tests/test_hud_settings.py`, `tests/test_packs_cross_platform.py`, `tests/test_release_v042.py`, and all prior `v0.4.1` regression suites.
+- **Secret & private-IP hygiene:** `scan_secret_hygiene(REPO_ROOT, check_private_ips=True)` returned `{"clean": true, "hits": []}`.
+- **Playwright Chromium Real-DOM Proof (`scripts/check_demo.py`, Desktop `1440×900` & Mobile `390×844`):**
+  - Verified Precision Industrial Foundry carbon/copper surfaces (`rgb(13, 14, 17)`), `tabular-nums`, `@keyframes` (`flow`, `live`, `enter`, `flash`), and `@media (prefers-reduced-motion: reduce)` (`animation-name: none`).
+  - Verified `overflow=0`, `clipped=[]`, `historyOverlap=0`, board clearance `22px` (desktop) / `26px` (mobile), green idle indicator `rgb(34, 197, 94)`, and `errors=[]` on both viewports.
+  - Exercised live `EN <-> VI` toggle without page reload (`Cố Vấn Điều Hành`, `reports=vi`, `0px` overflow), **Command Advisor** unbound notice + **Connect AI (MCP)** modal (`Local stdio` + `Remote HTTP` password-masked Bearer token + `Copy MCP Config`), **+ Attach Tool / Device** (`BrowserProbe` + `usage_hint`) + **Refresh Capabilities** + removal, **Action Needed** strip (`ACTION_NEEDED:` marker + quick-open `Accounts & Roles`), **Switch Project**, and **Accounts & Roles** (including local TOML save & two-peer `Alpha + Beta` fixture).
+  - Refreshed all 15 captures across `docs/assets/` and `/workspace/screenshots/` with 100% SHA-256 parity: [Desktop EN](assets/foundry-hud-desktop.png), [Mobile EN](assets/foundry-hud-mobile.png), [Desktop VI](assets/vi-desktop.png), [Mobile VI](assets/vi-mobile.png), [MCP Desktop](assets/mcp-desktop.png), [MCP Mobile](assets/mcp-mobile.png), [Accounts Desktop](assets/accounts-desktop.png), [Accounts Mobile](assets/accounts-mobile.png).
+
 ## Round 008 · 0.4.1 history
 
 Linux on lab-box passed compilation, the installer check and all 155 tests (0 skipped), including `tests/test_account_gate.py` (`roster_account_gate`, `agy --no-server` per-slot server isolation, and dual-slot failover auth-file verification) and HUD label regression checks. The repository scan with private IP detection returned zero hits.

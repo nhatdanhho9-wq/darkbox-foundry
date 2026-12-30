@@ -6,7 +6,7 @@
 
 [pack]
 name = "mcp-and-bridge"
-version = "0.4.1"
+version = "0.4.2"
 description = "Local MCP Server (HTTP/SSE), Windows/macOS/Linux Host HTTP Bridge, and Chrome DevTools Protocol (CDP) via host.docker.internal."
 
 [environment]
@@ -22,6 +22,7 @@ name = "local-mcp-server"
 kind = "mcp"
 endpoint = "http://127.0.0.1:3100/health"
 check_cmd = "curl -sf http://127.0.0.1:3100/health"
+usage_hint = "Reachable on host at http://127.0.0.1:3100/sse or from Docker Zone 1 via $MCP_SERVER_URL."
 description = "Local MCP Server (HTTP/SSE) reachable from Docker Zone 1 via http://host.docker.internal:3100/sse."
 
 [[tools]]
@@ -29,6 +30,7 @@ name = "host-http-bridge"
 kind = "http"
 endpoint = "http://127.0.0.1:8925/health"
 check_cmd = "curl -sf http://127.0.0.1:8925/health"
+usage_hint = "Send local desktop/bridge HTTP calls to http://127.0.0.1:8925 or $HOST_BRIDGE_URL in Docker Zone 1."
 description = "Windows/macOS/Linux host HTTP bridge for desktop actions or local tools (Docker address: http://host.docker.internal:8925)."
 
 [[tools]]
@@ -36,4 +38,5 @@ name = "chrome-cdp-browser"
 kind = "browser"
 endpoint = "http://127.0.0.1:9222/json/version"
 check_cmd = "curl -sf http://127.0.0.1:9222/json/version"
+usage_hint = "Inspect browser targets via GET /json/version on 127.0.0.1:9222 or $CHROME_CDP_URL in Docker Zone 1."
 description = "Host Chrome/Chromium DevTools Protocol (CDP) endpoint for real logged-in browser testing (Docker address: http://host.docker.internal:9222)."
