@@ -256,7 +256,7 @@ class TestDoctorAndCliV03(unittest.TestCase):
     def test_dockerfile_sandbox_supports_selectable_install_clis(self) -> None:
         df = (REPO_ROOT / "Dockerfile.sandbox").read_text(encoding="utf-8")
         self.assertIn("ARG INSTALL_CLIS=", df)
-        self.assertIn("DarkBox Foundry v0.4.0", df)
+        self.assertIn(f"DarkBox Foundry v{darkbox_foundry.__version__}", df)
         self.assertIn('ARG NODE_MAJOR="22"', df)
         self.assertIn("https://deb.nodesource.com/setup_${NODE_MAJOR:-22}.x", df)
         self.assertNotIn("setup_${NODE_MAJOR}.x", df)
