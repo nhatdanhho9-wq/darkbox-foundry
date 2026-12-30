@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DarkBox Foundry v0.4.0 — 1-Command Launcher (Linux / macOS)
+# DarkBox Foundry v0.4.1 — 1-Command Launcher (Linux / macOS)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

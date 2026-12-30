@@ -83,6 +83,44 @@ class TestWindowsCompat(unittest.TestCase):
             "/tmp/foundry-remote-ws",
         )
 
+    def test_run_agent_local_resolves_windows_cmd_shim(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws = root / "ws"
+            prof = root / "prof"
+            ws.mkdir()
+            prof.mkdir()
+            spec = adapters.AgentSpec("Co-Pilot", "codex", str(prof))
+            captured: dict[str, object] = {}
+
+            fake_proc = MagicMock()
+            fake_proc.returncode = 0
+            fake_proc.communicate.return_value = ("Windows Co-Pilot OK", "")
+
+            def fake_popen(cmd, **kwargs):
+                captured["cmd"] = list(cmd)
+                captured["start_new_session"] = kwargs.get("start_new_session")
+                return fake_proc
+
+            with (
+                patch.object(adapters, "os", wraps=os) as fake_os,
+                patch.object(adapters.shutil, "which", return_value=r"C:\Users\dev\npm\codex.cmd"),
+                patch.object(adapters.subprocess, "Popen", side_effect=fake_popen),
+            ):
+                fake_os.name = "nt"
+                res = adapters.run_agent_local(spec, "Check status", ws, read_only=True, judge_backend="host")
+
+            self.assertTrue(res.ok)
+            self.assertEqual(res.stdout, "Windows Co-Pilot OK")
+            self.assertEqual(captured["cmd"][0], r"C:\Users\dev\npm\codex.cmd")
+            self.assertIsNone(captured["start_new_session"])
+
+    def test_launcher_scripts_carry_v041_header(self) -> None:
+        repo = pathlib.Path(__file__).resolve().parent.parent
+        for fname in ("start.sh", "start.bat"):
+            txt = (repo / fname).read_text(encoding="utf-8")
+            self.assertIn("v0.4.1", txt, f"{fname} should carry v0.4.1 header")
+
 
 if __name__ == "__main__":
     unittest.main()

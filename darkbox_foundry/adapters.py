@@ -550,6 +550,10 @@ def run_agent_local(
         spec.adapter.strip().lower() == "codex"
         and ((bool(cmd) and cmd[-1] == "-") or (backend.strip().lower() == "ssh" and not read_only))
     )
+    if os.name == "nt" and cmd:
+        resolved = shutil.which(cmd[0], path=env.get("PATH"))
+        if resolved:
+            cmd = [resolved, *cmd[1:]]
     t0 = time.time()
     host_cwd = cwd if cwd.is_dir() else exec_cwd
     popen_kwargs: Dict[str, object] = {
