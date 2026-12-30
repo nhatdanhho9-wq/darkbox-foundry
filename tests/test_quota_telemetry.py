@@ -70,6 +70,17 @@ class QuotaTelemetry(unittest.TestCase):
         self.assertEqual(data["total_tokens"], 123)
         json.dumps(data, allow_nan=False)
 
+    def test_reset_only_report_supersedes_old_percentages(self):
+        update = event(None, None)
+        update["payload"]["rate_limits"]["primary"]["resets_at"] = 1900001234
+        self.write(event(), update)
+        data = quota.read_codex_quota()
+        self.assertEqual(data["source"], "unavailable")
+        self.assertEqual(data["five_hour_resets_at"], 1900001234)
+        self.assertEqual(data["weekly_resets_at"], 1900100000)
+        self.assertIsNone(data["five_hour_remaining_pct"])
+        self.assertIsNone(data["weekly_remaining_pct"])
+
     def test_profile_isolation_and_demo(self):
         self.write(event())
         for vendor in ("codex", "grok", "claude", "custom", "agy"):

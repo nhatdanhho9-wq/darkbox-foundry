@@ -133,7 +133,7 @@ Trong bản trình diễn, chọn **Xem thử chạy sống** để xem đồng 
 
 ### Hạn mức còn lại trong 5 giờ và 7 ngày
 
-Foundry đọc dữ liệu ngay trên máy, không gọi mạng để hỏi hạn mức. Với Codex, mỗi hồ sơ có thư mục `$CODEX_HOME/sessions/` riêng. Với Antigravity, dùng tệp `quota_live.json` trong từng hồ sơ. Hai trường `h5_pct`, `week_pct` là phần trăm còn lại. Hai trường `h5_reset`, `week_reset` là thời điểm đặt lại tính theo giây Unix. Nếu đặt `FOUNDRY_AGY_QUOTA_FILE`, mọi tài khoản AGY trên cùng tiến trình sẽ đọc chung tệp đó.
+Foundry đọc dữ liệu ngay trên máy, không gọi mạng để hỏi hạn mức. Với Codex, mỗi hồ sơ có thư mục `$CODEX_HOME/sessions/` riêng. Nếu bản ghi mới nhất chỉ có giờ đặt lại, đồng hồ vẫn đếm ngược và phần trăm hiện `--`. Với Antigravity, dùng tệp `quota_live.json` trong từng hồ sơ. Hai trường `h5_pct`, `week_pct` là phần trăm còn lại. Hai trường `h5_reset`, `week_reset` là thời điểm đặt lại tính theo giây Unix. Nếu đặt `FOUNDRY_AGY_QUOTA_FILE`, mọi tài khoản AGY trên cùng tiến trình sẽ đọc chung tệp đó.
 
 Khi thiếu dữ liệu, chẳng hạn khi phiên chỉ được lưu trong Docker hoặc máy từ xa, đồng hồ có thể hiện `--`. Nếu CLI báo hết hạn mức, tài khoản sẽ chờ theo thời gian CLI thông báo hoặc mặc định 5 giờ. Số lượt và thời gian chờ được đặt lại khi khởi động lại máy chủ hoặc thay danh sách thành viên.
 

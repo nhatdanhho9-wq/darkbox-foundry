@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from . import __version__
 from .accounts import write_toml_atomic
 from .doctor import run_doctor
+from .hud_address import bind_host, client_host, hud_url
 
 PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 
@@ -29,10 +30,8 @@ def resolve_token(host, ops, token=None):
         if not re.fullmatch(r"[!-~]+", explicit):
             raise ValueError("Invalid MCP token format")
         return explicit
-    if host == "localhost":
-        return ""
     try:
-        if ipaddress.ip_address(host).is_loopback:
+        if ipaddress.ip_address(bind_host(host)).is_loopback:
             return ""
     except ValueError:
         pass
@@ -164,7 +163,7 @@ class MCPServer:
 
     def api(self, route, payload=None):
         host, port = self.address()[:2]
-        conn = http.client.HTTPConnection("127.0.0.1" if host in ("0.0.0.0", "::", "") else host, port, timeout=45)
+        conn = http.client.HTTPConnection(client_host(host), port, timeout=45)
         headers = {"Content-Type": "application/json"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
@@ -417,7 +416,7 @@ class MCPServer:
                                         "separate_boxes", "live_status", "account_gate", "worker_error",
                                         "ui_language", "report_language")}
         data["advisor"] = data["advisor_agent"]
-        data["hud_url"] = "http://%s:%d/" % self.address()[:2]
+        data["hud_url"] = hud_url(*self.address()[:2]) + "/"
         data["action_needed"] = live.get("action_needed", re.findall(r"ACTION_NEEDED:\s*(.+)", live["board_md"]))
         data["phase"] = live["live_status"].get("phase")
         data["round"] = live["live_status"].get("round", 0)
@@ -509,7 +508,7 @@ class MCPServer:
         if not self.token:
             try:
                 host = (urlsplit("//" + handler.headers.get("Host", "")).hostname or "").lower()
-                local = host == "localhost" or ipaddress.ip_address(host).is_loopback
+                local = ipaddress.ip_address(bind_host(host)).is_loopback
             except ValueError:
                 local = False
             if not local:

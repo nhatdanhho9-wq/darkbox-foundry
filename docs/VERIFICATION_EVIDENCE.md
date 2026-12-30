@@ -1,5 +1,13 @@
 # DarkBox Foundry 0.4.3 verification
 
+## Round 013 · Loopback and local telemetry
+
+The Linux suite passed 217 tests in 58.650 seconds with no skips. Fresh CLI demos accepted MCP initialization, tool listing, status and PNG reads over IPv4 loopback, lowercase and uppercase localhost, and IPv6 loopback. The IPv6 test used an isolated network namespace because the VM disables IPv6 on its main loopback device. The wildcard listener returned HTTP 401 for missing and incorrect tokens and HTTP 200 for the configured token.
+
+Scanning the checkout with `scan_secret_hygiene(check_private_ips=True)` returned `{"clean": true, "hits": []}`. The scanner still detects private addresses in logs. Redirected demo output no longer prints automatically discovered LAN addresses.
+
+A live Codex session supplied both windows, reset epochs and token totals through both HTTP and MCP. The Chromium runs measured zero horizontal overflow and no console errors at 1440×900 and 390×844. Each separate box served HTTP 200, preserved hashes for all 31 original files and shut down after the check. Both screenshot directories matched for all 32 names. These local results leave the independent gate verdict pending.
+
 ## Round 012 · Quotas, motion and project switches
 
 The Linux suite passed 213 tests in 58.918 seconds with no skips. The quota checks cover malformed records, profile isolation, retries, AGY reads, token counts and all four HTTP and MCP views. A separate run read real Codex session data with both windows and valid reset times across those views. The test account with no available reading returned null percentages. Raw sessions and authentication data stay outside this repository.

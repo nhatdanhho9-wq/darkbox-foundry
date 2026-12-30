@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import codecs
+import contextlib
 import gzip
 import io
 import json
@@ -31,6 +32,13 @@ SAFE_EMAIL_DOMAINS = (
 
 
 class TestJudgeAndHygiene(unittest.TestCase):
+    def test_hygiene_accepts_current_directory_and_string_paths(self):
+        with tempfile.TemporaryDirectory() as td, contextlib.chdir(td):
+            self.assertEqual(scan_secret_hygiene(check_private_ips=True), {"clean": True, "hits": []})
+            pathlib.Path("demo.log").write_text(".".join(["192", "168", "1", "2"]))
+            for result in (scan_secret_hygiene(), scan_secret_hygiene(td)):
+                self.assertEqual(result, {"clean": False, "hits": ["private_lan_ip:demo.log"]})
+
     def test_secret_hygiene_blocks_private_lan_and_cgnat_ips(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             ws = pathlib.Path(td)

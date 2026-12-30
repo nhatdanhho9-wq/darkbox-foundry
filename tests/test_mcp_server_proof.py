@@ -12,7 +12,8 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from darkbox_foundry.demo import prepare_demo
+from darkbox_foundry.demo import prepare_demo, _advertised_urls
+from darkbox_foundry.hud_address import hud_url
 from darkbox_foundry.mcp_server import MCPServer, resolve_token, validate_patch
 from darkbox_foundry.web import create_hud_server
 
@@ -112,6 +113,23 @@ class MCPTests(unittest.TestCase):
         self.assertEqual(tomllib.loads(self.config.read_text())["foundry"]["max_rounds"], 4)
         self.check_image(responses[6])
         self.assertNotIn("Interpreter", content(responses[7])["text"])
+
+    def test_named_loopback_uses_local_listener(self):
+        self.start("LOCALHOST")
+        self.assertEqual(self.proof[self._testMethodName]["binding"][0], "127.0.0.1")
+        self.assertGreaterEqual(len(self.post(rpc("tools/list"))["result"]["tools"]), 12)
+        status = json.loads(content(self.post(call("status")))["text"])
+        self.assertEqual(status["hud_url"], f"http://127.0.0.1:{self.port}/")
+        self.check_image(self.post(call("screenshot", path="pulse.png")))
+
+    def test_listener_urls_and_redirected_logs(self):
+        self.assertEqual(hud_url("::1", 1234), "http://[::1]:1234")
+        self.assertEqual(resolve_token("::1", self.ops), "")
+        self.assertTrue(resolve_token("::", self.ops))
+        with patch("darkbox_foundry.demo.sys.stdout") as stream, patch("darkbox_foundry.demo.socket.socket") as sock:
+            stream.isatty.return_value = False
+            self.assertEqual(_advertised_urls("0.0.0.0", 1234), ["http://127.0.0.1:1234/"])
+            sock.assert_not_called()
 
     def test_http_loopback(self):
         self.start("127.0.0.1")

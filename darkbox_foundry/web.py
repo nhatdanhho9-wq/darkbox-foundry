@@ -9,6 +9,7 @@ import mimetypes
 import pathlib
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -21,6 +22,7 @@ from .capabilities import EnvironmentConfig, ToolSpec, discover_capabilities, wr
 from .capabilities import parse_environment_config, parse_tool_specs
 from .doctor import seed_profiles_from_home, validate_cli_slots
 from .hud import HUD_HTML
+from .hud_address import bind_host
 from .preview import Preview
 from . import accounts, advisor as advisor_api, live, quota, settings
 from .mcp_server import PROTOCOL_VERSIONS
@@ -177,6 +179,7 @@ def create_hud_server(
 ) -> ThreadingHTTPServer:
     from .mcp_server import MCPServer, resolve_token
 
+    host = bind_host(host)
     ops_room_dir.mkdir(parents=True, exist_ok=True)
     if advisor_config is not None:
         advisor = advisor_config
@@ -1171,6 +1174,8 @@ def create_hud_server(
             self._send(404, b'{"ok":false}', "application/json")
 
     class HudServer(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
         def _stop_preview(self):
             nonlocal closed
             with worker_lock:

@@ -265,13 +265,14 @@ def _match_fingerprint_payload(
 
 
 def scan_secret_hygiene(
-    workspace_dir: pathlib.Path,
+    workspace_dir: pathlib.Path | str = pathlib.Path("."),
     max_file_bytes: int = 250_000,
     *,
     check_private_ips: bool = True,
     profile_dirs: Sequence[pathlib.Path] = (),
 ) -> Dict[str, Any]:
     """Scan workspace files for private keys, API tokens, private LAN IPs, and staged profile secrets."""
+    workspace_dir = pathlib.Path(workspace_dir)
     patterns = SECRET_PATTERNS + (PRIVATE_IP_PATTERNS if check_private_ips else ())
     fingerprints = collect_profile_fingerprints(profile_dirs, max_file_bytes=max_file_bytes) if profile_dirs else None
     has_fp = bool(fingerprints and (fingerprints["file_hashes"] or fingerprints["encoded_variants"]))

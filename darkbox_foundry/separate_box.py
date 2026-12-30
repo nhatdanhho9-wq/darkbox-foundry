@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from .adapters import AgentSpec, ExecResult, run_agent_local
 from .capabilities import EnvironmentConfig, ToolSpec, parse_environment_config, parse_tool_specs
+from .hud_address import hud_url
 from .ssh_backend import SSHConfig, parse_ssh_config
 
 MAX_SEPARATE_BOXES = 8
@@ -75,10 +76,7 @@ def _serialize_ssh(ssh_cfg: Optional[SSHConfig | Dict[str, Any]]) -> Optional[Di
 
 
 def _public_url(host: str, port: int) -> str:
-    clean = (host or "").strip()
-    if clean in ("", "0.0.0.0", "::", "localhost", "127.0.0.1"):
-        return f"http://127.0.0.1:{port}"
-    return f"http://{clean}:{port}"
+    return hud_url((host or "").strip(), port)
 
 
 def _bind_hud_server(create_hud_server, *, host: str, preferred_port: int, kwargs: Dict[str, Any]):

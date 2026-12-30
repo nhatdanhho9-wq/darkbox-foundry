@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import json
 import socket
+import sys
 from pathlib import Path
 import tempfile
 
 from .capabilities import ToolSpec, discover_capabilities, write_capability_map
 from .adapters import AgentSpec, ExecResult
 from .web import create_hud_server
+from .hud_address import hud_url
 from .workspace import init_workspace
 
 SAMPLE = '''"""Compute a service's availability from chronological HTTP results."""
@@ -124,9 +126,10 @@ def prepare_demo(root: Path) -> dict:
 
 def _advertised_urls(host: str, port: int) -> list[str]:
     """URLs a browser can open. Runtime only. Do not write the addresses into the repo."""
-    if host not in ("0.0.0.0", "::", ""):
-        return [f"http://{host}:{port}/"]
-    urls = [f"http://127.0.0.1:{port}/"]
+    urls = [hud_url(host, port) + "/"]
+    # Keep automatically discovered private addresses out of redirected logs.
+    if host not in ("0.0.0.0", "") or not sys.stdout.isatty():
+        return urls
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.connect(("192.0.2.1", 9))

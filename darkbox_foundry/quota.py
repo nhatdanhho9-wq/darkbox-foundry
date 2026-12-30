@@ -65,6 +65,12 @@ def _obj(value):
     return value if isinstance(value, dict) else {}
 
 
+def _has_window(row):
+    # A reset-only update supersedes older percentages. Keep its real countdown.
+    return (row["source"] == "codex" or row["five_hour_resets_at"] is not None
+            or row["weekly_resets_at"] is not None)
+
+
 @lru_cache(maxsize=128)
 def _session(path, mtime_ns, size):
     # Keyed by file revision. Never cache CLI output, prompts or account metadata.
@@ -93,7 +99,7 @@ def _session(path, mtime_ns, size):
                 _window(out, name, None if used is None else 100. - used, window.get("resets_at"))
                 if used is not None:
                     out["source"] = "codex"
-            if out["source"] == "codex":
+            if _has_window(out):
                 break
     return out
 
@@ -123,7 +129,7 @@ def read_codex_quota(codex_home=None):
             continue
         if result["total_tokens"] is None:
             result["total_tokens"] = row["total_tokens"]
-        if row["source"] == "codex":
+        if _has_window(row):
             return dict(row, total_tokens=result["total_tokens"])
     return result
 

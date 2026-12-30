@@ -2,6 +2,8 @@
 
 ## Current release
 
+Round 013 pins localhost names to loopback and supports IPv6 HUD addresses. Redirected demo logs omit automatically discovered LAN addresses. Run `scan_secret_hygiene(check_private_ips=True)` from the checkout to scan the current directory, or pass an explicit path. Codex reset-only records retain their countdown and clear older percentages.
+
 Round 012 introduces local quota telemetry in `quota.py`. HTTP and MCP expose the active builder and judge profiles plus Command Advisor. The HUD preserves the existing `advisor` string on `/api/live` and adds `advisor_agent.quota`. The demo motion preview is local to each browser tab.
 
 Use `POST /api/switch` with `run_name` and an explicit `mode` for active runs. An omitted mode during a run returns HTTP 409. `stop_and_switch` waits for the worker to finish before archiving. `spawn_separate` copies the archive into another box with its own HUD and ops directory. Both boxes draw on the same AI accounts.

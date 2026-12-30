@@ -45,6 +45,7 @@ from .sandbox import run_foundry_loop
 from .skill_sync import sync_all_profiles
 from .ssh_backend import SSHConfig, parse_ssh_config
 from .web import create_hud_server
+from .hud_address import hud_url as format_hud_url
 from .workspace import init_workspace, list_runs, switch_run
 
 
@@ -441,7 +442,7 @@ def main(argv: List[str] | None = None) -> int:
                     srv.shutdown()
                     worker.join()
             return 0
-        print(f"DarkBox Foundry Live HUD listening on http://{args.host}:{srv.server_port}", flush=True)
+        print(f"DarkBox Foundry Live HUD listening on {format_hud_url(args.host, srv.server_port)}", flush=True)
         # Route service-manager termination through the preview cleanup path.
         previous = None
         if threading.current_thread() is threading.main_thread():
@@ -553,7 +554,7 @@ def main(argv: List[str] | None = None) -> int:
                 ssh_cfg=ssh_cfg,
                 external_running=run_active,
             )
-            hud_url = f"http://{args.serve_host}:{hud_srv.server_port}"
+            hud_url = format_hud_url(args.serve_host, hud_srv.server_port)
             hud_thread = threading.Thread(target=hud_srv.serve_forever, daemon=True)
             hud_thread.start()
             print(
