@@ -2,7 +2,7 @@
 
 ## Linux release checks
 
-**118/118 tests OK (~40s, 0 skipped).** The full run used Python 3.12 and the local Docker Engine after a no-cache build of the default sandbox. The browser client uses Playwright separately from the standard-library runtime.
+**119/119 tests OK (~38s, 0 skipped).** The full run used Python 3.12 and the local Docker Engine after a no-cache build of the default sandbox. The browser client uses Playwright separately from the standard-library runtime.
 
 ```bash
 python3 -m py_compile darkbox_foundry/*.py tests/*.py scripts/*.py
@@ -19,23 +19,28 @@ A fresh Python 3.12 virtual environment installed the editable package with
 `python -m pip install -e .` and ran `foundry --help`. Disabling build isolation
 in that environment failed because setuptools was absent.
 
-The unavailable-judge test starts two Python subprocesses and requests a third
-executable that does not exist. The persisted verdict records malformed output,
-exit code 7 and a launch error, with zero valid votes. This checks diagnostics
-only. Independent release approval requires the external Council.
+The unavailable-judge tests start two Python subprocesses and request a third
+executable that does not exist, plus verify that a valid JSON verdict emitted on
+stderr counts while an exit-0 OAuth login prompt with empty stdout records
+`JUDGE_AUTH_REQUIRED` without leaking raw CLI output. The persisted verdict
+records malformed output, exit code 7 and a launch error, with zero valid votes.
+This checks diagnostics only. Independent release approval requires the external
+Council.
 
 ## Clean sandbox build
 
 ```bash
-docker build --no-cache -t foundry-check-agent05:v04 -f Dockerfile.sandbox .
-docker run --rm --network none foundry-check-agent05:v04 sh -ec 'id -u; node --version; codex --version; claude --version'
-docker tag foundry-check-agent05:v04 darkbox-foundry-sandbox:latest
+docker build --no-cache -f Dockerfile.sandbox -t darkbox-foundry-sandbox:latest .
+docker run --rm --init --cap-drop=ALL --security-opt=no-new-privileges --network none \
+  darkbox-foundry-sandbox:latest sh -ec 'id -u; grep CapEff /proc/self/status; node --version; codex --version; claude --version'
 ```
 
-The default build from Ubuntu 24.04 returned `Successfully built dd254b44e5d8`.
-The offline version check returned `10001`, `v22.24.0`, `codex-cli 0.180.0`
-and `2.1.358 (Claude Code)`. Versions may change on a new build.
-The installer download now has its own exit check and the build verifies the Node major.
+The default no-cache build from Ubuntu 24.04 on the final `Dockerfile.sandbox`
+(with `${NODE_MAJOR:-22}` and `${INSTALL_CLIS:-codex claude}` defaults) returned
+`Successfully built 7403d04774ac`. The offline container check returned `10001`,
+`CapEff: 0000000000000000`, `v22.24.0`, `codex-cli 0.180.0` and `2.1.358 (Claude Code)`.
+Versions may change on a new build. The installer download has its own exit check
+and the build verifies the Node major.
 
 ## Isolation and execution
 

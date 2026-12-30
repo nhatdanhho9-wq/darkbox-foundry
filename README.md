@@ -290,7 +290,7 @@ bash -n install.sh start.sh && ./install.sh --check
 python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-proof" --live-host 127.0.0.1
 ```
 
-- **Linux + Docker release verification:** All `118/118` unit, Dual-Docker enclave, real loopback OpenSSH (`sshd`), live pipeline, Co-Pilot, installer, and HTTP tests pass with `0 skipped` (~40s); see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
+- **Linux + Docker release verification:** All `119/119` unit, Dual-Docker enclave, real loopback OpenSSH (`sshd`), live pipeline, Co-Pilot, installer, and HTTP tests pass with `0 skipped` (~38s); see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
 - **Browser acceptance (`scripts/check_demo.py`):** Exercises Desktop (`1440×900`) and Mobile (`390×844`) Chromium views (4-stage pipeline, 6 live agent cards, sample `pulse.png` gallery, `Open Live App` popup, interactive Co-Pilot + `Send Plan → Team Board`, `overflow=0`, `overlapPx=0`, green `#22C55E` Ready dot, `errors=[]`).
 - **Built-in Layer 1 Release Hygiene (`darkbox_foundry/judge.py`):** Blocks Zone 2 promotion on leaked private keys, cloud/vendor tokens, staged/obfuscated profile credentials, or RFC 1918 / RFC 6598 private LAN IP addresses.
 
