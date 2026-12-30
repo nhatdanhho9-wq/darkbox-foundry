@@ -1,0 +1,43 @@
+# DarkBox Foundry Environment Pack — Rust & Web3 / Anchor Smart Contracts
+# Copy the `[environment]` and `[[tools]]` blocks into `foundry.toml` (or merge programmatically).
+
+[pack]
+name = "rust-web3"
+version = "0.3.0"
+description = "Rust, Cargo Clippy, Solana/Anchor tooling, and local JSON-RPC validator integration."
+
+[environment]
+gpu = false
+extra_mounts = ["cargo-registry-cache:/usr/local/cargo/registry:rw"]
+extra_ports = ["8899:8899", "8545:8545"]
+extra_hosts = ["host.docker.internal:host-gateway"]
+extra_env = { RUST_BACKTRACE = "1", CARGO_TERM_COLOR = "never" }
+extra_skill_dirs = ["./skills"]
+
+[[tools]]
+name = "rust-toolchain"
+kind = "cli"
+endpoint = ""
+check_cmd = "rustc --version && cargo --version"
+description = "Rust compiler and Cargo workspace build/test runner."
+
+[[tools]]
+name = "cargo-clippy"
+kind = "cli"
+endpoint = ""
+check_cmd = "cargo clippy --version"
+description = "Rust static linter for safety, idiomatic patterns, and arithmetic checks."
+
+[[tools]]
+name = "anchor-cli"
+kind = "cli"
+endpoint = ""
+check_cmd = "anchor --version"
+description = "Anchor framework CLI for Solana smart contract builds, IDL generation, and test suites."
+
+[[tools]]
+name = "local-rpc-validator"
+kind = "rpc"
+endpoint = "http://127.0.0.1:8899"
+check_cmd = "curl -sf -X POST -H 'Content-Type: application/json' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getHealth\"}' http://127.0.0.1:8899"
+description = "Local Solana/EVM JSON-RPC test validator endpoint for deterministic contract tests."

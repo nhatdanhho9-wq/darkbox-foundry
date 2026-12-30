@@ -1,0 +1,24 @@
+# DarkBox Foundry 0.3.0
+
+## Current release
+
+The Python 3.11+ package uses the standard library at runtime. The CLI accepts TOML configuration, requires two builder slots by default, and supports local or Docker execution. The four packs under `packs/` add environments and tool probes. The board, workspace, archive, Arsenal and independent verdicts are separate directories.
+
+The zero-credential demo runs in a disposable directory. Start it with `python3 -m darkbox_foundry.cli demo` and open http://127.0.0.1:8080/. The HUD polls every five seconds and caches host tool checks for 15 seconds. Demo scores illustrate a three-vendor review. Demo actions never start an AI CLI. The regular `run --serve 8787` HUD shares the foreground run's lifetime.
+
+The board previews three complete messages on small screens and four on desktop. The history button expands the rest of the current board response. Chromium measured 20 px below the final message at both target sizes. The standalone HUD validates the same two-slot minimum before starting a run or archiving a project with a goal.
+
+Wheel installs include all four packs, the example rules and the verification skill. Files beside the project configuration take precedence over these bundled defaults.
+
+## Operational decisions
+
+- Keep the HUD on a trusted interface. It has operator controls and no user authentication.
+- Skill sync preserves conflicting originals as hidden backups. Docker uses real copies because host symlink targets can be outside the container.
+- A failed verification replaces previous Council results in the HUD. Project changes through the HUD archive the previous verdicts separately from the build workspace.
+- Local processes and host tool probes require trusted configuration. Login file detection does not validate session expiry. Docker needs a compatible image and writable mounts.
+
+## Verification and next steps
+
+Run `python3 -m py_compile darkbox_foundry/*.py tests/*.py` and `python3 -m unittest discover -s tests -v` from the checkout. The release was exercised on Python 3.12 with Chromium at 1440×900 and 390×844. Check the selected vendor CLIs inside the sandbox and validate the chosen accounts before starting a production mission. See AI_BOOTSTRAP_PLAYBOOK.md. No public deployment or submission is recorded.
+
+The installed wheel reported version 0.3.0. In a network-disabled sandbox, the default Docker image reported UID 10001, Codex CLI 0.180.0 and Claude Code 2.1.358. The browser checks covered both requested viewport sizes and a separate Docker client reached the demo on port 8080.

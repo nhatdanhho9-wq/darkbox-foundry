@@ -20,8 +20,11 @@ import pathlib
 import shlex
 import signal
 import subprocess
+import sys
 import time
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Union
+
+from .capabilities import EnvironmentConfig, normalize_mount_spec, parse_environment_config
 
 
 @dataclasses.dataclass
@@ -74,20 +77,27 @@ def build_command_and_env(
     backend: str = "local",
     docker_image: str = "darkbox-foundry-sandbox:latest",
     docker_network: str = "bridge",
+    env_config: Optional[Union[EnvironmentConfig, Dict[str, Any]]] = None,
+    config_dir: Optional[pathlib.Path] = None,
 ) -> tuple[List[str], Dict[str, str]]:
     """Return `(argv, env)` tailored to the chosen vendor CLI without shell quoting.
 
     When `backend == "docker"` and `read_only == False` (Zone 1 build turn), wraps
     execution in an unprivileged container (`--cap-drop=ALL`, `--security-opt=no-new-privileges`)
-    mounting ONLY workspace, persistent arsenal, and the agent's isolated OAuth profile
-    (never mounting host `~/.ssh`, `~/.aws`, or production tokens).
+    mounting ONLY workspace, persistent arsenal, the agent's isolated OAuth profile,
+    and explicitly declared `[environment]` overrides (GPU, extra mounts/ports/hosts/env).
+    Never mounts host `~/.ssh`, `~/.aws`, or production tokens implicitly.
     """
     adapter = spec.adapter.strip().lower()
     prof = pathlib.Path(spec.profile_dir).expanduser().resolve()
     use_docker = (backend.strip().lower() == "docker" and not read_only)
     eff_cwd = pathlib.Path("/workspace") if use_docker else cwd
     eff_prof = pathlib.Path("/profile") if use_docker else prof
+    eff_env_cfg = parse_environment_config(env_config)
     env = dict(base_env if base_env is not None else os.environ)
+    for k, v in eff_env_cfg.extra_env.items():
+        if k != "HOME":
+            env[k] = v
     env["HOME"] = str(eff_prof)
     env["PWD"] = str(eff_cwd)
 
@@ -111,6 +121,20 @@ def build_command_and_env(
             "-v", f"{prof}:/profile",
             "-e", "HOME=/profile",
         ]
+        # Bind mounts retain Linux ownership. Never forward a root UID or group.
+        if sys.platform == "linux" and os.geteuid() and os.getegid():
+            dcmd.extend(["--user", f"{os.geteuid()}:{os.getegid()}"])
+        if eff_env_cfg.gpu:
+            dcmd.extend(["--gpus", "all"])
+        for m in eff_env_cfg.extra_mounts:
+            dcmd.extend(["-v", normalize_mount_spec(m, base_dir=config_dir)])
+        for p in eff_env_cfg.extra_ports:
+            dcmd.extend(["-p", p])
+        for h in eff_env_cfg.extra_hosts:
+            dcmd.extend(["--add-host", h])
+        for k, v in sorted(eff_env_cfg.extra_env.items()):
+            if k != "HOME":
+                dcmd.extend(["-e", f"{k}={v}"])
         if adapter == "codex":
             dcmd.extend(["-e", "CODEX_HOME=/profile"])
         if adapter == "agy":
@@ -223,6 +247,8 @@ def run_agent_local(
     backend: str = "local",
     docker_image: str = "darkbox-foundry-sandbox:latest",
     docker_network: str = "bridge",
+    env_config: Optional[Union[EnvironmentConfig, Dict[str, Any]]] = None,
+    config_dir: Optional[pathlib.Path] = None,
 ) -> ExecResult:
     """Execute an agent process (local or Docker Zone 1) with process-group timeout cleanup."""
     cmd, env = build_command_and_env(
@@ -235,6 +261,8 @@ def run_agent_local(
         backend=backend,
         docker_image=docker_image,
         docker_network=docker_network,
+        env_config=env_config,
+        config_dir=config_dir,
     )
     uses_stdin = (spec.adapter.strip().lower() == "codex" and cmd and cmd[-1] == "-")
     t0 = time.time()

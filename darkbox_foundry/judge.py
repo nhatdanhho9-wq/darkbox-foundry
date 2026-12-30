@@ -24,20 +24,50 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 from .adapters import AgentSpec, ExecResult, run_agent_local
 
 SECRET_PATTERNS = (
-    ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
-    ("github_token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
+    ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
+    ("github_token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})\b")),
     ("openai_key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b")),
+    ("anthropic_key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b")),
     ("aws_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}\b")),
+    ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
 )
-SKIP_DIRS = {".git", "node_modules", "target", ".venvs", "venv", "__pycache__", ".pytest_cache"}
+PRIVATE_IP_PATTERNS = (
+    (
+        "private_lan_ip",
+        re.compile(r"(?<![\d.])192\.168\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"),
+    ),
+    (
+        "private_lan_ip",
+        re.compile(r"(?<![\d.])10\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"),
+    ),
+    (
+        "private_cgnat_ip",
+        re.compile(r"(?<![\d.])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"),
+    ),
+    (
+        "private_lan_ip",
+        re.compile(r"(?<![\d.])172\.(?:1[6-9]|2\d|3[01])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"),
+    ),
+)
+SKIP_DIRS = {".git", "node_modules", "target", ".venvs", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "build"}
+BINARY_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".pdf", ".zip", ".tar", ".gz", ".whl", ".pyc", ".so", ".dylib", ".dll", ".exe", ".wasm", ".db", ".sqlite", ".sqlite3"}
 
 
-def scan_secret_hygiene(workspace_dir: pathlib.Path, max_file_bytes: int = 250_000) -> Dict[str, Any]:
-    """Scan workspace text files for accidental private keys or API tokens before public release."""
+def scan_secret_hygiene(
+    workspace_dir: pathlib.Path,
+    max_file_bytes: int = 250_000,
+    *,
+    check_private_ips: bool = True,
+) -> Dict[str, Any]:
+    """Scan workspace text files for accidental private keys, API tokens, or private LAN IPs."""
+    patterns = SECRET_PATTERNS + (PRIVATE_IP_PATTERNS if check_private_ips else ())
     hits: List[str] = []
     if workspace_dir.is_dir():
         for fp in workspace_dir.rglob("*"):
             if not fp.is_file() or any(part in SKIP_DIRS for part in fp.parts):
+                continue
+            if fp.suffix.lower() in BINARY_EXTS:
                 continue
             try:
                 if fp.stat().st_size > max_file_bytes:
@@ -45,31 +75,45 @@ def scan_secret_hygiene(workspace_dir: pathlib.Path, max_file_bytes: int = 250_0
                 txt = fp.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            for label, rx in SECRET_PATTERNS:
+            rel = fp.relative_to(workspace_dir).as_posix()
+            for label, rx in patterns:
                 if rx.search(txt):
-                    hits.append(f"{label}:{fp.relative_to(workspace_dir).as_posix()}")
+                    hits.append(f"{label}:{rel}")
                     if len(hits) >= 20:
                         return {"clean": False, "hits": hits}
     return {"clean": len(hits) == 0, "hits": hits}
 
 
-def run_layer1_checks(workspace_dir: pathlib.Path, verify_cmd: Optional[Sequence[str]] = None, timeout_sec: int = 120) -> Dict[str, Any]:
-    """Run deterministic 0-token checks: secret hygiene + optional verification command."""
-    hygiene = scan_secret_hygiene(workspace_dir)
+def run_layer1_checks(
+    workspace_dir: pathlib.Path,
+    verify_cmd: Optional[Sequence[str]] = None,
+    timeout_sec: int = 120,
+    *,
+    check_private_ips: bool = True,
+) -> Dict[str, Any]:
+    """Run deterministic 0-token checks: secret/LAN-IP hygiene + optional verification command."""
+    hygiene = scan_secret_hygiene(workspace_dir, check_private_ips=check_private_ips)
     score = 50 if hygiene["clean"] else 0
     verify_ok = True
     verify_tail = "not configured"
 
     if verify_cmd:
-        proc = subprocess.run(
-            list(verify_cmd),
-            cwd=str(workspace_dir),
-            capture_output=True,
-            text=True,
-            timeout=timeout_sec,
-        )
-        verify_ok = (proc.returncode == 0)
-        verify_tail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-400:]
+        try:
+            proc = subprocess.run(
+                list(verify_cmd),
+                cwd=str(workspace_dir),
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+            )
+            verify_ok = (proc.returncode == 0)
+            verify_tail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-400:]
+        except subprocess.TimeoutExpired as exc:
+            verify_ok = False
+            verify_tail = f"timeout>{timeout_sec}s: {exc}"
+        except OSError as exc:
+            verify_ok = False
+            verify_tail = f"exec_error: {exc}"
     if verify_ok:
         score += 50
 
@@ -156,9 +200,17 @@ def run_hybrid_judge(
     if not rboard.is_file():
         rboard.write_text("# Zone 2 — Judge & Release Enclave Board\n\n", encoding="utf-8")
 
+    def persist(result: Dict[str, Any]) -> None:
+        # Fast and Council checks may finish within one second. Publish only complete JSON.
+        stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        dest = verdicts_dir / f"verdict_{stamp}_{mode}.json"
+        pending = dest.with_suffix(".tmp")
+        pending.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+        pending.replace(dest)
+
     l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd)
     if not l1["pass"] or not judges:
-        return {
+        skipped = {
             "ok": True,
             "mode": mode,
             "layer1": l1,
@@ -168,10 +220,16 @@ def run_hybrid_judge(
             "elapsed_sec": round(time.time() - t0, 2),
         }
 
+        persist(skipped)
+        return skipped
+
     selected = list(judges[:1]) if mode == "fast" else list(judges)
     board_tail = ""
     if (workspace_dir / "BOARD.md").is_file():
         board_tail = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore")[-8000:]
+    cap_map_excerpt = ""
+    if (workspace_dir / "CAPABILITY_MAP.md").is_file():
+        cap_map_excerpt = (workspace_dir / "CAPABILITY_MAP.md").read_text(encoding="utf-8", errors="ignore")[:3000]
     shots = _collect_screenshots(workspace_dir, limit=2)
 
     schema_hint = (
@@ -181,10 +239,12 @@ def run_hybrid_judge(
 
     def _run_one(spec: AgentSpec) -> Dict[str, Any]:
         focus = spec.focus or "adversarial code, security, and product quality audit"
+        cap_section = f"CAPABILITY MAP EXCERPT:\n{cap_map_excerpt}\n\n" if cap_map_excerpt else ""
         prompt = (
             f"You are an INDEPENDENT ZONE-2 JUDGE (`{spec.id}`, focus: `{focus}`).\n"
             f"Inspect the workspace read-only (`{workspace_dir}`). Do not inflate scores; flag real blockers.\n\n"
             f"LAYER 1 RESULT: {json.dumps(l1, ensure_ascii=False)}\n\n"
+            f"{cap_section}"
             f"RECENT BOARD.MD:\n{board_tail}\n\n{schema_hint}"
         )
         imgs = shots if spec.adapter.lower() == "codex" else []
@@ -242,8 +302,7 @@ def run_hybrid_judge(
         "elapsed_sec": round(time.time() - t0, 2),
     }
 
-    slug = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-    (verdicts_dir / f"verdict_{slug}_{mode}.json").write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
+    persist(out)
     with rboard.open("a", encoding="utf-8") as fh:
         fh.write(
             f"\n## [HYBRID JUDGE — {out['ts']} — mode={mode}]\n"

@@ -123,12 +123,17 @@ def switch_run(
 ) -> Dict[str, Any]:
     target = (runs_archive_dir / run_name).resolve()
     root = runs_archive_dir.resolve()
-    if not run_name or not str(target).startswith(str(root)) or not target.is_dir():
+    if not run_name or target == root or not target.is_relative_to(root) or not target.is_dir():
         return {"ok": False, "error": f"Archived run not found: {run_name}"}
     saved_to = ""
     if workspace_dir.exists() and any(workspace_dir.iterdir()):
         ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-        dst = runs_archive_dir / f"{ts}_{_safe_slug(save_current_as)}"
+        slug = _safe_slug(save_current_as)
+        dst = runs_archive_dir / f"{ts}_{slug}"
+        suffix = 1
+        while dst.exists():
+            dst = runs_archive_dir / f"{ts}_{slug}_{suffix}"
+            suffix += 1
         shutil.move(str(workspace_dir), str(dst))
         saved_to = str(dst)
     elif workspace_dir.exists():
@@ -178,7 +183,7 @@ def merge_inbox_and_commit(workspace_dir: pathlib.Path, round_num: int) -> Dict[
     code_changes = 0
     for ln in st.splitlines():
         rel = ln[3:].strip().strip('"')
-        if rel and rel != "BOARD.md" and not rel.startswith("inbox/"):
+        if rel and rel not in ("BOARD.md", "CAPABILITY_MAP.md") and not rel.startswith("inbox/"):
             code_changes += 1
 
     subprocess.run(["git", "add", "-A"], cwd=str(workspace_dir), check=False)

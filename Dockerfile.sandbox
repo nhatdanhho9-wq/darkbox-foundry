@@ -1,20 +1,66 @@
-# DarkBox Foundry — Zone 1 Dirty Build Sandbox Image (Zero Production Secrets)
-# Build once: docker build -f Dockerfile.sandbox -t darkbox-foundry-sandbox:latest .
+# DarkBox Foundry v0.3.0 — Zone 1 Dirty Build Sandbox Image (Zero Production Secrets)
+#
+# Build with default CLIs (codex + claude):
+#   docker build -f Dockerfile.sandbox -t darkbox-foundry-sandbox:latest .
+#
+# Select specific CLIs (space- or comma-separated: codex, claude, opencode, all, none):
+#   docker build -f Dockerfile.sandbox --build-arg INSTALL_CLIS="codex claude opencode" -t darkbox-foundry-sandbox:latest .
+#   docker build -f Dockerfile.sandbox --build-arg INSTALL_CLIS="codex" -t darkbox-foundry-sandbox:latest .
+#   docker build -f Dockerfile.sandbox --build-arg INSTALL_CLIS="none" -t darkbox-foundry-sandbox:latest .
+#
+# Optional extra npm CLI packages:
+#   docker build -f Dockerfile.sandbox --build-arg EXTRA_NPM_PACKAGES="typescript tsx" -t darkbox-foundry-sandbox:latest .
 FROM ubuntu:24.04
+
+ARG INSTALL_CLIS="codex claude"
+ARG EXTRA_NPM_PACKAGES=""
+ARG NODE_MAJOR="22"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     EVO_ARSENAL=/arsenal \
+    NPM_CONFIG_PREFIX=/usr/local \
     PATH="/arsenal/bin:/usr/local/bin:/usr/bin:/bin" \
     PYTHONPATH="/arsenal/lib"
 
+# Base build & runtime toolchains + Node.js 22 LTS (required by modern AI CLIs)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      bash ca-certificates curl git jq ripgrep \
+      bash ca-certificates curl git gnupg jq ripgrep \
       python3 python3-pip python3-venv \
       build-essential pkg-config \
-      nodejs npm \
+    && curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
+# Install selectable vendor AI CLIs into /usr/local/bin so `--backend docker` never hits
+# `executable file not found in $PATH`. (For standalone vendor CLIs such as `grok` or `agy`,
+# mount their binary into `/arsenal/bin` or layer your vendor installer on top of this image.)
+RUN set -eux; \
+    raw="$(echo "${INSTALL_CLIS}" | tr ',' ' ')"; \
+    pkgs=""; \
+    bins=""; \
+    for item in ${raw}; do \
+      case "${item}" in \
+        none|"") ;; \
+        codex)    pkgs="${pkgs} @openai/codex"; bins="${bins} codex" ;; \
+        claude)   pkgs="${pkgs} @anthropic-ai/claude-code"; bins="${bins} claude" ;; \
+        opencode) pkgs="${pkgs} opencode-ai"; bins="${bins} opencode" ;; \
+        all)      pkgs="${pkgs} @openai/codex @anthropic-ai/claude-code opencode-ai"; bins="${bins} codex claude opencode" ;; \
+        *) echo "Unsupported INSTALL_CLIS entry: ${item} (expected: codex|claude|opencode|all|none)" >&2; exit 1 ;; \
+      esac; \
+    done; \
+    if [ -n "${EXTRA_NPM_PACKAGES}" ]; then \
+      pkgs="${pkgs} ${EXTRA_NPM_PACKAGES}"; \
+    fi; \
+    if [ -n "${pkgs}" ]; then \
+      npm install -g --no-audit --no-fund ${pkgs}; \
+      npm cache clean --force; \
+    fi; \
+    for b in ${bins}; do \
+      command -v "${b}"; \
+    done
+
 # Non-root workspace user so build agents never run as container root
+ENV PATH="/arsenal/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 RUN useradd -m -u 10001 -s /bin/bash foundry \
     && mkdir -p /workspace /arsenal/bin /arsenal/lib /arsenal/skills /profile \
     && chown -R foundry:foundry /workspace /arsenal /profile

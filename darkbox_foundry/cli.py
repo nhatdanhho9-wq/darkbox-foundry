@@ -1,19 +1,38 @@
-"""DarkBox Foundry CLI (`foundry init | sync-skills | run | judge | list-runs | switch-run`)."""
+"""DarkBox Foundry CLI (`foundry doctor | demo | init | sync-skills | capabilities | run | serve | judge | list-runs | switch-run`)."""
 from __future__ import annotations
 
 import argparse
 import json
 import pathlib
+import shlex
 import sys
-from typing import Any, Dict, List
+import threading
+from typing import Any, Dict, List, Optional, Sequence
 
 try:
     import tomllib  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover
     tomllib = None  # type: ignore[assignment]
 
+from . import __version__
 from .adapters import AgentSpec
-from .doctor import generate_auto_config, run_doctor
+from .capabilities import (
+    EnvironmentConfig,
+    ToolSpec,
+    discover_capabilities,
+    load_pack_file,
+    merge_pack_config,
+    parse_environment_config,
+    parse_tool_specs,
+    write_capability_map,
+)
+from .doctor import (
+    DEFAULT_DOCKER_IMAGE,
+    generate_auto_config,
+    run_doctor,
+    seed_profiles_from_home,
+    validate_cli_slots,
+)
 from .judge import run_hybrid_judge
 from .sandbox import run_foundry_loop
 from .skill_sync import sync_all_profiles
@@ -21,11 +40,47 @@ from .web import create_hud_server
 from .workspace import init_workspace, list_runs, switch_run
 
 
-def load_config(path: pathlib.Path) -> Dict[str, Any]:
+# A wheel bundles the same starter files that live at the checkout root.
+_PACKAGE = pathlib.Path(__file__).resolve().parent
+_STARTERS = _PACKAGE if (_PACKAGE / "packs").is_dir() else _PACKAGE.parent
+
+
+def load_config(path: pathlib.Path, extra_packs: Sequence[str] = ()) -> Dict[str, Any]:
     if tomllib is None:
         raise RuntimeError("Python 3.11+ (stdlib tomllib) is required to parse TOML configs.")
     with path.open("rb") as fh:
-        return tomllib.load(fh)
+        cfg = tomllib.load(fh)
+
+    fcfg = cfg.get("foundry") or {}
+    pack_refs: List[str] = []
+    raw_packs = fcfg.get("packs") or []
+    if isinstance(raw_packs, str):
+        pack_refs.append(raw_packs)
+    elif isinstance(raw_packs, list):
+        pack_refs.extend(str(p) for p in raw_packs if str(p).strip())
+    pack_refs.extend(str(p) for p in extra_packs if str(p).strip())
+
+    for raw_pack in pack_refs:
+        p = pathlib.Path(raw_pack).expanduser()
+        if not p.is_absolute():
+            cand = (path.parent / p).resolve()
+            if not cand.is_file():
+                for alt in (
+                    path.parent / "packs" / p.name,
+                    path.parent / "packs" / f"{raw_pack}.toml",
+                    path.parent / f"{raw_pack}.toml",
+                ):
+                    if alt.is_file():
+                        cand = alt.resolve()
+                        break
+            if not cand.is_file() and p.parent in (pathlib.Path("."), pathlib.Path("packs")):
+                bundled = _STARTERS / "packs" / (p.name if p.suffix else f"{p.name}.toml")
+                if bundled.is_file():
+                    cand = bundled
+            p = cand
+        pack_cfg = load_pack_file(p)
+        cfg = merge_pack_config(cfg, pack_cfg)
+    return cfg
 
 
 def _parse_specs(items: List[Dict[str, Any]]) -> List[AgentSpec]:
@@ -46,9 +101,14 @@ def _parse_specs(items: List[Dict[str, Any]]) -> List[AgentSpec]:
 
 def _resolve_paths(cfg: Dict[str, Any], cfg_dir: pathlib.Path) -> Dict[str, pathlib.Path]:
     f = cfg.get("foundry") or {}
+
     def _p(key: str, default: str) -> pathlib.Path:
         raw = pathlib.Path(str(f.get(key) or default)).expanduser()
-        return raw if raw.is_absolute() else (cfg_dir / raw).resolve()
+        local = raw if raw.is_absolute() else (cfg_dir / raw).resolve()
+        if key in ("rules_file", "skills_dir") and raw == pathlib.Path(default) and not local.exists():
+            return _STARTERS / raw
+        return local
+
     return {
         "workspace_dir": _p("workspace_dir", "./workspace"),
         "runs_archive_dir": _p("runs_archive_dir", "./darkbox-runs"),
@@ -59,24 +119,72 @@ def _resolve_paths(cfg: Dict[str, Any], cfg_dir: pathlib.Path) -> Dict[str, path
     }
 
 
+def _build_hud_server(
+    *,
+    host: str,
+    port: int,
+    fcfg: Dict[str, Any],
+    paths: Dict[str, pathlib.Path],
+    builders: Sequence[AgentSpec],
+    judges: Sequence[AgentSpec],
+    env_cfg: EnvironmentConfig,
+    tools: Sequence[ToolSpec],
+    config_dir: pathlib.Path,
+    external_running: Optional[threading.Event] = None,
+):
+    """Use the same environment and tools for standalone and co-hosted HUDs."""
+    kwargs: Dict[str, Any] = {
+        "host": host,
+        "port": port,
+        "name": str(fcfg.get("name") or "DarkBox Foundry"),
+        "backend": str(fcfg.get("backend") or "local"),
+        "workspace_dir": paths["workspace_dir"],
+        "runs_archive_dir": paths["runs_archive_dir"],
+        "arsenal_dir": paths["arsenal_dir"],
+        "ops_room_dir": paths["ops_room_dir"],
+        "builders": builders,
+        "judges": judges,
+        "rules_file": paths["rules_file"],
+        "skills_dir": paths["skills_dir"],
+        "docker_image": str(fcfg.get("docker_image") or DEFAULT_DOCKER_IMAGE),
+        "docker_network": str(fcfg.get("docker_network") or "bridge"),
+    }
+    return create_hud_server(
+        **kwargs, env_config=env_cfg, tools=tools, config_dir=config_dir,
+        external_running=external_running,
+    )
+
+
 def main(argv: List[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="foundry", description="DarkBox Foundry — Zero-Trust Dual-Zone Multi-CLI Agent Factory")
+    ap = argparse.ArgumentParser(
+        prog="foundry",
+        description="DarkBox Foundry — Zero-Trust Dual-Zone Multi-CLI Agent Factory",
+    )
+    ap.add_argument("-V", "--version", action="version", version=f"darkbox-foundry {__version__}")
     ap.add_argument("-c", "--config", default="foundry.toml", help="Path to foundry TOML config")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_doc = sub.add_parser("doctor", help="Detect installed vendor CLIs (codex/claude/grok/agy/opencode) & Docker readiness")
+    p_doc = sub.add_parser("doctor", help="Detect installed vendor CLIs (>= 2 slots), $HOME OAuth sessions & Docker sandbox readiness")
     p_doc.add_argument("--write-config", default="", help="Optional path to auto-generate a ready-to-run foundry.toml")
     p_doc.add_argument("--backend", choices=["local", "docker"], default="", help="Override recommended Zone 1 backend")
+    p_doc.add_argument("--docker-image", default=DEFAULT_DOCKER_IMAGE, help="Zone 1 Docker image tag to check locally")
+    p_doc.add_argument("--seed-profiles", action="store_true", help="Copy vendor OAuth dirs from $HOME into ~/.darkbox-profiles/ (never ~/.ssh or ~/.aws)")
 
     p_init = sub.add_parser("init", help="Initialize workspace & Persistent Arsenal (Archive-First, never deletes prior runs)")
     p_init.add_argument("--auto", action="store_true", help="Auto-generate foundry.toml from installed CLIs if missing")
     p_init.add_argument("--new-run", action="store_true", help="Archive current workspace before creating a fresh one")
     p_init.add_argument("--archive-label", default="prev_run")
     p_init.add_argument("--title", default="DarkBox Foundry Run")
+    p_init.add_argument("--pack", action="append", default=[], help="Optional environment pack TOML to merge")
 
-    sub.add_parser("sync-skills", help="Sync shared AGENTS.md and SKILL.md library into all configured CLI vendor profiles")
+    p_sync = sub.add_parser("sync-skills", help="Sync shared AGENTS.md, SKILL.md library, and [environment].extra_skill_dirs across all CLIs")
+    p_sync.add_argument("--pack", action="append", default=[], help="Optional environment pack TOML to merge")
 
-    p_run = sub.add_parser("run", help="Run the Dual-Zone multi-vendor build + judge loop")
+    p_cap = sub.add_parser("capabilities", help="Probe declared [[tools]], toolchains & Shared Arsenal ($EVO_ARSENAL) and write /workspace/CAPABILITY_MAP.md")
+    p_cap.add_argument("--pack", action="append", default=[], help="Optional environment pack TOML to merge")
+    p_cap.add_argument("--no-write", action="store_true", help="Print discovered capabilities JSON without writing CAPABILITY_MAP.md")
+
+    p_run = sub.add_parser("run", help="Run the Dual-Zone multi-vendor build + judge loop (supports --serve <PORT> one-terminal HUD)")
     p_run.add_argument("--mission-file", default="", help="Optional markdown mission brief (omit for blank zero-scripting mode)")
     p_run.add_argument("--verify-cmd", default="", help="Optional Layer-1 verification command (e.g. 'pytest -q')")
     p_run.add_argument("--backend", choices=["local", "docker"], default="", help="Zone 1 isolation backend (overrides foundry.toml)")
@@ -84,10 +192,19 @@ def main(argv: List[str] | None = None) -> int:
     p_run.add_argument("--archive-label", default="prev_run")
     p_run.add_argument("--title", default="DarkBox Foundry Run")
     p_run.add_argument("--max-rounds", type=int, default=0)
+    p_run.add_argument("--serve", type=int, default=None, metavar="PORT", help="Also serve the Live Web HUD on PORT in the same terminal")
+    p_run.add_argument("--serve-host", default="127.0.0.1", help="Bind host when --serve is specified (default: 127.0.0.1)")
+    p_run.add_argument("--pack", action="append", default=[], help="Merge one or more environment pack TOML files")
+    p_run.add_argument("--allow-single-slot", action="store_true", help="Override the minimum >= 2 CLI slots guardrail")
 
-    p_serve = sub.add_parser("serve", help="Start the built-in zero-dependency 4-Block Live Web HUD")
+    p_demo = sub.add_parser("demo", help="Explore a disposable Live HUD with sample reviews and no AI credentials")
+    p_demo.add_argument("--host", default="127.0.0.1")
+    p_demo.add_argument("--port", type=int, default=8080)
+
+    p_serve = sub.add_parser("serve", help="Start the built-in zero-dependency Live Web HUD")
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8787)
+    p_serve.add_argument("--pack", action="append", default=[], help="Optional environment pack TOML to merge")
 
     p_judge = sub.add_parser("judge", help="Run Zone 2 Hybrid 2-Layer Judge (Layer 1 deterministic + Layer 2 AI Council)")
     p_judge.add_argument("--mode", choices=["fast", "council"], default="council")
@@ -100,8 +217,17 @@ def main(argv: List[str] | None = None) -> int:
     p_sw.add_argument("--save-current-as", default="paused_run")
 
     args = ap.parse_args(argv)
+    if args.cmd == "demo":
+        from .demo import serve_demo
+        return serve_demo(args.host, args.port)
+
     if args.cmd == "doctor":
-        rep = run_doctor()
+        seeded: Optional[Dict[str, Any]] = None
+        if args.seed_profiles:
+            seeded = seed_profiles_from_home()
+        rep = run_doctor(docker_image=args.docker_image)
+        if seeded is not None:
+            rep["seeded_profiles"] = seeded
         if args.write_config:
             out_cfg = pathlib.Path(args.write_config).expanduser().resolve()
             out_cfg.write_text(generate_auto_config(rep, backend=args.backend or None), encoding="utf-8")
@@ -114,30 +240,42 @@ def main(argv: List[str] | None = None) -> int:
         rep = run_doctor(probe_versions=False)
         cfg_path.write_text(generate_auto_config(rep), encoding="utf-8")
 
-    cfg = load_config(cfg_path)
+    if not cfg_path.is_file():
+        err_payload = {
+            "ok": False,
+            "error": "CONFIG_NOT_FOUND",
+            "config": str(cfg_path),
+            "hint": (
+                "Generate a starter config with `python3 -m darkbox_foundry.cli doctor --write-config foundry.toml` "
+                "(or `foundry doctor --write-config foundry.toml` after `pip install -e .`), "
+                "or run `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` for a zero-AI preview."
+            ),
+        }
+        print(json.dumps(err_payload, indent=2, ensure_ascii=False))
+        return 2
+
+    extra_packs = list(getattr(args, "pack", None) or [])
+    cfg = load_config(cfg_path, extra_packs=extra_packs)
     paths = _resolve_paths(cfg, cfg_path.parent)
     fcfg = cfg.get("foundry") or {}
     builders = _parse_specs(cfg.get("builders") or [])
     judges = _parse_specs(cfg.get("judges") or [])
+    env_cfg = parse_environment_config(cfg)
+    tools = parse_tool_specs(cfg)
 
     if args.cmd == "serve":
-        srv = create_hud_server(
+        srv = _build_hud_server(
             host=args.host,
             port=args.port,
-            name=str(fcfg.get("name") or "DarkBox Foundry"),
-            backend=str(fcfg.get("backend") or "local"),
-            workspace_dir=paths["workspace_dir"],
-            runs_archive_dir=paths["runs_archive_dir"],
-            arsenal_dir=paths["arsenal_dir"],
-            ops_room_dir=paths["ops_room_dir"],
+            fcfg=fcfg,
+            paths=paths,
             builders=builders,
             judges=judges,
-            rules_file=paths["rules_file"],
-            skills_dir=paths["skills_dir"],
-            docker_image=str(fcfg.get("docker_image") or "darkbox-foundry-sandbox:latest"),
-            docker_network=str(fcfg.get("docker_network") or "bridge"),
+            env_cfg=env_cfg,
+            tools=tools,
+            config_dir=cfg_path.parent,
         )
-        print(f"DarkBox Foundry Live HUD listening on http://{args.host}:{args.port}", flush=True)
+        print(f"DarkBox Foundry Live HUD listening on http://{args.host}:{srv.server_port}", flush=True)
         try:
             srv.serve_forever()
         except KeyboardInterrupt:
@@ -148,52 +286,142 @@ def main(argv: List[str] | None = None) -> int:
 
     if args.cmd == "init":
         res = init_workspace(
-            paths["workspace_dir"], paths["runs_archive_dir"], paths["arsenal_dir"],
-            new_run=args.new_run, archive_label=args.archive_label, run_title=args.title, agent_count=len(builders),
+            paths["workspace_dir"],
+            paths["runs_archive_dir"],
+            paths["arsenal_dir"],
+            new_run=args.new_run,
+            archive_label=args.archive_label,
+            run_title=args.title,
+            agent_count=len(builders),
         )
+        caps = discover_capabilities(
+            workspace_dir=paths["workspace_dir"],
+            arsenal_dir=paths["arsenal_dir"],
+            env_config=env_cfg,
+            tools=tools,
+        )
+        cap_path = write_capability_map(paths["workspace_dir"], caps)
+        res["capability_map"] = str(cap_path)
     elif args.cmd == "sync-skills":
         res = sync_all_profiles(
             [*builders, *judges],
             rules_file=paths["rules_file"],
             skill_roots=[paths["skills_dir"], paths["arsenal_dir"] / "skills"],
+            extra_skill_dirs=env_cfg.extra_skill_dirs,
+            base_dir=cfg_path.parent,
+            portable=fcfg.get("backend") == "docker",
         )
+    elif args.cmd == "capabilities":
+        caps = discover_capabilities(
+            workspace_dir=paths["workspace_dir"],
+            arsenal_dir=paths["arsenal_dir"],
+            env_config=env_cfg,
+            tools=tools,
+        )
+        if not args.no_write:
+            cap_path = write_capability_map(paths["workspace_dir"], caps)
+            caps["written_to"] = str(cap_path)
+        res = {"ok": True, "capabilities": caps}
     elif args.cmd == "judge":
-        vcmd = args.verify_cmd.split() if args.verify_cmd.strip() else None
+        vcmd = shlex.split(args.verify_cmd) if args.verify_cmd.strip() else None
         res = run_hybrid_judge(
-            paths["workspace_dir"], paths["ops_room_dir"], judges,
-            verify_cmd=vcmd, pass_threshold=int(fcfg.get("pass_threshold", 85)),
-            mode=args.mode, arsenal_dir=paths["arsenal_dir"],
+            paths["workspace_dir"],
+            paths["ops_room_dir"],
+            judges,
+            verify_cmd=vcmd,
+            pass_threshold=int(fcfg.get("pass_threshold", 85)),
+            mode=args.mode,
+            arsenal_dir=paths["arsenal_dir"],
         )
     elif args.cmd == "list-runs":
         res = list_runs(paths["workspace_dir"], paths["runs_archive_dir"], paths["arsenal_dir"])
     elif args.cmd == "switch-run":
-        res = switch_run(paths["workspace_dir"], paths["runs_archive_dir"], args.run_name, save_current_as=args.save_current_as)
-    elif args.cmd == "run":
-        mission_text = pathlib.Path(args.mission_file).read_text(encoding="utf-8") if args.mission_file else ""
-        vcmd = args.verify_cmd.split() if args.verify_cmd.strip() else None
-        res = run_foundry_loop(
-            workspace_dir=paths["workspace_dir"],
-            runs_archive_dir=paths["runs_archive_dir"],
-            arsenal_dir=paths["arsenal_dir"],
-            ops_room_dir=paths["ops_room_dir"],
-            builders=builders,
-            judges=judges,
-            rules_file=paths["rules_file"],
-            skills_dir=paths["skills_dir"],
-            mission_text=mission_text,
-            verify_cmd=vcmd,
-            new_run=args.new_run,
-            archive_label=args.archive_label,
-            run_title=args.title,
-            max_rounds=args.max_rounds or int(fcfg.get("max_rounds", 8)),
-            stagnation_limit=int(fcfg.get("stagnation_limit", 2)),
-            consensus_quorum=int(fcfg.get("consensus_quorum", 2)),
-            pass_threshold=int(fcfg.get("pass_threshold", 85)),
-            round_timeout_sec=int(fcfg.get("round_timeout_sec", 900)),
-            backend=args.backend or str(fcfg.get("backend") or "local"),
-            docker_image=str(fcfg.get("docker_image") or "darkbox-foundry-sandbox:latest"),
-            docker_network=str(fcfg.get("docker_network") or "bridge"),
+        res = switch_run(
+            paths["workspace_dir"],
+            paths["runs_archive_dir"],
+            args.run_name,
+            save_current_as=args.save_current_as,
         )
+    elif args.cmd == "run":
+        slot_check = validate_cli_slots(builders, judges)
+        if not slot_check["ok"] and not args.allow_single_slot:
+            err_payload = {
+                "ok": False,
+                "error": "MIN_CLI_SLOTS_REQUIRED",
+                **slot_check,
+                "hint": "Configure >= 2 [[builders]] via `foundry doctor --write-config foundry.toml`, pass `--allow-single-slot` to override, or run `foundry demo` for a zero-AI preview.",
+            }
+            print(json.dumps(err_payload, indent=2, ensure_ascii=False))
+            return 2
+
+        mission_text = pathlib.Path(args.mission_file).read_text(encoding="utf-8") if args.mission_file else ""
+        vcmd = shlex.split(args.verify_cmd) if args.verify_cmd.strip() else None
+
+        hud_srv = None
+        hud_thread: Optional[threading.Thread] = None
+        run_active = threading.Event()
+        hud_url = ""
+        if args.serve is not None:
+            run_active.set()
+            hud_srv = _build_hud_server(
+                host=args.serve_host,
+                port=args.serve,
+                fcfg={**fcfg, "backend": args.backend or fcfg.get("backend", "local")},
+                paths=paths,
+                builders=builders,
+                judges=judges,
+                env_cfg=env_cfg,
+                tools=tools,
+                config_dir=cfg_path.parent,
+                external_running=run_active,
+            )
+            hud_url = f"http://{args.serve_host}:{hud_srv.server_port}"
+            hud_thread = threading.Thread(target=hud_srv.serve_forever, daemon=True)
+            hud_thread.start()
+            print(
+                f"DarkBox Foundry Live HUD listening on {hud_url} (co-hosted with `foundry run`)",
+                file=sys.stderr,
+                flush=True,
+            )
+
+        try:
+            res = run_foundry_loop(
+                workspace_dir=paths["workspace_dir"],
+                runs_archive_dir=paths["runs_archive_dir"],
+                arsenal_dir=paths["arsenal_dir"],
+                ops_room_dir=paths["ops_room_dir"],
+                builders=builders,
+                judges=judges,
+                rules_file=paths["rules_file"],
+                skills_dir=paths["skills_dir"],
+                mission_text=mission_text,
+                verify_cmd=vcmd,
+                new_run=args.new_run,
+                archive_label=args.archive_label,
+                run_title=args.title,
+                max_rounds=args.max_rounds or int(fcfg.get("max_rounds", 8)),
+                stagnation_limit=int(fcfg.get("stagnation_limit", 2)),
+                consensus_quorum=int(fcfg.get("consensus_quorum", 2)),
+                pass_threshold=int(fcfg.get("pass_threshold", 85)),
+                round_timeout_sec=int(fcfg.get("round_timeout_sec", 900)),
+                backend=args.backend or str(fcfg.get("backend") or "local"),
+                docker_image=str(fcfg.get("docker_image") or DEFAULT_DOCKER_IMAGE),
+                docker_network=str(fcfg.get("docker_network") or "bridge"),
+                env_config=env_cfg,
+                tools=tools,
+                config_dir=cfg_path.parent,
+            )
+            if hud_url:
+                res["hud_url"] = hud_url
+            if slot_check["warnings"]:
+                res["slot_warnings"] = slot_check["warnings"]
+        finally:
+            run_active.clear()
+            if hud_srv is not None:
+                hud_srv.shutdown()
+                hud_srv.server_close()
+            if hud_thread is not None:
+                hud_thread.join(timeout=3)
     else:
         raise ValueError(f"Unhandled cmd: {args.cmd}")
 

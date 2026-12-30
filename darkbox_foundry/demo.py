@@ -1,0 +1,133 @@
+"""Disposable, credential-free tour. All Council scores here are illustrative."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+
+from .capabilities import ToolSpec, discover_capabilities, write_capability_map
+from .adapters import AgentSpec, ExecResult
+from .web import create_hud_server
+from .workspace import init_workspace
+
+SAMPLE = '''"""Compute a service's availability from chronological HTTP results."""
+
+def availability(status_codes):
+    codes = list(status_codes)
+    if not codes:
+        return None
+    return round(100 * sum(200 <= code < 400 for code in codes) / len(codes), 2)
+'''
+
+SAMPLE_TEST = '''import unittest
+from pulse import availability
+
+
+class TestAvailability(unittest.TestCase):
+    def test_empty(self):
+        self.assertIsNone(availability([]))
+
+    def test_redirects_and_failures(self):
+        self.assertEqual(availability([200, 302, 503, 200]), 75)
+'''
+
+BOARD = """
+## [HUMAN OPERATOR — 14:02]
+Build a small uptime monitor. Count redirects as healthy and show an empty state when there are no samples.
+
+## [Round 001 — 14:04]
+### Agent-Codex
+Added the availability calculation in `pulse.py`. Each probe contributes one status code to the rolling window.
+### Agent-Claude
+Found an edge case in the first window. Returning zero before the first probe would trigger a false alarm.
+
+## [Round 002 — 14:09]
+### Agent-Grok
+3 of 4 probes passed (75% availability).
+### Agent-Claude
+Added tests for redirects and empty windows. Both pass.
+### Agent-Codex
+`availability()` now returns `None` until the first probe, preventing a false outage alert.
+
+## [HOST GATE VERDICT — 14:10]
+All three judges approved the sample.
+"""
+
+REVIEWS = (
+    ("Codex", "Code", 96, "Handles an empty sample window."),
+    ("Claude", "Product", 94, "No false outage before the first probe."),
+    ("Grok", "Tests", 92, "Redirect and failure cases covered."),
+)
+
+
+def demo_turn(spec: AgentSpec, prompt: str, cwd: Path, **options) -> ExecResult:
+    """Preview a round without invoking models, shell commands or user code."""
+    if options.get("read_only"):
+        sample = {name.lower(): (score, summary) for name, _focus, score, summary in REVIEWS}
+        score, summary = sample.get(spec.adapter.strip().lower(), (92, "Sample review."))
+        text = json.dumps({
+            "pass": True,
+            "score": score,
+            "blockers": [],
+            "strengths": ["sample review"],
+            "summary": f"{summary} Sample review only. No live model was called.",
+        })
+    else:
+        text = "Demo round received. No vendor CLI ran and no source files were modified."
+    return ExecResult(True, 0, text, "", 0.0, False, [])
+
+
+def prepare_demo(root: Path) -> dict:
+    paths = dict(workspace_dir=root / "workspace", runs_archive_dir=root / "runs",
+                 arsenal_dir=root / "arsenal", ops_room_dir=root / "ops")
+    ws = paths["workspace_dir"]
+    archived = paths["runs_archive_dir"] / "Status_page"
+    init_workspace(archived, paths["runs_archive_dir"], paths["arsenal_dir"],
+                   run_title="Status page", agent_count=3)
+    (archived / "index.html").write_text(
+        '<!doctype html><title>Service health</title><h1>Awaiting first probe</h1>\n', encoding="utf-8"
+    )
+    init_workspace(ws, paths["runs_archive_dir"], paths["arsenal_dir"],
+                   run_title="Pulse Monitor", agent_count=3)
+    with (ws / "BOARD.md").open("a", encoding="utf-8") as board:
+        board.write(BOARD)
+    (ws / "pulse.py").write_text(SAMPLE, encoding="utf-8")
+    (ws / "test_pulse.py").write_text(SAMPLE_TEST, encoding="utf-8")
+    tools = [
+        ToolSpec("Python", check_cmd="python3 -I --version", description="Run the availability tests"),
+        ToolSpec("Git", check_cmd="git --version", description="Track workspace changes"),
+    ]
+    capabilities = discover_capabilities(workspace_dir=ws, arsenal_dir=paths["arsenal_dir"],
+                                         tools=tools, probe_versions=False)
+    write_capability_map(ws, capabilities)
+    write_capability_map(archived, capabilities)
+    builders, judges, votes = [], [], []
+    for vendor, focus, score, summary in REVIEWS:
+        adapter = vendor.lower()
+        profile = str(root / "profiles" / adapter)
+        builders.append(AgentSpec("Agent-" + vendor, adapter, profile, model="Demo"))
+        judge = AgentSpec("Judge-" + vendor, adapter, profile, model="Demo", focus=focus)
+        judges.append(judge)
+        votes.append({"judge": judge.id, "adapter": adapter, "model": judge.model, "ok": True,
+                      "verdict": {"pass": True, "score": score, "summary": summary, "blockers": []}})
+    verdict = {"mode": "council", "demo": True, "final_pass": True, "final_score": 95.8,
+               "layer1": {"score": 100, "pass": True, "checks": {"verify_cmd_pass": True, "secret_hygiene_clean": True}},
+               "layer2": {"avg_score": 94, "pass_votes": 3, "judges_total": 3, "judges_ok": 3,
+                          "quorum_needed": 2, "judges": votes, "blockers": []}}
+    out = paths["ops_room_dir"] / "verdicts"
+    out.mkdir(parents=True)
+    (out / "verdict_000_sample.json").write_text(json.dumps(verdict, indent=2), encoding="utf-8")
+    return dict(**paths, tools=tools, builders=builders, judges=judges, executor=demo_turn, backend="demo", name="DarkBox Foundry")
+
+
+def serve_demo(host: str, port: int) -> int:
+    with tempfile.TemporaryDirectory(prefix="foundry-demo-") as temp:
+        options = prepare_demo(Path(temp))
+        with create_hud_server(host=host, port=port, **options) as server:
+            bound = server.server_address[1]
+            print(f"Foundry demo (sample reviews, no AI) at http://{host}:{bound}/", flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+    return 0

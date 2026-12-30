@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "darkbox-foundry"
-version = "0.2.0"
+version = "0.3.0"
 description = "Zero-Trust Dual-Zone Multi-CLI Agent Factory: bring your own OAuth subscriptions (Codex, Grok, Claude Code, Antigravity, OpenCode), sync universal rules & skills, run Docker/Local Build Sandboxes with built-in Live Web HUD, and verify with an independent multi-vendor AI Judge Council."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -15,5 +15,15 @@ keywords = ["ai-agents", "multi-agent", "codex", "grok", "claude-code", "antigra
 [project.scripts]
 foundry = "darkbox_foundry.cli:main"
 
-[tool.setuptools.packages.find]
-include = ["darkbox_foundry*"]
+[tool.setuptools]
+packages = ["darkbox_foundry", "darkbox_foundry.packs", "darkbox_foundry.rules", "darkbox_foundry.skills"]
+
+[tool.setuptools.package-dir]
+"darkbox_foundry.packs" = "packs"
+"darkbox_foundry.rules" = "rules"
+"darkbox_foundry.skills" = "skills"
+
+[tool.setuptools.package-data]
+"darkbox_foundry.packs" = ["*.toml"]
+"darkbox_foundry.rules" = ["AGENTS.example.md"]
+"darkbox_foundry.skills" = ["verification-first/SKILL.md"]

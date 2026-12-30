@@ -1,0 +1,438 @@
+"""Self-contained HUD assets for offline and wheel installs."""
+
+HUD_HTML = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DarkBox Foundry • Live HUD</title>
+<style>
+:root{
+ color-scheme:dark;
+ --bg:#0d0f15;--panel:#161922;--sink:#10121a;--line:#2c303d;--text:#f2f3fc;
+ --muted:#c2c7da;--accent:#b6a3ff;--mint:#68e4ba;--red:#ff8c97;--gold:#ffc881;
+ --mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
+}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.52 "Inter","Segoe UI",Arial,sans-serif;overflow-wrap:anywhere}
+button,select,textarea,input{font:inherit;color:inherit;border:1px solid #393e50;border-radius:8px;background:#202430;padding:0 13px;min-height:38px}
+button,select{cursor:pointer;font-weight:600;font-size:13px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+button:hover,select:hover{background:#2a2e40}
+button.primary{background:#b7a4ff;color:#19132d;border-color:transparent}
+button.primary:hover{background:#d2c5ff}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg{vertical-align:middle;flex:none}
+h1,h2,h3,p{margin:0}
+h1{font-size:28px;letter-spacing:-.8px;line-height:1.2}
+h2{font-size:16px;letter-spacing:-.25px;display:flex;align-items:center;gap:10px}
+h2 svg{color:var(--accent)}
+.sub,small{font-size:13px;color:var(--muted)}
+.wrap{max-width:1510px;margin:auto;padding:0 3.6vw}
+.flex,.spread,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.spread{justify-content:space-between}
+header{border-bottom:1px solid var(--line);background:#12141c}
+.capbar{display:none;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 3.6vw;border-bottom:1px solid var(--line);background:#10131b}
+.capbar b{font-size:13px;font-weight:700}
+header .wrap{min-height:66px}
+.brand{font-size:18px;letter-spacing:-.45px;font-weight:700;gap:11px}
+#backendPill{color:var(--muted);font-weight:500;letter-spacing:0;font-size:13px;padding-left:13px;border-left:1px solid #494d5e}
+.status{color:var(--mint);font-size:13px;font-weight:600}
+.status:before{content:"";display:inline-block;width:7px;height:7px;background:currentColor;border-radius:50%;vertical-align:2px;margin-right:7px}
+.warn{color:var(--gold)}
+.good{color:var(--mint)}
+.bad{color:var(--red)}
+#pauseBtn{margin-left:9px;min-height:32px}
+.project{padding:24px 0 22px}
+#quick{display:none}
+#review,#capabilities{scroll-margin-top:12px}
+#runSelect{max-width:185px;background:var(--panel)}
+.grid{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr);gap:20px;align-items:start;padding-bottom:30px}
+.stack{display:grid;gap:18px}
+section,dialog{background:var(--panel);border:1px solid var(--line);border-radius:14px;color:inherit}
+.head{padding:16px 20px;border-bottom:1px solid var(--line);min-height:58px}
+.pad{padding:18px 20px}
+.ghost{background:transparent;border-color:transparent;color:var(--muted);min-height:30px;padding:0 4px}
+.compose{margin:18px 20px 0;background:var(--sink);border:1px solid #3d4256;border-radius:10px;padding:12px}
+textarea,input{background:var(--sink);display:block;width:100%}
+textarea{resize:vertical;min-height:62px;padding:8px}
+textarea::placeholder,input::placeholder{color:#979db2}
+#humanInput{border:none;padding:1px 3px;min-height:55px;margin-bottom:8px}
+#extraRounds{background:var(--sink);font-weight:500;color:#d4d7e4;padding:0 6px}
+#boardPane{padding-top:8px;padding-bottom:44px;overflow:visible}
+.msg:last-child{margin-bottom:12px}
+#historyBtn{display:flex;width:100%;min-height:44px;border:0;border-top:1px solid #5c5480;border-radius:0 0 14px 14px;color:#f4f0ff;background:#322b4e;font-size:14px;font-weight:700}
+#historyBtn:hover{background:#433a64}
+#historyBtn[hidden]{display:none}
+.round-title{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:13px;font-weight:600;margin:15px 0}
+.round-title:after{content:"";background:var(--line);height:1px;flex:1}
+.msg{display:flex;gap:13px;margin:15px 0 20px}
+.avatar{width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:10px;font-weight:700;color:#a6c8ff;background:#253653}
+.avatar.c1{background:#46302a;color:#ffb585}
+.avatar.c2{background:#332c50;color:#c9b3ff}
+.avatar.c3{background:#183c36;color:var(--mint)}
+.msg p{white-space:pre-wrap;color:#d3d6e4;margin-top:3px;line-height:1.56}
+code{font: .92em var(--mono);color:#d4c7ff;background:#26243a;padding:1px 4px;border-radius:4px}
+.gate{color:var(--mint)}
+.judge{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center;padding-top:11px;margin-top:11px;border-top:1px solid var(--line)}
+.judge .sub{margin-left:8px;font-size:13px}
+.points{font-variant-numeric:tabular-nums;font-size:15px;font-weight:700}
+.summary{display:flex;align-items:center;gap:20px}
+.score{position:relative;width:86px;flex:none}
+.score svg{width:100%;display:block}
+.score strong{position:absolute;inset:0;display:grid;place-items:center;font-size:22px;letter-spacing:-.7px;color:var(--text)}
+.vote{font-size:18px;font-weight:700;margin-bottom:4px}
+#councilPill{font-size:13px;font-weight:700;background:#ffffff09;padding:3px 10px;border-radius:6px}
+.tool{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.tool+.tool{margin-top:11px}
+.tool p{font-size:13px;color:var(--muted)}
+.chips{display:flex;gap:7px;flex-wrap:wrap}
+.chip{border-radius:6px;border:1px solid #343947;background:var(--sink);font:13px/1.5 var(--mono);padding:4px 8px;color:#d4d8e7;max-width:100%;min-height:0}
+#chainBox:not(:empty),#arsenalDetail{margin-top:14px}
+#rosterBox{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+#rosterBox p{margin-top:5px}
+#galleryBox img{width:120px;max-width:100%;height:76px;object-fit:cover;border-radius:6px;margin-bottom:10px}
+dialog{width:min(470px,94vw);padding:20px;max-height:90vh}
+dialog::backdrop{background:#060810c9}
+dialog label{display:block;margin:15px 0 6px}
+dialog form>.flex{justify-content:end;margin-top:18px}
+#fileModal{width:min(920px,94vw)}
+pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;max-height:65vh;overflow:auto}
+#notice{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);max-width:92vw;background:#303548;color:white;border-radius:10px;padding:10px 18px;box-shadow:0 5px 22px #0005}
+#notice:empty{display:none}
+@media(max-width:1020px){
+ .wrap{padding:0 2vw}.grid{gap:14px;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
+ .judge .sub{display:block;margin:0}
+ .compose{margin:14px 14px 0}.head,.pad{padding:14px}
+}
+@media(max-width:820px){
+ .wrap{padding:0 14px}.capbar{display:flex;padding:5px 14px}.grid{grid-template-columns:100%}
+ header .wrap{min-height:52px}.brand{font-size:16px;gap:7px}
+ .project{padding:8px 0 10px;display:block}.project .flex{margin-top:8px;display:grid;grid-template-columns:auto 1fr auto;gap:6px}
+ #runSelect{max-width:100%;width:100%;text-overflow:ellipsis}
+ h1{font-size:22px}.summary{gap:14px}
+ .head{min-height:44px;padding:8px 12px}
+ .stack{display:contents}
+ #boardPane{padding-bottom:20px;overflow:visible;max-height:none}
+ #historyBtn{font-size:15px;min-height:48px;color:#f7f4ff;background:#3a3358}
+ .capbar .chip{font-family:inherit;font-size:14px;padding:4px 8px}
+ .sub,small,.round-title,.tool p,.judge .sub,#fileCount,#toolStat{font-size:14px;color:#e4e8f4}
+ #workspace{order:2}
+ #quick{display:flex;gap:8px;margin-bottom:8px}
+ #quick a{flex:1;color:#e4e8f4;text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px}
+ #quick b{float:right}
+ button,select{font-size:14px;min-height:40px;padding:0 10px}
+ textarea,input{font-size:16px}#humanInput{min-height:44px}
+ .compose{padding:8px;margin:8px 10px 0}.compose .flex{gap:5px}
+ #pauseBtn{margin:0;min-height:36px}
+ #backendPill{border:none;padding:0;font-size:13px}
+ .status{font-size:14px}
+ .msg{gap:10px;margin:8px 0 12px}
+ .round-title{margin:8px 0;font-size:14px}.msg p{font-size:15px;line-height:1.55;color:#e8ebf6}
+}
+@media(max-width:460px){
+ .wrap{padding:0 10px}.brand{font-size:16px}.brand svg{width:23px}
+ header .flex,header .wrap{gap:6px}
+ .project .flex{grid-template-columns:1fr 1fr}
+ #runSelect{grid-column:1/-1;grid-row:2}
+ .compose{margin:8px 8px 0}.compose .spread{gap:6px}
+ .compose button{padding:0 10px}#extraRounds{padding:0 4px;font-size:14px}
+ .msg{font-size:15px}.avatar{width:28px;height:28px}
+ .msg b{font-size:15px}
+ .score{width:76px}.score strong{font-size:20px}
+ #backendPill{font-size:13px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap spread">
+ <div class="brand">
+ <svg width="30" height="32" viewBox="0 0 30 32" aria-hidden="true"><path fill="#d2c6ff" d="M15 0 29 8 15 16 1 8Z"/><path fill="#a68afa" d="m1 10 13 7.5V32L1 24.5Z"/><path fill="#7556db" d="m16 17.5 13-7.5v14.5L16 32Z"/><path fill="#171523" d="M15 5 20 8 15 11 10 8Z"/></svg>
+ DarkBox Foundry <span id="backendPill"></span></div>
+ <div class="flex"><span class="status" id="statusPill">Connecting</span><button id="pauseBtn">Pause</button></div>
+</div></header>
+<div class="capbar" id="capStrip" aria-label="Capabilities and tools"><b>Capabilities</b></div>
+<main class="wrap">
+ <div class="project spread">
+  <h1 id="foundryName">Workspace</h1>
+  <div class="flex">
+   <select id="runSelect" aria-label="Archived projects"></select>
+   <button id="switchBtn">Switch Project</button><button id="newBtn">+ New Project</button>
+  </div>
+ </div>
+ <nav id="quick" aria-label="Project overview">
+  <a href="#review">Council <b id="quickScore"></b></a>
+  <a href="#capabilities">Tools <b id="quickTools"></b></a>
+ </nav>
+ <div class="grid">
+ <div class="stack">
+  <section>
+   <div class="head spread"><h2><i data-icon="board"></i>Live board</h2><button class="ghost" id="orderBtn">Newest first</button></div>
+   <form id="compose" class="compose">
+    <textarea id="humanInput" aria-label="Instruction for the team" rows="2" required placeholder="What should the team work on next?"></textarea>
+    <div class="spread">
+     <select id="extraRounds" aria-label="Round limit"><option value="2">2 rounds</option><option value="3" selected>3 rounds</option><option value="5">5 rounds</option></select>
+     <div class="flex"><button type="button" class="ghost" id="noteBtn">Note only</button><button class="primary" type="submit"><i data-icon="play"></i>Send &amp; Run</button></div>
+    </div>
+   </form>
+   <div class="pad" id="boardPane" role="region" aria-label="Messages">Loading BOARD.md…</div>
+   <button id="historyBtn" aria-controls="boardPane" aria-expanded="false" hidden></button>
+  </section>
+  <section id="workspace"><div class="head spread"><h2><i data-icon="files"></i>Workspace files</h2><span class="sub" id="fileCount"></span></div>
+   <div class="pad"><div id="galleryBox" class="chips"></div><div class="chips" id="filesBox"></div></div>
+  </section>
+ </div>
+ <div class="stack" id="insights">
+  <section id="review"><div class="head spread"><h2><i data-icon="shield"></i>Judge Council</h2><span id="councilPill"></span></div>
+   <div class="pad" id="councilBox"></div>
+  </section>
+  <section id="capabilities"><div class="head spread"><h2><i data-icon="box"></i>Capabilities &amp; Tools</h2><span class="sub" id="toolStat"></span></div>
+   <div class="pad"><div id="toolsBox"></div><div id="chainBox" class="chips"></div></div>
+  </section>
+  <section><div class="head spread"><h2><i data-icon="team"></i>Team &amp; Arsenal</h2><span class="sub" id="arsenalStat"></span></div>
+   <div class="pad"><div id="rosterBox"></div><div class="sub" id="arsenalDetail"></div></div>
+  </section>
+ </div>
+ </div>
+</main>
+<dialog id="projectModal"><form id="projectForm">
+ <h2>New project</h2><p class="sub">Your current workspace will be archived. Switch back at any time.</p>
+ <label for="title">Project name</label><input id="title" required maxlength="96" autofocus>
+ <label for="goal">Initial goal (optional, starts a run)</label><textarea id="goal" rows="4"></textarea>
+ <div class="flex"><button type="button" id="cancelBtn">Cancel</button><button class="primary">Create project</button></div>
+</form></dialog>
+<dialog id="fileModal"><div class="spread"><h2 id="modalTitle">File</h2><button id="closeBtn">Close</button></div><pre id="modalContent"></pre></dialog>
+<div role="status" id="notice"></div>
+<script>
+const $ = id => document.getElementById(id);
+const icons = {
+  board:'M3 4h18v13H9l-6 4z M7 9h10m-10 4h6',
+  shield:'M12 2l9 4v5q-1 8-9 11Q4 19 3 11V6z M8 12l3 3 5-6',
+  box:'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5m-9 5v10M8 4l9 5',
+  team:'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4q7 3 0 7m1 4q5 1 5 6',
+  files:'M2 5h7l3 3h10v12H2z',
+  play:'M6 4l13 8-13 8z'
+};
+for(const i of document.querySelectorAll('[data-icon]')){
+  i.innerHTML = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="${icons[i.dataset.icon]}"/></svg>`;
+}
+const esc = s => String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
+let newest = true, latest = {}, seq = 0, timer;
+function tell(message){
+  $('notice').textContent = message;
+  clearTimeout(timer);
+  timer=setTimeout(()=>$('notice').textContent='',4500);
+}
+// Limit the preview by whole messages, leaving scrolling to the page.
+const compactBoard = matchMedia('(max-width:820px)');
+let expanded = false;
+function board(md){
+  const groups=[];
+  let group, msg;
+  for(const line of md.split('\n')){
+    if(line.startsWith('## [')){
+      const title=line.slice(4).replace(/\]$/,'');
+      group={title,messages:[]};
+      groups.push(group);
+      msg=null;
+    }else if(group){
+      if(line.startsWith('### ')){
+        msg={who:line.slice(4),lines:[]};
+        group.messages.push(msg);
+      }else if(line.trim()||msg){
+        if(!msg){
+          const who=group.title.includes('OPERATOR')?'Operator':group.title.includes('HOST GATE')?'Foundry':'System';
+          msg={who,lines:[]};
+          group.messages.push(msg);
+        }
+        msg.lines.push(line);
+      }
+    }
+  }
+  if(newest) groups.reverse();
+  const count=groups.reduce((n,g)=>n+g.messages.length,0);
+  const limit=compactBoard.matches?3:4;
+  const history=$('historyBtn');
+  history.hidden=count<=limit;
+  history.setAttribute('aria-expanded',String(expanded));
+  const more=Math.max(0,count-limit);
+  history.textContent=expanded?'Show fewer messages':`↓ ${more} more message${more===1?' is':'s are'} below — show ${more===1?'it':'them'}`;
+  let remaining=expanded?count:limit;
+  $('boardPane').innerHTML=groups.map(g=>{
+    if(!remaining||!g.messages.length)return '';
+    const visible=g.messages.slice(0,remaining);
+    remaining-=visible.length;
+    const title=g.title.replace('HOST GATE VERDICT','Gate verdict').replace('HUMAN OPERATOR','Operator note');
+    const messages=visible.map(m=>{
+      const who=m.who.replace(/^agent-/i,'');
+      const style=({claude:1,grok:2,foundry:3,operator:2})[who.toLowerCase()]||0;
+      const text=esc(m.lines.join('\n').trim()).replace(/\x60([^\x60\n]+)\x60/g,'<code>$1</code>');
+      return `<div class="msg"><span aria-hidden="true" class="avatar c${Number(style)}">${esc(who.slice(0,1).toUpperCase())}</span><div><b>${esc(m.who)}</b><p>${text}</p></div></div>`;
+    }).join('');
+    return `<div class="round-title">${esc(title)}</div>${messages}`;
+  }).join('') || 'Send a note to start the board.';
+}
+function council(v){
+  const l=v.layer2||{}, passed=v.final_pass;
+  $('quickScore').textContent=v.layer1?(passed?'Pass ':'Fail ')+v.final_score:'Pending';
+  $('quickScore').className=v.layer1?(passed?'good':'bad'):'';
+  $('councilPill').className=passed?'good':'bad';
+  $('councilPill').textContent=v.layer1?(passed?'PASS':'FAIL'):'';
+  if(!v.layer1){
+    $('councilBox').textContent='No review yet. Run a round to see the verdict.';
+    return;
+  }
+  const score=Math.min(100,Math.max(0,Number(v.final_score)||0));
+  const label=l.skipped?'Review skipped':`${Number(l.pass_votes)||0} of ${Number(l.judges_total)||0} approved`;
+  $('councilBox').innerHTML=`
+    <div class="summary">
+      <div class="score ${passed?'good':'bad'}">
+        <svg viewBox="0 0 100 100" fill="none" stroke-width="7" aria-label="Score out of 100">
+          <circle cx="50" cy="50" r="44" stroke="#303544"/>
+          <circle cx="50" cy="50" r="44" stroke="currentColor" stroke-linecap="round" pathLength="100" stroke-dasharray="${score} 100" transform="rotate(-90 50 50)"/>
+        </svg><strong>${score}</strong>
+      </div>
+      <div><div class="vote">${label}</div><div class="sub">Layer 1 · ${esc(v.layer1.score)}/100 &nbsp; Council · ${esc(l.avg_score??'—')}/100</div>
+      <small>${v.demo?'Sample verdict':esc(l.reason||v.mode)}</small></div>
+    </div>`+
+    (l.judges||[]).map(j=>{
+      const r=j.verdict||{}, ok=j.ok!==false&&r.pass;
+      return `<div class="judge"><div><b>${esc(j.judge)}</b><span class="sub">${esc(r.summary)}</span></div>
+      <span class="points ${ok?'good':'bad'}">${j.ok===false?'Unavailable':esc(r.score)+' / 100'}</span></div>`;
+    }).join('')+(l.blockers||[]).map(s=>`<p class="bad">${esc(s)}</p>`).join('');
+}
+function render(d){
+  const name=d.runs.active_workspace.title.replace(/^Shared Message Board\s*[-—:]?\s*/,'');
+  $('foundryName').textContent=name||d.name;
+  $('backendPill').textContent=d.backend==='demo'?'Demo':d.backend;
+  if(d.worker_error && latest.worker_error!==d.worker_error)tell(d.worker_error);
+  $('statusPill').textContent=d.paused?'Paused':d.running?'Running':'Ready';
+  $('statusPill').className=d.paused?'status warn':'status';
+  $('pauseBtn').textContent=d.paused?'Resume':'Pause';
+  const runs=d.runs.archived_runs, select=$('runSelect');
+  const archives=JSON.stringify(runs.map(r=>r.name));
+  if(select.dataset.archives!==archives){
+    select.dataset.archives=archives;
+    select.replaceChildren(...runs.slice().reverse().map(r=>new Option(r.name.replace(/^\d{8}_\d{6}_/,'').replaceAll('_',' '),r.name)));
+    if(!runs.length) select.add(new Option('No archived projects',''));
+    select.disabled=!runs.length;
+  }
+  $('switchBtn').disabled=d.running||!runs.length;
+  $('newBtn').disabled=d.running;
+  if(latest.board_md!==d.board_md){
+    if(latest.runs?.active_workspace.title!==d.runs.active_workspace.title)expanded=false;
+    board(d.board_md);
+  }
+  council(d.latest_verdict);
+  const caps=d.capabilities||{}, tools=caps.tools||[], chains=caps.toolchains||[];
+  const strip=$('capStrip');
+  if(strip){
+    const chips=tools.slice(0,2).map(t=>`<span class="chip">${esc(t.name)} · ${esc(t.status)}</span>`);
+    strip.innerHTML='<b>Capabilities</b>'+(chips.join('')||'<span class="chip">none declared</span>');
+  }
+  $('quickTools').textContent=caps.tools_online+'/'+tools.length+' online';
+  $('quickTools').className=caps.tools_online===tools.length?'good':'warn';
+  $('toolStat').textContent=`${chains.length} toolchains`;
+  $('toolsBox').innerHTML=tools.map(t=>
+    `<div class="tool"><div><b>${esc(t.name)}</b><p>${esc(t.description||t.kind)}</p></div>
+    <span class="status ${t.status==='online'?'':'warn'}">${esc(t.status)}</span></div>`).join('')||'<small>No custom tools configured.</small>';
+  $('chainBox').innerHTML=chains.map(c=>`<span class="chip" title="${esc(c.version)}">${esc(c.name)}</span>`).join('');
+  $('rosterBox').innerHTML=['builders','judges'].map((k,i)=>
+    `<div><b>${i?'Judges':'Builders'} (${d[k].length})</b>`+d[k].map(a=>`<p>${esc(a.id)} <small>${esc(a.model||a.adapter)}</small></p>`).join('')+'</div>').join('');
+  const a=d.arsenal;
+  $('arsenalStat').textContent=`${a.bin.length} binaries · ${a.lib.length} libraries · ${a.skills.length} skills`;
+  $('arsenalDetail').textContent=[...a.bin,...a.lib,...a.skills].join(', ');
+  $('fileCount').textContent=d.files.length+' listed';
+  if(JSON.stringify(d.files)!==JSON.stringify(latest.files)){
+    $('filesBox').replaceChildren(...d.files.map(path=>{
+      const b=document.createElement('button');
+      b.className='chip';
+      b.textContent=path;
+      b.onclick=()=>openFile(path);
+      return b;
+    }));
+  }
+  $('galleryBox').innerHTML=d.screenshots.map(p=>{
+    const url='/api/img?path='+encodeURIComponent(p);
+    return `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${esc(p)}"></a>`;
+  }).join('');
+  latest=d;
+}
+async function refresh(){
+  const n=++seq;
+  try{
+    const r=await fetch('/api/live',{cache:'no-store'});
+    if(!r.ok) throw Error(r.statusText);
+    const data=await r.json();
+    if(n===seq)render(data);
+  }catch(e){
+    $('statusPill').className='status bad';
+    $('statusPill').textContent='Offline';
+    console.error(e);
+  }
+}
+async function post(path,data={}){
+  try{
+    const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const result=await r.json();
+    if(!result.ok)throw Error(result.error||r.statusText);
+    await refresh();
+    return result;
+  }catch(e){tell(e.message);}
+}
+async function openFile(path){
+  $('modalTitle').textContent=path;
+  $('modalContent').textContent='Loading…';
+  $('fileModal').showModal();
+  try{
+    const r=await fetch('/api/file?path='+encodeURIComponent(path));
+    const f=await r.json();
+    $('modalContent').textContent=f.ok?f.content:f.error;
+  }catch(e){$('modalContent').textContent=e.message;}
+}
+async function send(run){
+  const message=$('humanInput').value.trim();
+  if(!message){$('humanInput').focus();return;}
+  const result=await post('inject',{message,auto_run:run,extra_rounds:Number($('extraRounds').value)});
+  if(result){
+    $('humanInput').value='';
+    tell(run?(result.engine_started?(latest.backend==='demo'?'Demo round started. No AI connected.':'Instruction sent.'):'Note saved. No builders started.'):'Note saved.');
+  }
+}
+$('compose').onsubmit=e=>{e.preventDefault();send(true);};
+$('noteBtn').onclick=()=>send(false);
+$('pauseBtn').onclick=()=>post('toggle-pause');
+$('orderBtn').onclick=()=>{
+  newest=!newest;
+  $('orderBtn').textContent=newest?'Newest first':'Oldest first';
+  board(latest.board_md||'');
+};
+compactBoard.addEventListener('change',()=>board(latest.board_md||''));
+$('historyBtn').onclick=()=>{
+  expanded=!expanded;
+  board(latest.board_md||'');
+  if(!expanded)$('historyBtn').scrollIntoView({block:'nearest'});
+};
+$('newBtn').onclick=()=>$('projectModal').showModal();
+$('cancelBtn').onclick=()=>$('projectModal').close();
+$('closeBtn').onclick=()=>$('fileModal').close();
+$('projectForm').onsubmit=async e=>{
+  e.preventDefault();
+  const title=$('title').value.trim(), goal=$('goal').value.trim();
+  if(!title)return;
+  if(await post('new-project',{title,goal,auto_run:!!goal,extra_rounds:3})){
+    $('projectModal').close();
+    $('projectForm').reset();
+    $('humanInput').value='';
+  }
+};
+$('switchBtn').onclick=async()=>{
+  if(await post('switch-run',{run_name:$('runSelect').value}))$('humanInput').value='';
+};
+refresh();
+setInterval(refresh,5000);
+</script>
+</body>
+</html>
+"""

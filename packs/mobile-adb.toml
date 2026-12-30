@@ -1,0 +1,43 @@
+# DarkBox Foundry Environment Pack — Mobile / Android ADB & Flutter / React Native
+# Mounts USB device bus or forwards host ADB server (`host.docker.internal:5037`) into Zone 1.
+
+[pack]
+name = "mobile-adb"
+version = "0.3.0"
+description = "Android Debug Bridge (ADB) device access, Flutter/React Native build tooling, and Metro bundler."
+
+[environment]
+gpu = false
+extra_mounts = ["/dev/bus/usb:/dev/bus/usb:rw"]
+extra_ports = ["5037:5037", "8081:8081"]
+extra_hosts = ["host.docker.internal:host-gateway"]
+extra_env = { ADB_SERVER_SOCKET = "tcp:host.docker.internal:5037" }
+extra_skill_dirs = ["./skills"]
+
+[[tools]]
+name = "adb-bridge"
+kind = "device"
+endpoint = "tcp://127.0.0.1:5037"
+check_cmd = "adb version | head -n 1"
+description = "Android Debug Bridge CLI for APK installation, logcat streaming, and UI automation."
+
+[[tools]]
+name = "adb-connected-device"
+kind = "device"
+endpoint = "adb://usb"
+check_cmd = "adb devices | grep -w device"
+description = "Checks whether at least one authorized physical Android device or emulator is attached."
+
+[[tools]]
+name = "flutter-sdk"
+kind = "cli"
+endpoint = ""
+check_cmd = "flutter --version | head -n 1"
+description = "Flutter CLI for cross-platform mobile builds, widget tests, and static analysis."
+
+[[tools]]
+name = "metro-bundler"
+kind = "http"
+endpoint = "http://127.0.0.1:8081/status"
+check_cmd = "curl -sf http://127.0.0.1:8081/status"
+description = "React Native Metro bundler status endpoint."

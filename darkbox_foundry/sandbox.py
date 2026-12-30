@@ -14,9 +14,18 @@ import concurrent.futures
 import json
 import pathlib
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from .adapters import AgentSpec, ExecResult, run_agent_local
+from .capabilities import (
+    EnvironmentConfig,
+    ToolSpec,
+    discover_capabilities,
+    parse_environment_config,
+    parse_tool_specs,
+    render_capability_prompt_summary,
+    write_capability_map,
+)
 from .judge import run_hybrid_judge
 from .skill_sync import sync_all_profiles
 from .workspace import init_workspace, inject_board_note, merge_inbox_and_commit
@@ -31,6 +40,7 @@ def build_peer_prompt(
     mission_text: str = "",
     arsenal_dir: pathlib.Path,
     timeout_sec: int = 900,
+    capability_summary: str = "",
 ) -> str:
     inbox_rel = f"inbox/r{round_num:03d}_{agent_id.lower()}.md"
     mission_block = (
@@ -38,10 +48,12 @@ def build_peer_prompt(
         if mission_text.strip()
         else "OPEN WORKSPACE (ZERO-SCRIPTING MODE):\nNo fixed persona or role is scripted. Self-organize freely on `BOARD.md` with your peers.\n\n"
     )
+    cap_block = f"{capability_summary.strip()}\n\n" if capability_summary.strip() else ""
     return (
         f"=== DARKBOX FOUNDRY ({agent_count} PEER AGENTS) | Round {round_num:03d} | You are {agent_id} ===\n"
         f"You share this workspace, `BOARD.md`, and the persistent Shared Arsenal (`{arsenal_dir}`).\n\n"
         f"{mission_block}"
+        f"{cap_block}"
         f"SHARED PERSISTENT ARSENAL (`$EVO_ARSENAL`, survives across ALL runs):\n"
         f"- `$EVO_ARSENAL/bin/` (in `$PATH`): compiled C/C++/Rust/CLI tools\n"
         f"- `$EVO_ARSENAL/lib/` (in `$PYTHONPATH`): reusable libraries\n"
@@ -79,6 +91,10 @@ def run_foundry_loop(
     backend: str = "local",
     docker_image: str = "darkbox-foundry-sandbox:latest",
     docker_network: str = "bridge",
+    env_config: Optional[Union[EnvironmentConfig, Dict[str, Any]]] = None,
+    tools: Sequence[Union[ToolSpec, Dict[str, Any]]] = (),
+    config_dir: Optional[pathlib.Path] = None,
+    probe_capabilities: bool = True,
     executor: Callable[..., ExecResult] = run_agent_local,
 ) -> Dict[str, Any]:
     """Execute the full Dual-Zone build + judge loop and return structured run telemetry."""
@@ -92,8 +108,28 @@ def run_foundry_loop(
         agent_count=len(builders),
     )
 
+    eff_env_cfg = parse_environment_config(env_config)
+    tool_specs = parse_tool_specs(tools)
     skill_roots = [p for p in (skills_dir, arsenal_dir / "skills") if p is not None]
-    sync_all_profiles([*builders, *judges], rules_file=rules_file, skill_roots=skill_roots)
+    sync_all_profiles(
+        [*builders, *judges],
+        rules_file=rules_file,
+        skill_roots=skill_roots,
+        extra_skill_dirs=eff_env_cfg.extra_skill_dirs,
+        base_dir=config_dir,
+        portable=backend == "docker",
+    )
+
+    cap_data = discover_capabilities(
+        workspace_dir=workspace_dir,
+        arsenal_dir=arsenal_dir,
+        env_config=eff_env_cfg,
+        tools=tool_specs,
+        probe_versions=probe_capabilities,
+        probe_tools=probe_capabilities,
+    )
+    write_capability_map(workspace_dir, cap_data)
+    cap_summary = render_capability_prompt_summary(cap_data)
 
     stagnant = 0
     rounds_log: List[Dict[str, Any]] = []
@@ -111,11 +147,20 @@ def run_foundry_loop(
                 time.sleep(idx * stagger_sec)
             prompt = build_peer_prompt(
                 spec.id, rnd, len(builders), board_tail,
-                mission_text=mission_text, arsenal_dir=arsenal_dir, timeout_sec=round_timeout_sec,
+                mission_text=mission_text,
+                arsenal_dir=arsenal_dir,
+                timeout_sec=round_timeout_sec,
+                capability_summary=cap_summary,
             )
             exec_kwargs: Dict[str, Any] = {"read_only": False, "arsenal_dir": arsenal_dir, "timeout_sec": round_timeout_sec}
             if executor is run_agent_local:
-                exec_kwargs.update({"backend": backend, "docker_image": docker_image, "docker_network": docker_network})
+                exec_kwargs.update({
+                    "backend": backend,
+                    "docker_image": docker_image,
+                    "docker_network": docker_network,
+                    "env_config": eff_env_cfg,
+                    "config_dir": config_dir,
+                })
             res = executor(spec, prompt, workspace_dir, **exec_kwargs)
             inbox_path = workspace_dir / "inbox" / f"r{rnd:03d}_{spec.id.lower()}.md"
             if res.ok and res.stdout.strip() and not inbox_path.is_file():
@@ -130,7 +175,14 @@ def run_foundry_loop(
 
         merge_res = merge_inbox_and_commit(workspace_dir, rnd)
         # Re-sync any newly created Arsenal skills across all vendors immediately
-        sync_all_profiles([*builders, *judges], rules_file=rules_file, skill_roots=skill_roots)
+        sync_all_profiles(
+            [*builders, *judges],
+            rules_file=rules_file,
+            skill_roots=skill_roots,
+            extra_skill_dirs=eff_env_cfg.extra_skill_dirs,
+            base_dir=config_dir,
+            portable=backend == "docker",
+        )
 
         votes = merge_res["complete_votes"]
         code_changes = int(merge_res["code_changes"])
@@ -179,6 +231,7 @@ def run_foundry_loop(
     return {
         "ok": True,
         "init": init_res,
+        "capabilities": cap_data,
         "stop_reason": stop_reason,
         "rounds_completed": len(rounds_log),
         "rounds": rounds_log,

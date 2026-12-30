@@ -1,5 +1,6 @@
-# DarkBox Foundry — Example Multi-CLI Configuration
+# DarkBox Foundry v0.3.0 — Example Multi-CLI Configuration
 # Bring Your Own OAuth Subscriptions (Codex, Grok, Claude Code, Antigravity, OpenCode, or Custom CLI).
+# Core Principle: Configure >= 2 CLI slots for real Dual-Zone peer collaboration + independent judging.
 # Zero API keys required when using flat-rate CLI OAuth profiles.
 
 [foundry]
@@ -18,6 +19,31 @@ stagnation_limit = 2
 consensus_quorum = 2
 round_timeout_sec = 900
 pass_threshold = 85
+
+# Layer 3 Pluggable Environment (see ready-to-use packs in ./packs/)
+# Customize GPU passthrough, read-only data mounts, exposed ports, host aliases, env vars, and extra skill directories.
+[environment]
+gpu = false  # set true to inject `--gpus all` in Docker Zone 1 mode
+extra_mounts = []  # e.g. ["./fixtures:/fixtures:ro", "~/.cache/pip:/profile/.cache/pip:rw"]
+extra_ports = []   # e.g. ["3000:3000", "8080:8080"]
+extra_hosts = ["host.docker.internal:host-gateway"]
+extra_env = { PYTHONUNBUFFERED = "1" }
+extra_skill_dirs = []  # e.g. ["./custom-skills"] — auto-synced by `foundry sync-skills`
+
+# Declarative Custom Tools & Services (probed into /workspace/CAPABILITY_MAP.md + Live Web HUD)
+[[tools]]
+name = "python-runtime"
+kind = "cli"
+endpoint = ""
+check_cmd = "python3 --version"
+description = "Python 3.11+ interpreter for tests, verification scripts, and tooling."
+
+[[tools]]
+name = "playwright-e2e"
+kind = "browser"
+endpoint = ""
+check_cmd = "playwright --version"
+description = "Headless browser automation for real-DOM checks and desktop/mobile screenshots."
 
 # Zone 1: Dirty Build Sandbox peer agents (zero production credentials inside!)
 # Agents launch in listed order (put your strongest architect/auditor first so they claim core scope).

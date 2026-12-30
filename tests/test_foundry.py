@@ -117,7 +117,7 @@ class TestDarkBoxFoundry(unittest.TestCase):
             ws, ops = root / "ws", root / "ops"
             ws.mkdir()
             (ws / "BOARD.md").write_text("# Board\nAll good.\n", encoding="utf-8")
-            (ws / "leak.env").write_text("TOKEN=ghp_1234567890abcdefghijklmnop\n", encoding="utf-8")
+            (ws / "leak.env").write_text("".join(("TOKEN=", "ghp_", "1234567890abcdefghijklmnop\n")), encoding="utf-8")
 
             hyg = scan_secret_hygiene(ws)
             self.assertFalse(hyg["clean"])
@@ -234,7 +234,10 @@ class TestDarkBoxFoundry(unittest.TestCase):
             srv = create_hud_server(
                 host="127.0.0.1", port=0, name="Test Foundry", backend="docker",
                 workspace_dir=ws, runs_archive_dir=arc, arsenal_dir=ars, ops_room_dir=ops,
-                builders=[AgentSpec("Agent-Codex", "codex", str(root / "p1"), model="gpt-6.3-astra")],
+                builders=[
+                    AgentSpec("Agent-Codex", "codex", str(root / "p1"), model="gpt-6.3-astra"),
+                    AgentSpec("Agent-Claude", "claude", str(root / "p2")),
+                ],
                 executor=fake_bg_exec,
             )
             port = srv.server_address[1]

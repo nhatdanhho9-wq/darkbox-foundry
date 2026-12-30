@@ -1,0 +1,43 @@
+# DarkBox Foundry Environment Pack — Full-Stack Web & Playwright E2E
+# Copy the `[environment]` and `[[tools]]` blocks into `foundry.toml` (or merge programmatically).
+
+[pack]
+name = "web-fullstack"
+version = "0.3.0"
+description = "Node.js / TypeScript / Python web development with Playwright browser testing and local dev ports."
+
+[environment]
+gpu = false
+extra_mounts = []
+extra_ports = ["3000:3000", "5173:5173", "8080:8080"]
+extra_hosts = ["host.docker.internal:host-gateway"]
+extra_env = { NODE_ENV = "development", CI = "true", PYTHONUNBUFFERED = "1" }
+extra_skill_dirs = ["./skills"]
+
+[[tools]]
+name = "node-runtime"
+kind = "cli"
+endpoint = ""
+check_cmd = "node --version && npm --version"
+description = "Node.js and npm runtime for frontend/backend builds and package scripts."
+
+[[tools]]
+name = "playwright-browser"
+kind = "browser"
+endpoint = ""
+check_cmd = "playwright --version"
+description = "Headless Chromium/Playwright runner for real-DOM E2E checks and desktop/mobile screenshots."
+
+[[tools]]
+name = "local-dev-server"
+kind = "http"
+endpoint = "http://127.0.0.1:3000"
+check_cmd = "curl -sf -o /dev/null http://127.0.0.1:3000"
+description = "Local web application dev server (Next.js / Vite / Express)."
+
+[[tools]]
+name = "postgres-local"
+kind = "database"
+endpoint = "postgres://127.0.0.1:5432"
+check_cmd = "pg_isready -h 127.0.0.1 -p 5432"
+description = "Local PostgreSQL database instance for integration testing."

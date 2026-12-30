@@ -1,0 +1,202 @@
+"""Unit & hygiene tests for Zone 2 Judge hardening and zero-leak release invariants."""
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import sys
+import tempfile
+import unittest
+
+from darkbox_foundry.adapters import AgentSpec, ExecResult
+from darkbox_foundry.judge import run_hybrid_judge, run_layer1_checks, scan_secret_hygiene
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+SAFE_EMAIL_DOMAINS = (
+    "darkbox.local",
+    "example.com",
+    "example.org",
+    "example.net",
+    "localhost",
+    "users.noreply.github.com",
+)
+# Package scopes like @openai/codex or @anthropic-ai/claude-code are not emails; EMAIL_RE requires text before @.
+
+
+class TestJudgeAndHygiene(unittest.TestCase):
+    def test_secret_hygiene_blocks_private_lan_and_cgnat_ips(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ws = pathlib.Path(td)
+            # Safe loopback, RFC 5737 documentation IPs, public DNS, and version strings must pass.
+            (ws / "safe.md").write_text(
+                "Local: 127.0.0.1:8080\n"
+                "Docs: 192.0.2.10 and 203.0.113.42 and 198.51.100.7\n"
+                "DNS: 8.8.8.8\n"
+                "Version: 10.0.1 and 172.15.99.1 and 100.63.0.1\n",
+                encoding="utf-8",
+            )
+            clean = scan_secret_hygiene(ws)
+            self.assertTrue(clean["clean"], f"Unexpected hits on safe content: {clean['hits']}")
+
+            # Construct synthetic private IPv4 targets dynamically so this test file stays leak-free.
+            samples = [
+                ("lan_192.txt", "host=" + ".".join(("192", "168", "1", "50")), "private_lan_ip"),
+                ("lan_10.txt", "host=" + ".".join(("10", "222", "1", "118")), "private_lan_ip"),
+                ("cgnat_100.txt", "vpn=" + ".".join(("100", "96", "12", "34")), "private_cgnat_ip"),
+                ("lan_172.txt", "net=" + ".".join(("172", "20", "4", "9")), "private_lan_ip"),
+            ]
+            for fname, payload, expected_label in samples:
+                fp = ws / fname
+                fp.write_text(payload + "\n", encoding="utf-8")
+                res = scan_secret_hygiene(ws)
+                self.assertFalse(res["clean"], f"Expected {fname} to fail hygiene")
+                self.assertTrue(
+                    any(h.startswith(f"{expected_label}:{fname}") for h in res["hits"]),
+                    f"Expected {expected_label}:{fname} in {res['hits']}",
+                )
+                # Disabling private IP scanning allows the same file to pass secret-only checks.
+                res_no_ip = scan_secret_hygiene(ws, check_private_ips=False)
+                self.assertTrue(res_no_ip["clean"], f"Unexpected hits with check_private_ips=False: {res_no_ip['hits']}")
+                fp.unlink()
+
+    def test_secret_hygiene_blocks_extended_tokens_and_skips_binaries(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ws = pathlib.Path(td)
+            # Write a binary PNG header + payload; must be skipped cleanly.
+            (ws / "preview.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"".join((b"ghp_", b"A" * 30)))
+            self.assertTrue(scan_secret_hygiene(ws)["clean"])
+
+            token_cases = [
+                ("ghpat.env", "".join(("github_", "pat_")) + "A" * 24, "github_token"),
+                ("ant.env", "".join(("sk-", "ant-")) + "B" * 24, "anthropic_key"),
+                ("slack.env", "".join(("xo", "xb-")) + "1234567890-abcdefghij", "slack_token"),
+                ("gcp.env", "".join(("AI", "za")) + "C" * 35, "google_api_key"),
+                ("key.pem", "".join(("-----BEGIN ", "OPENSSH PRIVATE KEY-----\nabc\n")), "private_key"),
+            ]
+            for fname, secret_val, expected_label in token_cases:
+                fp = ws / fname
+                fp.write_text(secret_val + "\n", encoding="utf-8")
+                res = scan_secret_hygiene(ws)
+                self.assertFalse(res["clean"], f"Expected {fname} to be blocked")
+                self.assertTrue(
+                    any(h.startswith(f"{expected_label}:{fname}") for h in res["hits"]),
+                    f"Expected {expected_label}:{fname} in {res['hits']}",
+                )
+                fp.unlink()
+
+    def test_layer1_verify_cmd_handles_missing_binary_and_timeout_gracefully(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ws = pathlib.Path(td)
+            (ws / "ok.txt").write_text("clean workspace\n", encoding="utf-8")
+
+            missing = run_layer1_checks(ws, verify_cmd=["nonexistent_binary_darkbox_999"])
+            self.assertFalse(missing["pass"])
+            self.assertEqual(missing["score"], 50)
+            self.assertTrue(missing["checks"]["secret_hygiene_clean"])
+            self.assertFalse(missing["checks"]["verify_cmd_pass"])
+            self.assertIn("exec_error", missing["verify_tail"])
+
+            timed_out = run_layer1_checks(
+                ws,
+                verify_cmd=[sys.executable, "-c", "import time; time.sleep(3)"],
+                timeout_sec=1,
+            )
+            self.assertFalse(timed_out["pass"])
+            self.assertEqual(timed_out["score"], 50)
+            self.assertFalse(timed_out["checks"]["verify_cmd_pass"])
+            self.assertIn("timeout>1s", timed_out["verify_tail"])
+
+    def test_hybrid_judge_includes_capability_map_in_zone2_prompt(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws, ops = root / "ws", root / "ops"
+            ws.mkdir()
+            (ws / "BOARD.md").write_text("# Board\n## [Round 001]\nShipped demo.\n", encoding="utf-8")
+            (ws / "CAPABILITY_MAP.md").write_text(
+                "# Capability Map\n| Tool | Status |\n|---|---|\n| `playwright-browser` | **ONLINE** |\n",
+                encoding="utf-8",
+            )
+            captured_prompts: list[str] = []
+
+            def fake_exec(spec: AgentSpec, prompt: str, cwd: pathlib.Path, **kwargs):
+                captured_prompts.append(prompt)
+                payload = json.dumps({
+                    "pass": True,
+                    "score": 91,
+                    "blockers": [],
+                    "strengths": ["verified capabilities"],
+                    "summary": "clean build",
+                })
+                return ExecResult(ok=True, rc=0, stdout=payload, stderr="", elapsed_sec=0.05, rate_limited=False, cmd=[])
+
+            judges = [
+                AgentSpec("Judge-Codex", "codex", str(root / "jc"), model="gpt-6.3-astra"),
+                AgentSpec("Judge-Grok", "grok", str(root / "jg"), model="grok-4.7"),
+            ]
+            res = run_hybrid_judge(ws, ops, judges, pass_threshold=85, mode="council", executor=fake_exec)
+            self.assertTrue(res["final_pass"])
+            self.assertEqual(len(captured_prompts), 2)
+            for p in captured_prompts:
+                self.assertIn("CAPABILITY MAP EXCERPT:", p)
+                self.assertIn("playwright-browser", p)
+            self.assertEqual(len(list((ops / "verdicts").glob("*.json"))), 1)
+
+    def test_repository_itself_passes_zero_leak_hygiene(self) -> None:
+        hyg = scan_secret_hygiene(REPO_ROOT, check_private_ips=True)
+        self.assertTrue(hyg["clean"], f"Repository failed secret/LAN-IP hygiene scan: {hyg['hits']}")
+
+        # Also check for personal email leaks across tracked/workspace text files in REPO_ROOT.
+        email_hits: list[str] = []
+        for fp in REPO_ROOT.rglob("*"):
+            if not fp.is_file() or any(part in {".git", "__pycache__", ".pytest_cache", "node_modules"} for part in fp.parts):
+                continue
+            if fp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".pyc"}:
+                continue
+            try:
+                txt = fp.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for m in EMAIL_RE.findall(txt):
+                domain = m.rsplit("@", 1)[-1].lower()
+                if not any(domain == safe or domain.endswith("." + safe) for safe in SAFE_EMAIL_DOMAINS):
+                    email_hits.append(f"{fp.relative_to(REPO_ROOT).as_posix()}:{m}")
+        self.assertEqual(email_hits, [], f"Potential personal email leak(s) found: {email_hits}")
+
+    def test_public_ship_comms_hygiene_and_embedded_hud_assets(self) -> None:
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        playbook = (REPO_ROOT / "AI_BOOTSTRAP_PLAYBOOK.md").read_text(encoding="utf-8")
+
+        # 1. Informal "Custom Toys" phrasing must not appear in public docs or package sources.
+        for fp in (
+            REPO_ROOT / "README.md",
+            REPO_ROOT / "AI_BOOTSTRAP_PLAYBOOK.md",
+            REPO_ROOT / "PROJECT_BRAIN.md",
+            REPO_ROOT / "foundry.example.toml",
+            *(REPO_ROOT / "packs").glob("*.toml"),
+            *(REPO_ROOT / "darkbox_foundry").glob("*.py"),
+        ):
+            if not fp.is_file():
+                continue
+            txt = fp.read_text(encoding="utf-8", errors="ignore").lower()
+            self.assertNotIn("custom toys", txt, f"Informal 'custom toys' found in {fp.relative_to(REPO_ROOT)}")
+
+        # 2. Both README and Playbook must disclose BYOS vendor ToS / rate limits and explain Shared Arsenal.
+        for label, doc in (("README.md", readme), ("AI_BOOTSTRAP_PLAYBOOK.md", playbook)):
+            low = doc.lower()
+            self.assertIn("terms of service", low, f"{label} missing vendor Terms of Service responsibility note")
+            self.assertIn("rate limits", low, f"{label} missing vendor rate limits responsibility note")
+            self.assertIn("shared arsenal", low, f"{label} missing Shared Arsenal explanation for $EVO_ARSENAL")
+
+        # 3. Embedded HUD screenshots referenced in README must exist and be valid PNGs.
+        img_refs = re.findall(r"\((docs/assets/[^)]+\.png)\)", readme)
+        self.assertGreaterEqual(len(img_refs), 2, f"Expected desktop + mobile HUD PNG refs in README, got: {img_refs}")
+        for rel in img_refs:
+            asset = REPO_ROOT / rel
+            self.assertTrue(asset.is_file(), f"README references missing screenshot asset: {rel}")
+            header = asset.read_bytes()[:8]
+            self.assertEqual(header, b"\x89PNG\r\n\x1a\n", f"Asset {rel} is not a valid PNG file")
+
+
+if __name__ == "__main__":
+    unittest.main()
