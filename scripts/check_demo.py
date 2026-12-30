@@ -114,13 +114,22 @@ def check(browser, base, out, device, width, height):
         loc("#toolForm summary").click()
         expect(loc("#toolForm details")).to_contain_text("Thiết bị")
         loc("#toolForm summary").click()
+        loc("#toolForm [name=name]").fill("   ")
+        loc("#toolForm button.primary").click()
+        expect(loc("#toolError")).to_have_text("Nhập tên ngắn gọn cho công cụ.")
+        report["probe_validation_vi"] = loc("#toolError").inner_text()
         loc("#toolModal [data-close]").click()
+        loc("#newBtn").click()
+        loc("#title").fill("   ")
+        loc("#projectForm button.primary").click()
+        expect(loc("#projectError")).to_have_text("Nhập tên dự án.")
+        loc("#cancelBtn").click()
         loc("#mcpBtn").click()
         expect(loc("#copyConfig")).to_have_text("Sao chép cấu hình MCP")
         loc("#remoteMode").click()
         expect(loc("#mcpToken")).to_have_attribute("placeholder", "Dán mã")
         loc("#mcpModal [data-close]").click()
-        report["vi_dialogs"] = ["accounts", "tools", "mcp"]
+        report["vi_dialogs"] = ["accounts", "tools", "project", "mcp"]
         click("EN", "settings/language")
         expect(loc("#boardPane .round-title").first).to_contain_text("Gate verdict")
         expect(loc("#pilot h2")).to_have_text("Command Advisor")
@@ -168,6 +177,11 @@ def check(browser, base, out, device, width, height):
         click("Attach tool", "tools/add")
         expect(loc("#toolsBox")).to_contain_text("BrowserProbe")
         click("Refresh Capabilities", "capabilities/refresh")
+        remove = loc("[data-remove=BrowserProbe]")
+        remove.focus()
+        page.evaluate("refresh()")
+        expect(remove).to_be_focused()
+        report["tool_focus_after_refresh"] = True
         page.once("dialog", lambda dialog: dialog.accept())
         with page.expect_response(lambda r: r.url.endswith("/api/tools/remove")) as removed:
             loc("[data-remove=BrowserProbe]").click()
@@ -389,11 +403,32 @@ def check_live(browser, host, out):
             expect(page.locator("#councilBox")).to_contain_text("No review yet")
             page.locator("#humanInput").click()
             page.keyboard.type("Check both peers", delay=20)
+            hold = ws / ".hold-build"
+            hold.touch()
             with page.expect_response(lambda r: r.url.endswith("/api/inject") and
                                       r.request.method == "POST") as post:
                 page.get_by_role("button", name="Send & Run", exact=True).click()
             if not post.value.ok or not post.value.json()["engine_started"]:
                 raise RuntimeError("Run did not start")
+            motion = {}
+            try:
+                expect(page.locator(".running #pipeline .active")).to_be_visible(timeout=10000)
+                for width, height in ((390, 844), (1440, 900)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    for mode in ("reduce", "no-preference"):
+                        page.emulate_media(reduced_motion=mode)
+                        state = page.evaluate("""() => {
+                          const name = selector =>
+                            getComputedStyle(document.querySelector(selector), '::before').animationName;
+                          return [name('#pipeline .active'), name('#statusPill'),
+                                  document.documentElement.scrollWidth - innerWidth];
+                        }""")
+                        motion[f"{width}-{mode}"] = state
+                        expected = ["none", "none", 0] if mode == "reduce" else ["flow", "live", 0]
+                        if state != expected:
+                            raise RuntimeError(motion)
+            finally:
+                hold.unlink(missing_ok=True)
             expect(page.locator("#councilBox")).to_contain_text("Verified both peer files", timeout=30000)
             expect(page.locator("#councilPill")).to_have_text("PASS")
             expect(page.locator("#slotState")).to_contain_text("Alpha · Slot 2/2 · 1 failover")
@@ -408,7 +443,7 @@ def check_live(browser, host, out):
             for text in ("Check both peers", "Alpha completed", "Beta completed", "HOST GATE VERDICT"):
                 if text not in (ws / "BOARD.md").read_text():
                     raise RuntimeError(text)
-            report = {"url": url, "server": response.server_addr(), "http": post.value.status,
+            report = {"motion": motion, "url": url, "server": response.server_addr(), "http": post.value.status,
                       "preview": preview_url, "preview_text": "Alpha + Beta",
                       "slots": page.locator("#slotState").inner_text(),
                       "board": page.locator("#boardPane").inner_text(),

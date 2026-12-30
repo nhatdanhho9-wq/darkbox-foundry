@@ -535,6 +535,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  <h2>New project</h2><p class="sub">Your current workspace will be archived. Switch back at any time.</p>
  <label for="title">Project name</label><input id="title" required maxlength="96" autofocus>
  <label for="goal">Initial goal (optional, starts a run)</label><textarea id="goal" rows="4"></textarea>
+ <p class="bad" id="projectError" role="alert"></p>
  <div class="flex"><button type="button" id="cancelBtn">Cancel</button><button class="primary">Create project</button></div>
 </form></dialog>
 <dialog id="fileModal"><div class="spread"><h2 id="modalTitle">File</h2><button id="closeBtn">Close</button></div><pre id="modalContent"></pre></dialog>
@@ -708,6 +709,7 @@ $('plan').onclick=async()=>{
   }
   $('plan').disabled=false;
 };
+let lastToolMarkup;
 function render(d){
   const status=d.live_status||{phase:'IDLE',builders:[],judges:[]};
   if(latest.runs?.active_workspace.title!==d.runs.active_workspace.title){
@@ -792,9 +794,14 @@ function render(d){
   $('quickTools').className=caps.tools_online===tools.length?'good':'warn';
   $('toolStat').textContent='Declared tools · '+count;
   $('chainStat').textContent=`${chains.length} toolchains found on the host PATH`;
-  $('toolsBox').innerHTML=tools.map(t=>
+  // Probe latencies change on refresh. Keep focused controls when the visible list is unchanged.
+  const toolMarkup=tools.map(t=>
     `<div class="tool"><div><b>${esc(t.name)}</b><p>${esc(t.description||t.kind)}</p></div>
     <span class="status ${t.status==='online'?'':'warn'}">${esc(t.status)}</span><button class="acc-mini" data-remove="${esc(t.name)}">Remove</button></div>`).join('')||'<small>No custom tools configured.</small>';
+  if(toolMarkup!==lastToolMarkup){
+    $('toolsBox').innerHTML=toolMarkup;
+    lastToolMarkup=toolMarkup;
+  }
   $('chainBox').innerHTML=chains.map(c=>`<span class="chip">${esc(c.name)}</span>`).join('');
   $('rosterBox').innerHTML=['builders','judges'].map((k,i)=>
     `<div><b>${i?'Judges':'Builders'} (${d[k].length})</b>`+d[k].map(a=>`<p>${esc(a.id)} <small>${esc(a.model||a.adapter)}</small></p>`).join('')+'</div>').join('');
@@ -846,6 +853,7 @@ async function post(path,data={}){
       showAccBanner(e.message,'warn');
       $('accountsBanner').scrollIntoView({block:'nearest'});
     }else if($('toolModal').open)$('toolError').textContent=e.message;
+    else if($('projectModal').open)$('projectError').textContent=e.message;
     else tell(e.message);
   }
 }
@@ -882,13 +890,20 @@ $('historyBtn').onclick=()=>{
   board(latest.board_md||'');
   if(!expanded)$('historyBtn').scrollIntoView({block:'nearest'});
 };
-$('newBtn').onclick=()=>$('projectModal').showModal();
+$('newBtn').onclick=()=>{
+  $('projectError').textContent='';
+  $('projectModal').showModal();
+};
 $('cancelBtn').onclick=()=>$('projectModal').close();
 $('closeBtn').onclick=()=>$('fileModal').close();
 $('projectForm').onsubmit=async e=>{
   e.preventDefault();
   const title=$('title').value.trim(), goal=$('goal').value.trim();
-  if(!title)return;
+  if(!title){
+    $('projectError').textContent='Enter a project name.';
+    $('title').focus();
+    return;
+  }
   if(await post('new-project',{title,goal,auto_run:!!goal,extra_rounds:3})){
     $('projectModal').close();
     $('projectForm').reset();
@@ -1279,6 +1294,11 @@ $('toolForm').onsubmit=async event=>{
   event.preventDefault();
   const form=event.target;
   const tool=Object.fromEntries(new FormData(form));
+  if(!tool.name.trim()){
+    $('toolError').textContent='Enter a short tool name.';
+    form.elements.namedItem('name').focus();
+    return;
+  }
   const environment={};
   for(const key of ['extra_ports','extra_mounts','extra_hosts','extra_devices']){
     if(tool[key].trim())environment[key]=tool[key].split('\n').map(x=>x.trim()).filter(Boolean);
@@ -1362,6 +1382,21 @@ $('en').onclick=()=>post('/api/settings/language',{ui_language:'en',report_langu
 $('vi').onclick=()=>post('/api/settings/language',{ui_language:'vi',report_language:'vi'});
 $('reports').onchange=()=>post('/api/settings/language',{ui_language:document.documentElement.lang,report_language:$('reports').value});
 const vi={
+ 'Enter a project name.':'Nhập tên dự án.',
+ 'Enter a short tool name.':'Nhập tên ngắn gọn cho công cụ.',
+ 'Use a version probe such as python3 --version, adb devices, or an HTTP endpoint.':'Hãy dùng lệnh kiểm tra như python3 --version, adb devices hoặc nhập địa chỉ HTTP.',
+ 'Supply an endpoint without credentials, query or fragment.':'Nhập địa chỉ không chứa thông tin đăng nhập, chuỗi truy vấn hoặc phần sau dấu #.',
+ 'Remove inherited tools in their source pack.':'Hãy gỡ công cụ trong gói cấu hình gốc.',
+ 'Unable to save settings or capability map.':'Không lưu được cấu hình hoặc bản đồ khả năng.',
+ 'Wait for the current run to finish.':'Vui lòng chờ lượt chạy hiện tại kết thúc.',
+ 'Wait for the current run to finish before changing tools.':'Chờ lượt chạy hiện tại kết thúc rồi thay đổi công cụ.',
+ 'Wait for the current run to finish before changing roles.':'Chờ lượt chạy hiện tại kết thúc rồi đổi vai trò.',
+ 'Mounts cannot include private factory directories.':'Không được gắn thư mục riêng của hệ thống.',
+ 'Only read-only project subdirectories can be mounted.':'Chỉ được gắn thư mục con của dự án ở chế độ chỉ đọc.',
+ 'Command Advisor CLI failed in host mode. Check the CLI login, binary on PATH, and network.':'Không chạy được CLI của cố vấn trên máy chủ. Kiểm tra đăng nhập, chương trình trong PATH và kết nối mạng.',
+ 'Check the Docker image, CLI login and network.':'Kiểm tra ảnh Docker, đăng nhập CLI và kết nối mạng.',
+ 'Assign a Command Advisor in Accounts & Roles or connect an AI via MCP.':'Chọn cố vấn trong Tài khoản & Vai trò hoặc kết nối AI qua MCP.',
+ 'Enter 1 to 3000 characters.':'Nhập từ 1 đến 3000 ký tự.',
  'HUD is up. Demo preview does not use host CLI logins.':'Bảng điều khiển đang hoạt động. Bản mô phỏng không dùng tài khoản CLI trên máy chủ.',
  'The foundry loop is idle. This is not an account login.':'Hệ thống đang nghỉ. Trạng thái này không cho biết bạn đã đăng nhập hay chưa.',
  '⚠ OpenCode lacks a native read-only CLI flag and is disabled for Host Zone 2 Judges (switch judge_backend to docker or pick another vendor).':'⚠ OpenCode không hỗ trợ chế độ chỉ đọc nên không thể làm giám khảo vùng 2 trên máy chủ. Hãy đặt judge_backend thành docker hoặc chọn nhà cung cấp khác.',
@@ -1433,6 +1468,9 @@ const vi={
 function tr(s){
   if(document.documentElement.lang!=='vi')return s;
   return vi[s]??s.replace(/^Manage all 5 CLIs \((.+) builders · (.+) judges\) without hand-editing foundry.toml\.$/,'Quản lý 5 CLI (xây dựng trên $1 · đánh giá trên $2) mà không cần sửa tay foundry.toml.')
+    .replace(/^Unsupported (extra_\w+)\. Configure trusted exceptions in foundry\.toml\.$/,'Không hỗ trợ giá trị $1 này. Cấu hình ngoại lệ đáng tin cậy trong foundry.toml.')
+    .replace(/^Invalid (kind|description|usage_hint|endpoint|check_cmd)\.$/,'Trường $1 không hợp lệ.')
+    .replace(/^DarkBox Foundry requires at least (\d+) CLI slots .*?\(found (\d+)\).*$/,'Cần ít nhất $1 tài khoản CLI cho nhóm xây dựng, hiện có $2. Mở Tài khoản & Vai trò để thêm thành viên hoặc chạy foundry demo để xem thử.')
     .replace(/^HUD is up\. (\d+\/\d+) roster roles are logged in and ready to run\.$/,'Đã đăng nhập $1 vai trò. Sẵn sàng chạy.')
     .replace(/^HUD is up\. (\d+\/\d+) roster roles are logged in\. Sign in under Accounts & Roles before starting a round\.$/,'Đã đăng nhập $1 vai trò. Mở Tài khoản & Vai trò để đăng nhập trước khi chạy.')
     .replace(/^Gate verdict\b/,'Kết quả kiểm tra').replace(/^(Kết quả kiểm tra — )?Round (\d+)/,'$1Vòng $2').replace(/^Operator note\b/,'Ghi chú của người điều hành')

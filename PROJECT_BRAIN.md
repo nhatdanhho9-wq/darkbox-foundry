@@ -2,6 +2,8 @@
 
 ## Current release
 
+Round 011 adds inline project and tool validation in English and Vietnamese. Refreshing an unchanged tool list preserves keyboard focus. Run `scripts/check_demo.py` with `--live-host 127.0.0.1` to measure the active pipeline and status indicators at both viewport sizes. The two-peer fixture waits briefly for Chromium to finish measuring motion before the builders continue.
+
 Round 009 adds a shared 12-tool MCP dispatcher for local stdio and HTTP. Non-loopback HTTP requires a Bearer token. Local operators can copy client configuration from Connect AI (MCP). Network callers can request approved probes and constrained environment changes. Review other commands in the local configuration before restarting. See [the security model](docs/SECURITY_MODEL.md).
 
 The carbon and copper HUD has an animated four-stage rail with reduced-motion support, a separate Action Needed strip, Command Advisor onboarding and a device panel. EN and VI switch the display and default report language together. Use AI reports to override the report language. The English and Vietnamese guides document the Commander, peer builders and independent Council workflow. The two languages share the same underlying board, project files and verdicts. Round 010 localizes board headings, account warnings and accessible control names while preserving message text and tool names. The MCP copy button waits for local token retrieval. Chromium verifies a ping using the copied connection on both desktop and mobile.

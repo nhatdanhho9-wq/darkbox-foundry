@@ -24,6 +24,13 @@ import os
 if os.environ['HOME'].endswith('limited'):
     sys.exit('insufficient_quota')
 assert 'Check both peers' in prompt
+# Browser checks can hold the build stage while measuring live indicators.
+import time
+deadline = time.monotonic() + 20
+while pathlib.Path('.hold-build').exists():
+    if time.monotonic() >= deadline:
+        raise TimeoutError('Browser did not release the builders')
+    time.sleep(0.05)
 pathlib.Path(name + '.txt').write_text(name)
 print(name + ' completed its file.')
 """

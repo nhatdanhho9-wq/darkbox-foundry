@@ -1,5 +1,13 @@
 # DarkBox Foundry 0.4.2 verification
 
+## Round 011 · Live pipeline and keyboard checks
+
+Chromium measured the active stage and status light during a two-peer build. At 1440×900 and 390×844 the computed animation names were `flow` and `live`. Both changed to `none` with reduced motion enabled. All four measurements showed zero horizontal overflow. The fixture completed with a 97.2/100 verdict and served the output of both peers. This fixture uses a local test reviewer. The independent host gate last reported 90/100 in round 010 with no council votes.
+
+At each width the Vietnamese project and tool dialogs rejected whitespace-only names in place. The Remove button retained focus through a live refresh. Both copied MCP configurations passed the HTTP ping. There were no console errors, clipped controls or history overlap. A separate live Accounts test saved four distinct profile paths, reloaded the HUD and checked the roles in TOML. The 26 PNG filenames in both screenshot directories match by SHA-256 and represent 20 distinct captures.
+
+Python compilation succeeded and 197 Linux tests passed in 54.130 seconds with no skips. The stdio transcript contains 12 tools and a 25,667-byte PNG. The first three non-loopback HTTP requests returned 401, 401 and 200 for absent, incorrect and valid credentials. The lab stores the transcript at `/workspace/evidence/r009_v042_mcp_e2e.json` and the browser reports, role checks and hash manifest in `/workspace/evidence/r011-agent05/verified/`.
+
 ## Round 010 · Bilingual dialogs and MCP clipboard verification
 
 Chromium 161 opened the Accounts, Attach Tool and Connect AI dialogs in Vietnamese on both 1440×900 and 390×844 viewports. Removing two builders raised the translated warning. Restoring a second builder cleared it. Switching to English restored board headings and preserved the original messages.
