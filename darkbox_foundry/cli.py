@@ -190,8 +190,11 @@ def _up(args: argparse.Namespace) -> int:
             recipe = pathlib.Path(sysconfig.get_path("data")) / "share" / "darkbox-foundry" / recipe.name
         # Build from stdin. The recipe has no COPY directives and needs no user files.
         try:
-            subprocess.run(["docker", "build", "-t", DEFAULT_DOCKER_IMAGE, "-"],
-                           input=recipe.read_bytes(), check=True)
+            subprocess.run(
+                ["docker", "build", "--build-arg", "NODE_MAJOR=22",
+                 "--build-arg", "INSTALL_CLIS=codex claude",
+                 "-t", DEFAULT_DOCKER_IMAGE, "-"],
+                input=recipe.read_bytes(), check=True)
         except (OSError, subprocess.CalledProcessError):
             print("Sandbox build failed. Check Docker before using the Docker backend.", file=sys.stderr)
     if not config.exists():

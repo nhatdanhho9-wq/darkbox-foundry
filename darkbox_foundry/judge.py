@@ -633,24 +633,21 @@ def run_hybrid_judge(
     def _run_one(spec: AgentSpec) -> Dict[str, Any]:
         adapter_low = spec.adapter.strip().lower()
         enclave = judge_backend == "docker"
-        if not enclave and adapter_low in UNSAFE_ZONE2_ADAPTERS:
-            pipeline.agent(spec, "judges", "blocked")
-            msg = f"UNSAFE_ZONE2_JUDGE_ADAPTER:{adapter_low} has no verified native read-only CLI flag"
+
+        def unavailable(reason: str, rc: int, elapsed: float, vision: bool = False,
+                        state: str = "failed") -> Dict[str, Any]:
+            # Keep CLI output and local paths out of the HUD and shared board.
+            pipeline.agent(spec, "judges", state, vision)
             return {
-                "judge": spec.id,
-                "adapter": spec.adapter,
-                "model": spec.model,
-                "ok": False,
-                "rc": -2,
-                "elapsed_sec": 0.0,
-                "verdict": {
-                    "pass": False,
-                    "score": 0,
-                    "blockers": [msg],
-                    "strengths": [],
-                    "summary": msg,
-                },
+                "judge": spec.id, "adapter": spec.adapter, "model": spec.model,
+                "ok": False, "rc": rc, **spec.slots(), "elapsed_sec": elapsed,
+                "verdict": {"pass": False, "score": 0, "blockers": [reason],
+                            "strengths": [], "summary": reason},
             }
+
+        if not enclave and adapter_low in UNSAFE_ZONE2_ADAPTERS:
+            msg = f"UNSAFE_ZONE2_JUDGE_ADAPTER:{adapter_low} has no verified native read-only CLI flag"
+            return unavailable(msg, -2, 0.0, state="blocked")
         focus = spec.focus or "adversarial code, security, and product quality audit"
         cap_section = f"CAPABILITY MAP EXCERPT:\n{cap_map_excerpt}\n\n" if cap_map_excerpt else ""
         files_section = (
@@ -673,17 +670,26 @@ def run_hybrid_judge(
             imgs = ["/workspace/" + pathlib.Path(i).relative_to(workspace_dir).as_posix() for i in imgs]
             if executor is run_agent_local:
                 extra.update(judge_backend="docker", docker_image=docker_image, docker_network=docker_network)
-        res = run_with_failover(executor, spec, prompt, workspace_dir if enclave else ops_room_dir,
-                                on_slot=lambda s: pipeline.agent(s, "judges", vision=bool(imgs)),
-                                read_only=True, images=imgs, arsenal_dir=arsenal_dir, timeout_sec=240, **extra)
+        started = time.monotonic()
+        try:
+            res = run_with_failover(executor, spec, prompt, workspace_dir if enclave else ops_room_dir,
+                                    on_slot=lambda s: pipeline.agent(s, "judges", vision=bool(imgs)),
+                                    read_only=True, images=imgs, arsenal_dir=arsenal_dir, timeout_sec=240, **extra)
+        except OSError as exc:
+            return unavailable(f"JUDGE_LAUNCH_FAILED:{type(exc).__name__}", -1,
+                               round(time.monotonic() - started, 2), bool(imgs))
+        if not res.ok or res.rc != 0:
+            reason = "JUDGE_RATE_LIMITED" if res.rate_limited else f"JUDGE_EXIT:{res.rc}"
+            return unavailable(reason, res.rc, res.elapsed_sec, bool(imgs))
         verdict = parse_judge_json(res.stdout)
-        parsed_ok = "UNPARSEABLE_JUDGE_JSON" not in verdict.get("blockers", [])
-        pipeline.agent(spec, "judges", "done" if res.ok and parsed_ok else "failed", bool(imgs))
+        if "UNPARSEABLE_JUDGE_JSON" in verdict["blockers"]:
+            return unavailable("UNPARSEABLE_JUDGE_JSON", res.rc, res.elapsed_sec, bool(imgs))
+        pipeline.agent(spec, "judges", "done", bool(imgs))
         return {
             "judge": spec.id,
             "adapter": spec.adapter,
             "model": spec.model,
-            "ok": bool(res.ok and parsed_ok),
+            "ok": True,
             "rc": res.rc,
             **spec.slots(),
             "elapsed_sec": res.elapsed_sec,
@@ -713,7 +719,7 @@ def run_hybrid_judge(
         f"[{r['judge']}] {str(b).strip()}"
         for r in judge_results
         for b in ((r.get("verdict") or {}).get("blockers") or [])
-        if str(b).strip() and (r["ok"] or str(b).startswith("UNSAFE_ZONE2_JUDGE_ADAPTER:"))
+        if str(b).strip()
     ]
     if not workspace_untouched:
         blockers.insert(

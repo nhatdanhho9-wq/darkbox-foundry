@@ -27,37 +27,39 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       bash ca-certificates curl git gnupg jq ripgrep \
       python3 python3-pip python3-venv \
       build-essential pkg-config \
-    && curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o /tmp/nodesource.sh && bash /tmp/nodesource.sh && rm /tmp/nodesource.sh \
+    && curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR:-22}.x" -o /tmp/nodesource.sh && bash /tmp/nodesource.sh && rm -f /tmp/nodesource.sh \
     && apt-get install -y --no-install-recommends nodejs \
-    && test "$(node -p 'process.versions.node.split(".")[0]')" = "${NODE_MAJOR}" \
+    && test "$(node -p 'process.versions.node.split(".")[0]')" = "${NODE_MAJOR:-22}" \
     && rm -rf /var/lib/apt/lists/*
 
 # Install selectable vendor AI CLIs into /usr/local/bin so `--backend docker` never hits
 # `executable file not found in $PATH`. (For standalone vendor CLIs such as `grok` or `agy`,
 # mount their binary into `/arsenal/bin` or layer your vendor installer on top of this image.)
+# Every substitution uses a :- default. envsubst deletes a bare reference when the
+# variable is unset, which would request the empty NodeSource setup URL (HTTP 404).
 RUN set -eux; \
-    raw="$(echo "${INSTALL_CLIS}" | tr ',' ' ')"; \
+    raw="$(echo "${INSTALL_CLIS:-codex claude}" | tr ',' ' ')"; \
     pkgs=""; \
     bins=""; \
-    for item in ${raw}; do \
-      case "${item}" in \
+    for item in ${raw:-}; do \
+      case "${item:-}" in \
         none|"") ;; \
-        codex)    pkgs="${pkgs} @openai/codex"; bins="${bins} codex" ;; \
-        claude)   pkgs="${pkgs} @anthropic-ai/claude-code"; bins="${bins} claude" ;; \
-        opencode) pkgs="${pkgs} opencode-ai"; bins="${bins} opencode" ;; \
-        all)      pkgs="${pkgs} @openai/codex @anthropic-ai/claude-code opencode-ai"; bins="${bins} codex claude opencode" ;; \
-        *) echo "Unsupported INSTALL_CLIS entry: ${item} (expected: codex|claude|opencode|all|none)" >&2; exit 1 ;; \
+        codex)    pkgs="${pkgs:-} @openai/codex"; bins="${bins:-} codex" ;; \
+        claude)   pkgs="${pkgs:-} @anthropic-ai/claude-code"; bins="${bins:-} claude" ;; \
+        opencode) pkgs="${pkgs:-} opencode-ai"; bins="${bins:-} opencode" ;; \
+        all)      pkgs="${pkgs:-} @openai/codex @anthropic-ai/claude-code opencode-ai"; bins="${bins:-} codex claude opencode" ;; \
+        *) echo "Unsupported INSTALL_CLIS entry: ${item:-} (expected: codex|claude|opencode|all|none)" >&2; exit 1 ;; \
       esac; \
     done; \
-    if [ -n "${EXTRA_NPM_PACKAGES}" ]; then \
-      pkgs="${pkgs} ${EXTRA_NPM_PACKAGES}"; \
+    if [ -n "${EXTRA_NPM_PACKAGES:-}" ]; then \
+      pkgs="${pkgs:-} ${EXTRA_NPM_PACKAGES:-}"; \
     fi; \
-    if [ -n "${pkgs}" ]; then \
-      npm install -g --no-audit --no-fund ${pkgs}; \
+    if [ -n "${pkgs:-}" ]; then \
+      npm install -g --no-audit --no-fund ${pkgs:-}; \
       npm cache clean --force; \
     fi; \
-    for b in ${bins}; do \
-      command -v "${b}"; \
+    for b in ${bins:-}; do \
+      command -v "${b:-}"; \
     done
 
 # Non-root workspace user so build agents never run as container root

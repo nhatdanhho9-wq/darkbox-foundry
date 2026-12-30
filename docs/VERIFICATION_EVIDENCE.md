@@ -2,7 +2,7 @@
 
 ## Linux release checks
 
-**117/117 tests OK (~42s, 0 skipped).** The full run used Python 3.12 and the local Docker Engine after a no-cache build of the default sandbox. The browser client uses Playwright separately from the standard-library runtime.
+**118/118 tests OK (~40s, 0 skipped).** The full run used Python 3.12 and the local Docker Engine after a no-cache build of the default sandbox. The browser client uses Playwright separately from the standard-library runtime.
 
 ```bash
 python3 -m py_compile darkbox_foundry/*.py tests/*.py scripts/*.py
@@ -14,6 +14,15 @@ of `install.sh` ran with `--repo file:///upstream --no-launch` against a read-on
 Git snapshot. It installed Git 2.43.0 and Python 3.12.3, cloned the repository,
 created `foundry.toml`, ran init, skill sync and capabilities, and printed the
 headless tunnel and device login instructions. The test stopped before serving.
+
+A fresh Python 3.12 virtual environment installed the editable package with
+`python -m pip install -e .` and ran `foundry --help`. Disabling build isolation
+in that environment failed because setuptools was absent.
+
+The unavailable-judge test starts two Python subprocesses and requests a third
+executable that does not exist. The persisted verdict records malformed output,
+exit code 7 and a launch error, with zero valid votes. This checks diagnostics
+only. Independent release approval requires the external Council.
 
 ## Clean sandbox build
 

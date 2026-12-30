@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import pathlib
+import re
 import sys
 import tempfile
 import tomllib
@@ -255,9 +256,13 @@ class TestDoctorAndCliV03(unittest.TestCase):
     def test_dockerfile_sandbox_supports_selectable_install_clis(self) -> None:
         df = (REPO_ROOT / "Dockerfile.sandbox").read_text(encoding="utf-8")
         self.assertIn("ARG INSTALL_CLIS=", df)
+        self.assertIn("DarkBox Foundry v0.4.0", df)
         self.assertIn('ARG NODE_MAJOR="22"', df)
-        self.assertIn('https://deb.nodesource.com/setup_${NODE_MAJOR}.x', df)
+        self.assertIn("https://deb.nodesource.com/setup_${NODE_MAJOR:-22}.x", df)
+        self.assertNotIn("setup_${NODE_MAJOR}.x", df)
         self.assertNotIn("setup_.x", df)
+        bare = re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", df)
+        self.assertEqual(bare, [], f"envsubst would blank: {bare}")
         self.assertIn("@openai/codex", df)
         self.assertIn("@anthropic-ai/claude-code", df)
         self.assertIn("opencode-ai", df)

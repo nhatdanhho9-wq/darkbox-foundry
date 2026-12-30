@@ -52,7 +52,9 @@ python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080
 # writes foundry.toml if missing, runs init + sync-skills + capabilities, and opens the HUD
 # (falls back gracefully to interactive demo + login guide if < 2 authenticated CLI slots are ready)
 ./start.sh                    # or: start.bat on Windows
-# Optional editable install for the short `foundry` command (venv avoids PEP 668 errors on Ubuntu 24.04/Debian 12+):
+# Optional editable install for the short `foundry` command.
+# A venv avoids PEP 668 on Ubuntu 24.04 / Debian 12+. Keep build isolation
+# enabled so pip can install setuptools in a fresh Python 3.12 environment.
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e . && foundry up --host 127.0.0.1 --port 8787
@@ -288,7 +290,7 @@ bash -n install.sh start.sh && ./install.sh --check
 python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-proof" --live-host 127.0.0.1
 ```
 
-- **Linux + Docker release verification:** All `117/117` unit, Dual-Docker enclave, real loopback OpenSSH (`sshd`), live pipeline, Co-Pilot, installer, and HTTP tests pass with `0 skipped` (~42s); see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
+- **Linux + Docker release verification:** All `118/118` unit, Dual-Docker enclave, real loopback OpenSSH (`sshd`), live pipeline, Co-Pilot, installer, and HTTP tests pass with `0 skipped` (~40s); see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
 - **Browser acceptance (`scripts/check_demo.py`):** Exercises Desktop (`1440×900`) and Mobile (`390×844`) Chromium views (4-stage pipeline, 6 live agent cards, sample `pulse.png` gallery, `Open Live App` popup, interactive Co-Pilot + `Send Plan → Team Board`, `overflow=0`, `overlapPx=0`, green `#22C55E` Ready dot, `errors=[]`).
 - **Built-in Layer 1 Release Hygiene (`darkbox_foundry/judge.py`):** Blocks Zone 2 promotion on leaked private keys, cloud/vendor tokens, staged/obfuscated profile credentials, or RFC 1918 / RFC 6598 private LAN IP addresses.
 

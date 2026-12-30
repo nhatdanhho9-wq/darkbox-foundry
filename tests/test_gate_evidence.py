@@ -68,10 +68,39 @@ class GateEvidence(unittest.TestCase):
         turn = loop["rounds"][0]
         self.assertEqual([a["rc"] for a in turn["agents"]], [0, 3])
         self.assertFalse(turn["judge_pass"])
+        self.assertIn("Council skipped (layer1_failed)", (self.ws / "BOARD.md").read_text(encoding="utf-8"))
         saved = json.loads(next((self.ops / "verdicts").glob("*.json")).read_text())
         self.assertTrue(saved["layer1"]["checks"]["verify_cmd_pass"])
         self.assertFalse(saved["layer1"]["checks"]["builders_ready"])
         self.assertFalse(saved["final_pass"])
+
+    def test_unavailable_judges_leave_diagnostics_without_casting_votes(self):
+        judges = [
+            AgentSpec("Missing", "custom", str(self.root / "missing"),
+                      binary=str(self.root / "no-such-executable")),
+            AgentSpec("Malformed", "custom", str(self.root / "malformed"),
+                      binary=sys.executable, custom_args=["-c", "print('private raw output')"]),
+            AgentSpec("Failed", "custom", str(self.root / "failed"),
+                      binary=sys.executable, custom_args=["-c", "raise SystemExit(7)"]),
+        ]
+        result = run_hybrid_judge(self.ws, self.ops, judges, verify_cmd=[sys.executable, "-V"])
+        self.assertFalse(result["final_pass"])
+        layer = result["layer2"]
+        self.assertEqual((layer["pass_votes"], layer["judges_ok"], layer["judges_total"]), (0, 0, 3))
+        self.assertIn("[Missing] JUDGE_LAUNCH_FAILED:FileNotFoundError", layer["blockers"])
+        self.assertIn("[Malformed] UNPARSEABLE_JUDGE_JSON", layer["blockers"])
+        self.assertIn("[Failed] JUDGE_EXIT:7", layer["blockers"])
+        self.assertNotIn("private raw output", json.dumps(result))
+        saved = json.loads(next((self.ops / "verdicts").glob("*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(saved["layer2"], layer)
+
+        # One valid reply must survive another process failing to launch.
+        judges[1].custom_args = ["-c", """print('{"pass":true,"score":94}')"""]
+        partial = run_hybrid_judge(self.ws, self.ops, judges, verify_cmd=[sys.executable, "-V"])
+        self.assertFalse(partial["final_pass"])
+        votes = partial["layer2"]
+        self.assertEqual((votes["pass_votes"], votes["judges_ok"], votes["quorum_needed"]), (1, 1, 2))
+        self.assertEqual(votes["avg_score"], 94)
 
     def test_string_false_cannot_cast_a_yes_vote(self):
         self.assertFalse(parse_judge_json('{"pass":"false","score":100}')["pass"])

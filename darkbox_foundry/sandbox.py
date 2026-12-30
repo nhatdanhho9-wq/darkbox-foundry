@@ -237,7 +237,13 @@ def run_foundry_loop(
             f"PASS={judge_res['final_pass']} | Score={judge_res['final_score']}/100 | mode={jmode}\n"
             f"Layer1={json.dumps(judge_res['layer1']['checks'], ensure_ascii=False)}"
         )
-        blockers = (judge_res.get("layer2") or {}).get("blockers") or []
+        council = judge_res["layer2"]
+        if council.get("skipped"):
+            verdict_msg += f"\nCouncil skipped ({council['reason']})"
+        else:
+            verdict_msg += (f"\nCouncil: {council['judges_ok']}/{council['judges_total']} valid votes, "
+                            f"{council['pass_votes']} approved, {council['quorum_needed']} required")
+        blockers = council.get("blockers") or []
         if blockers:
             verdict_msg += "\nBlockers: " + " ; ".join(blockers[:5])
         inject_board_note(workspace_dir, f"HOST GATE VERDICT — Round {rnd:03d}", verdict_msg)

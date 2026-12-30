@@ -286,7 +286,7 @@ fi
 
 # 6. Install editable package into user/venv Python when pip is available (zero runtime deps)
 if [[ "$DRY_RUN" -eq 1 ]]; then
-  printf '[dry-run] %q -m pip install --no-build-isolation --no-deps -e %q (optional)\n' "${PY_BIN}" "${INSTALL_DIR}"
+  printf '[dry-run] %q -m pip install --no-deps -e %q (optional)\n' "${PY_BIN}" "${INSTALL_DIR}"
 else
   if "${PY_BIN}" -m pip --version >/dev/null 2>&1; then
     "${PY_BIN}" -m pip install --no-deps -e "${INSTALL_DIR}" >/dev/null 2>&1 || \

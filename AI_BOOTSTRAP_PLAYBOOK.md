@@ -10,7 +10,7 @@ Read AI_BOOTSTRAP_PLAYBOOK.md and execute Phases 0-6 on this machine.
 1. Run real commands and quote observed output at every phase.
 2. Pause ONLY for interactive OAuth login (`codex/claude/grok/agy login`), Docker daemon start, or GPU/USB permissions.
 3. Prefer `--backend docker` when Docker is available; fall back to `--backend local` only if Docker cannot run.
-4. Confirm `py_compile`, `unittest`, `doctor`, `capabilities`, and either `demo` or a 2-slot smoke run exit 0 (`python3 -m darkbox_foundry.cli ...`, or `foundry ...` after `pip install --no-build-isolation --no-deps -e .`).
+4. Confirm `py_compile`, `unittest`, `doctor`, `capabilities`, and either `demo` or a 2-slot smoke run exit 0 (`python3 -m darkbox_foundry.cli ...`, or `foundry ...` after `python3 -m venv .venv && . .venv/bin/activate && python -m pip install -e .`).
 ```
 
 ## Architecture Briefing & Honest Threat Model
@@ -92,8 +92,10 @@ DarkBox Foundry has **zero external Python dependencies**. You can run it direct
 # Option A: Zero-pip execution from repo root (works offline immediately)
 python3 -m darkbox_foundry.cli --version
 
-# Option B: Editable console script install (`foundry` on PATH)
-python3 -m pip install --no-build-isolation --no-deps -e .
+# Option B: Editable console script install inside a venv (`foundry` on PATH; avoids PEP 668 on Ubuntu 24.04/Debian 12+)
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
 foundry --version
 ```
 
