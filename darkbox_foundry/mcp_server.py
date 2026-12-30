@@ -293,7 +293,7 @@ class MCPServer:
                            "connected": v["connected"], "roles": roles,
                            "slots": [{"slot": i, "logged_in": s["authenticated"]}
                                      for i, s in enumerate(v["slots"], 1)]})
-        return {"vendors": result}
+        return {"vendors": result, **{k: state.get(k) for k in ("builders", "judges", "advisor")}}
 
     def mission(self, message):
         self.root.mkdir(parents=True, exist_ok=True)
@@ -404,8 +404,10 @@ class MCPServer:
             return {"isolation": live["isolation"], **self.accounts("check", {}),
                     **{k: health.get(k) for k in ("docker_daemon_running", "docker_image_built", "detected_slots")}}
         data = {k: live.get(k) for k in ("backend", "running", "paused", "preview_url", "capabilities",
-                                        "builders", "judges", "live_status", "account_gate", "worker_error",
+                                        "builders", "judges", "advisor_agent", "advisor_quota",
+                                        "live_status", "account_gate", "worker_error",
                                         "ui_language", "report_language")}
+        data["advisor"] = data["advisor_agent"]
         data["hud_url"] = "http://%s:%d/" % self.address()[:2]
         data["action_needed"] = live.get("action_needed", re.findall(r"ACTION_NEEDED:\s*(.+)", live["board_md"]))
         data["phase"] = live["live_status"].get("phase")

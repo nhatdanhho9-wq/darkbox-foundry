@@ -22,7 +22,7 @@ from .capabilities import parse_environment_config, parse_tool_specs
 from .doctor import seed_profiles_from_home, validate_cli_slots
 from .hud import HUD_HTML
 from .preview import Preview
-from . import accounts, advisor as advisor_api, live, settings
+from . import accounts, advisor as advisor_api, live, quota, settings
 from .mcp_server import PROTOCOL_VERSIONS
 from .sandbox import run_foundry_loop
 from .ssh_backend import SSHConfig
@@ -196,6 +196,17 @@ def create_hud_server(
         home_dir=home_dir,
     )
 
+    def role_telemetry(builders, judges, advisor):
+        def row(spec):
+            return dict(id=spec.id if spec else "Command Advisor",
+                        adapter=spec.adapter if spec else "", model=spec.model if spec else "",
+                        quota=quota.agent_quota(spec, demo=backend == "demo"),
+                        **(spec.slots() if spec else {}))
+
+        return dict(builders=[row(b) for b in builders],
+                    judges=[dict(row(j), focus=j.focus) for j in judges],
+                    advisor_agent=row(advisor))
+
     def state():
         with worker_lock:
             cur_builders = list(builders_list)
@@ -212,6 +223,8 @@ def create_hud_server(
             cur_pilot = pilot
         data["copilot"] = advisor_api.DEMO_LABEL if backend == "demo" else (cur_pilot.adapter if cur_pilot else "")
         data["advisor"] = cur_pilot.adapter if cur_pilot else ""
+        data.update(role_telemetry(cur_builders, cur_judges, cur_pilot))
+        data["advisor_quota"] = data["advisor_agent"]["quota"]
         data.update(languages)
         data["mcp_token_required"] = bool(mcp.token)
         data["account_gate"] = accounts.roster_account_gate(
@@ -229,7 +242,8 @@ def create_hud_server(
             cur_judges = list(judges_list)
         with pilot_lock:
             cur_copilot = dict(copilot_cfg) if copilot_cfg else None
-        return accounts.collect_accounts_state(
+            cur_pilot = pilot
+        data = accounts.collect_accounts_state(
             backend=backend,
             judge_backend=judge_backend,
             builders=cur_builders,
@@ -242,6 +256,10 @@ def create_hud_server(
             demo_connected=demo_connected,
             which_fn=dev_mgr.which_fn,
         )
+
+        data.update(role_telemetry(cur_builders, cur_judges, cur_pilot))
+        data["advisor"] = data["advisor_agent"]
+        return data
 
     worker_lock = threading.RLock()
 

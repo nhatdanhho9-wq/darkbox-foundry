@@ -29,6 +29,7 @@ import time
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from .capabilities import EnvironmentConfig, normalize_mount_spec, parse_environment_config
+from .quota import cooldown_seconds
 from .ssh_backend import SSHConfig, build_ssh_command, parse_ssh_config
 
 
@@ -46,6 +47,10 @@ class AgentSpec:
     _cooldowns: Dict[str, float] = dataclasses.field(default_factory=dict, init=False, repr=False, compare=False)
     _active: int = dataclasses.field(default=1, init=False, repr=False, compare=False)
     _failovers: int = dataclasses.field(default=0, init=False, repr=False, compare=False)
+
+    _turns: int = dataclasses.field(default=0, init=False, repr=False, compare=False)
+    _turn_started: Optional[float] = dataclasses.field(default=None, init=False, repr=False, compare=False)
+    _elapsed_sec: float = dataclasses.field(default=0., init=False, repr=False, compare=False)
 
     def __post_init__(self):
         paths = self.profile_dirs or [self.profile_dir]
@@ -72,11 +77,18 @@ def run_with_failover(executor, spec, prompt, cwd, *, on_slot=None, **kwargs):
         if on_slot:
             on_slot(spec)
         slot = dataclasses.replace(spec, profile_dir=path, profile_dirs=[path])
-        result = executor(slot, prompt, cwd, **kwargs)
-        elapsed += result.elapsed_sec
+        if result is None:
+            spec._turns += 1
+        spec._turn_started = time.time() - elapsed
+        try:
+            result = executor(slot, prompt, cwd, **kwargs)
+            elapsed += result.elapsed_sec
+            spec._elapsed_sec = round(elapsed, 2)
+        finally:
+            spec._turn_started = None
         if not (result.rate_limited or detect_rate_limit(result.stdout, result.stderr)):
             return dataclasses.replace(result, elapsed_sec=round(elapsed, 2))
-        spec._cooldowns[path] = time.monotonic() + 5 * 3600
+        spec._cooldowns[path] = time.monotonic() + cooldown_seconds(f"{result.stderr}\n{result.stdout}")
     spec._active = 0
     return ExecResult(False, 75, "", "All profile slots cooling down", elapsed, True, [])
 
