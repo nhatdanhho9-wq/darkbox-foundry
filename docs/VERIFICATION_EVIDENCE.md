@@ -13,9 +13,35 @@ Chromium in a separate Docker network namespace reached the host at 1440×900 an
 | Judge | `codex-slot-2` | `judge-1` |
 | Co-Pilot | `codex-slot-3` | `copilot-1` |
 
-[Desktop save](assets/live-roles-desktop.png) and [mobile save](assets/live-roles-mobile.png) show the reloaded configuration with empty login folders. Four offline containers ran a marker reader through the Codex command builder with a simulated first-slot quota error. Each ran as UID 10001 and saw only its expected marker in `/profile:ro`. The reviewer and advisor read the same marker in `/tmp/foundry-home`. See [adapter execution and failover](../darkbox_foundry/adapters.py) and [wizard regression tests](../tests/test_accounts_wizard.py). These probes verify folder routing, not account identity.
+[Desktop save](assets/live-roles-desktop.png) and [mobile save](assets/live-roles-mobile.png) show the reloaded configuration with empty login folders. Four offline containers ran a marker reader through the Codex command builder with a simulated first-slot quota error. Each ran as UID 10001 and saw only its expected marker in `/profile:ro`. The reviewer and advisor read the same marker in `/tmp/foundry-home`. These probes verify folder routing, not account identity.
 
-In a separate **signed-in host** check, `codex login status` returned `Logged in using ChatGPT`. Chromium clicked Ask at 390×844 and displayed the 182-character Codex response (HTTP 200). A Council run on the Pulse sample passed Layer 1 at 100. Codex returned a valid negative verdict in 19.74s. AGY and Grok exited 1 without a login in that environment. The Council failed. This was an existing session, not a completed new device authorization.
+Slot transfer is `run_with_failover` in `darkbox_foundry/adapters.py`. On a rate limit it advances `_active`, increments `_failovers`, and calls the executor with that directory alone:
+
+```python
+slot = dataclasses.replace(spec, profile_dir=path, profile_dirs=[path])
+result = executor(slot, prompt, cwd, **kwargs)
+```
+
+Isolation execution is `_wrap` inside `build_command_and_env`. A Docker turn always drops capabilities. `/profile:ro` is mounted only for a Docker judge or when `allow_oauth_egress` is true. Otherwise the process gets no host profile:
+
+```python
+dcmd = [
+    "docker", "run", "--rm", "--init",
+    "--cap-drop=ALL", "--security-opt=no-new-privileges",
+    "--network", network, "-w", "/workspace",
+    "-v", f"{cwd.resolve()}:/workspace" + (":ro" if enclave else ""),
+]
+if mount_oauth:
+    dcmd.extend(["-v", f"{prof}:/profile:ro", "-e", "HOME=/profile"])
+else:
+    dcmd.extend(["-e", "HOME=/tmp/foundry-no-oauth", "-e", "FOUNDRY_OAUTH_MOUNT=denied"])
+if enclave:
+    dcmd.extend(["--user", "10001:10001"])
+```
+
+`describe_isolation()` reports the same choice: `oauth_mount` is `denied` unless egress is explicitly enabled. `tests/test_accounts_wizard.py` checks that a saved builder, judge, and Co-Pilot each receive only their own `HOME`, `CODEX_HOME`, and `/profile:ro` mount, including the failover slot.
+
+In a separate **signed-in host** check, `codex login status` returned `Logged in using ChatGPT`. Chromium clicked Ask at 390×844 and displayed the 182-character Codex response (HTTP 200). A Council run on the Pulse sample passed Layer 1 at 100. Codex returned a valid negative verdict in 19.74s. AGY and Grok exited 1 without a login in that environment. The Council failed. This was an existing session, not a completed new device authorization. A later recheck on the default home of this VM did not reproduce that login: `codex login status` reported that the CLI was not logged in. The same recheck ran `Ran 150 tests in 43.455s`, `OK`, with zero skips, and `scan_secret_hygiene(check_private_ips=True)` returned `{"clean": true, "hits": []}`.
 
 A separate authenticated AGY run saved two builders, two judges and one Co-Pilot with no shared profiles. The Pomodoro preview rendered “25:00” and the host Co-Pilot returned HTTP 200. Layer 1 reported 2/2 builders and 100 points. The technical judge passed with 95 but the trialist cast no valid vote, so the round failed at 96.5. In a separate Pulse trial AGY returned a valid negative verdict (45) because the README omitted launch instructions. The live Codex device flow reached `awaiting_auth`. Its CLI emitted a ten-character code, which the HUD preserved verbatim.
 
