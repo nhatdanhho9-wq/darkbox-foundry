@@ -12,6 +12,7 @@ from urllib.request import urlopen
 from darkbox_foundry import quota
 from darkbox_foundry.adapters import AgentSpec, ExecResult, run_with_failover
 from darkbox_foundry.demo import prepare_demo
+from darkbox_foundry.mcp_server import clean
 from darkbox_foundry.web import create_hud_server
 
 
@@ -119,6 +120,10 @@ class QuotaTelemetry(unittest.TestCase):
         self.assertIsNone(data["resets_at"])
         self.assertIsNone(data["weekly_remaining_pct"])
 
+    def test_only_numeric_token_totals_can_pass_mcp_filter(self):
+        self.assertEqual(clean(dict(total_tokens="private", access_token="private")), {})
+        self.assertEqual(clean(dict(total_tokens=42, access_token="private")), {"total_tokens": 42})
+
     def test_all_roles_http_and_mcp(self):
         self.write(event())
         (self.root / "quota_live.json").write_text('{"h5_pct": 33}')
@@ -143,6 +148,7 @@ class QuotaTelemetry(unittest.TestCase):
                             with urlopen(base + "/api/" + route, timeout=10) as response:
                                 data = json.load(response)
                         self.assertEqual(data["builders"][0]["quota"]["weekly_remaining_pct"], 1)
+                        self.assertEqual(data["builders"][0]["quota"]["total_tokens"], 123)
                         self.assertEqual(data["judges"][0]["quota"]["five_hour_remaining_pct"], 33)
                         advisor = data["advisor_agent" if route == "live" else "advisor"]
                         self.assertEqual(advisor["quota"]["source"], "unavailable")

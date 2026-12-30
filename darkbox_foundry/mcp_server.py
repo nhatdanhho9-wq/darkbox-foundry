@@ -118,7 +118,8 @@ BEARER = re.compile(r"(?i)\b(?:bearer\s+|sk-|gh[pousr]_|github_pat_|ya29\.|eyJ)[
 
 def clean(value):
     if isinstance(value, dict):
-        return {k: clean(v) for k, v in value.items() if not PRIVATE.search(k)}
+        return {k: clean(v) for k, v in value.items()
+                if not PRIVATE.search(k) or (k == "total_tokens" and (v is None or type(v) is int))}
     if isinstance(value, list):
         return [clean(x) for x in value]
     if isinstance(value, str):

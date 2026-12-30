@@ -64,8 +64,6 @@ def _collect_workspace_state(
     runs_archive_dir: pathlib.Path,
     arsenal_dir: pathlib.Path,
     ops_room_dir: pathlib.Path,
-    builders: Sequence[AgentSpec],
-    judges: Sequence[AgentSpec],
 ) -> Dict[str, Any]:
     pause_file = ops_room_dir / "PAUSE_FOUNDRY"
     board_md = ""
@@ -122,8 +120,6 @@ def _collect_workspace_state(
         "latest_verdict": latest_verdict,
         "arsenal": ensure_arsenal(arsenal_dir),
         "runs": list_runs(workspace_dir, runs_archive_dir, arsenal_dir),
-        "builders": [{**b.slots(), "id": b.id, "adapter": b.adapter, "model": b.model} for b in builders],
-        "judges": [{**j.slots(), "id": j.id, "adapter": j.adapter, "model": j.model, "focus": j.focus} for j in judges],
     }
 
 
@@ -214,7 +210,7 @@ def create_hud_server(
         data = _collect_workspace_state(
             name=name, backend=backend, workspace_dir=workspace_dir,
             runs_archive_dir=runs_archive_dir, arsenal_dir=arsenal_dir,
-            ops_room_dir=ops_room_dir, builders=cur_builders, judges=cur_judges,
+            ops_room_dir=ops_room_dir,
         )
         data["live_status"] = live.snapshot(ops_room_dir)
         data["stop_reason"] = (worker_state.get("last_result") or {}).get("stop_reason", "")
