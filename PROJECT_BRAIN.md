@@ -6,7 +6,7 @@ The Python 3.11+ package uses the standard library at runtime. The CLI accepts T
 
 The zero-credential demo runs in a disposable directory. Start it with `python3 -m darkbox_foundry.cli demo` and open http://127.0.0.1:8080/. The HUD polls every five seconds and caches host tool checks for 15 seconds. Demo scores illustrate a three-vendor review. Demo actions never start an AI CLI. The regular `run --serve 8787` HUD shares the foreground run's lifetime.
 
-The board previews three complete messages on small screens and four on desktop. The history button expands the rest of the current board response. Chromium measured 56 px below the final message at 1440×900 and 32 px at 390×844. The standalone HUD validates the same two-slot minimum before starting a run or archiving a project with a goal.
+The board previews three complete messages on small screens and four on desktop. The history button expands the rest of the current board response. Chromium measured 96 px below the final message at 1440×900 and 72 px at 390×844, with the history control fully inside both viewports and zero horizontal overflow. Mobile secondary labels render at 15 px. The standalone HUD validates the same two-slot minimum before starting a run or archiving a project with a goal.
 
 Wheel installs include all four packs, the example rules and the verification skill. Files beside the project configuration take precedence over these bundled defaults.
 

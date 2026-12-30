@@ -4,7 +4,9 @@
 >
 > **Zero external Python runtime dependencies.** Pure Python `>= 3.11` stdlib. MIT licensed.
 >
-> **BYOS Responsibility:** DarkBox Foundry orchestrates your locally installed and authenticated vendor CLIs; users remain responsible for complying with each vendor's Terms of Service, acceptable-use policies, and subscription rate limits.
+> **BYOS Responsibility:** DarkBox Foundry orchestrates your locally installed and authenticated vendor CLIs. BYOS users remain responsible for vendor CLI terms and rate limits, including each vendor's Terms of Service and subscription rate limits.
+>
+> **Shared Arsenal:** `$EVO_ARSENAL` is the environment name of the local persistent tools directory (`arsenal_dir` in `foundry.toml`, default `./evo-arsenal`, mounted at `/arsenal` in Docker). It holds `bin/`, `lib/`, and `skills/`. It is not a private network address.
 
 ---
 

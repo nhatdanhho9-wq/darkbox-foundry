@@ -12,20 +12,26 @@ Foundry runs your coding tools side by side. You can follow the conversation, gi
 
 ## Quickstart
 
-Clone this repository with Git. From the directory containing your clone, run these two commands with Python 3.11 or newer. The demo needs no AI accounts or Python packages.
+From a fresh clone, Python 3.11 or newer is enough. No `pip install` and no `foundry` command yet.
 
 ```bash
 cd darkbox-foundry
 python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080
 ```
 
-Open [the live dashboard](http://127.0.0.1:8080/) to explore a disposable project. Try **Send & Run** for a simulated review. Press Ctrl+C in the terminal to stop the demo.
+Open [the live dashboard](http://127.0.0.1:8080/). Press Ctrl+C to stop. Install the short command only when you want it:
 
-Use `python3 -m darkbox_foundry.cli` from the checkout. To enable the shorter `foundry demo` and `foundry doctor` commands, run `python3 -m pip install -e .` in a virtual environment.
+```bash
+python3 -m pip install -e .
+foundry demo --host 127.0.0.1 --port 8080
+foundry doctor
+```
+
+`foundry doctor` is only valid after that install. A fresh clone uses `python3 -m darkbox_foundry.cli doctor`.
 
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 
-*Live Web HUD on desktop (`1440×900`) — also responsive on mobile ([view `390×844` screenshot](docs/assets/foundry-hud-mobile.png)) with zero horizontal clipping.*
+![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
 
 ---
 
@@ -134,7 +140,7 @@ In a live production benchmark against a real Solana Anchor static analyzer (`So
 | Wheel install | `foundry --version` returned `darkbox-foundry 0.3.0` |
 | Docker Zone 1 sandbox | Non-root UID `10001` with `codex` and `claude` verified on `$PATH` inside `--cap-drop=ALL` container |
 | Docker bind mounts on Linux | A builder running as UID `12345` wrote to the workspace, profile and shared tools directories, each owned by that user with mode `0700`. |
-| Chromium desktop & mobile | The board left 56 px below the last message at `1440×900` and 32 px at `390×844`. Both views had zero horizontal overflow. |
+| Chromium desktop & mobile | The board left 96 px below the last message at `1440×900` and 72 px at `390×844`. Both views had zero horizontal overflow. The “more messages” control stayed fully inside each viewport. |
 | Live demo HUD (`:8080`) | Project creation, note/Send & Run, file preview, pause/resume, and archive restore verified in Chromium and across network namespaces |
 
 *Note: `foundry demo` displays illustrative Council scores and runs zero paid AI calls.*
