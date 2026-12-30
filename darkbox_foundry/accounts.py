@@ -1,0 +1,862 @@
+"""Accounts & Roles management for the Web HUD connect wizard.
+
+Provides:
+  - Live detection of all 5 supported CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`)
+    with `$HOME` vs isolated profile slot status.
+  - Safe 1-click `$HOME` OAuth import via `seed_profiles_from_home` (never `~/.ssh` or `~/.aws`).
+  - Managed `codex login --device-auth` launcher capturing verification URL + one-time code
+    for browser display and polling until authenticated.
+  - Surgical stdlib-only TOML role updates (`[[builders]]`, `[[judges]]`, `[copilot]`) that
+    preserve `[foundry]`, `[environment]`, `[[tools]]`, `[ssh]`, and comments verbatim.
+"""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import tomllib
+import uuid
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec
+from .doctor import (
+    VENDOR_CATALOG,
+    _find_first_auth,
+    run_doctor,
+    seed_profiles_from_home,
+    validate_cli_slots,
+)
+
+SUPPORTED_ADAPTERS: Tuple[str, ...] = ("codex", "agy", "claude", "grok", "opencode")
+COPILOT_ADAPTERS = frozenset({"codex", "agy", "claude", "grok"})
+CODEX_DEVICE_URL = "https://auth.openai.com/codex/device"
+
+VENDOR_META: Dict[str, Dict[str, Any]] = {
+    str(v["adapter"]): dict(v) for v in VENDOR_CATALOG
+}
+VENDOR_LABELS: Dict[str, str] = {
+    "codex": "OpenAI Codex",
+    "agy": "Google Antigravity (AGY)",
+    "claude": "Anthropic Claude Code",
+    "grok": "xAI Grok",
+    "opencode": "OpenCode",
+}
+VENDOR_LOGIN_CMDS: Dict[str, str] = {
+    "codex": "codex login --device-auth",
+    "agy": "agy login",
+    "claude": "claude login",
+    "grok": "grok login",
+    "opencode": "opencode auth login",
+}
+
+_ANSI_RE = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+_URL_RE = re.compile(r"https://auth\.openai\.com/codex/device[^\s\)\"']*", re.IGNORECASE)
+_FALLBACK_URL_RE = re.compile(r"https://[^\s\)\"']*device[^\s\)\"']*", re.IGNORECASE)
+_CODE_RE = re.compile(r"\b([A-Z0-9]{4}-[A-Z0-9]{4,5})\b")
+_FALLBACK_CODE_RE = re.compile(r"(?:code|enter)[^A-Z0-9\n]{0,24}\b([A-Z0-9]{3,5}-[A-Z0-9]{4,5})\b", re.IGNORECASE)
+_TABLE_HEADER_RE = re.compile(r"^\s*(\[\[?\s*[A-Za-z0-9_.\-\"' ]+\s*\]\]?)\s*(?:#.*)?$")
+_SAVE_LOCK = threading.Lock()
+
+
+def strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text or "")
+
+
+def parse_device_auth_output(text: str) -> Tuple[str, str]:
+    """Extract `(verification_url, user_code)` from `codex login --device-auth` output."""
+    clean = strip_ansi(text)
+    url_match = _URL_RE.search(clean) or _FALLBACK_URL_RE.search(clean)
+    url = url_match.group(0).rstrip(".,;:") if url_match else ""
+    scrubbed = re.sub(r"https?://\S+", " ", clean)
+
+    code = ""
+    fb = _FALLBACK_CODE_RE.search(scrubbed)
+    if fb:
+        cand = fb.group(1).upper()
+        if any(c.isdigit() for c in cand) or cand == fb.group(1):
+            code = cand
+    if not code:
+        for m in _CODE_RE.finditer(scrubbed):
+            cand = m.group(1)
+            if cand.startswith(("HTTP-", "UTF-", "TLS-", "SHA-")):
+                continue
+            if any(c.isalpha() for c in cand) or any(c.isdigit() for c in cand):
+                code = cand
+                break
+    if code and not url:
+        url = CODEX_DEVICE_URL
+    return url, code
+
+
+def _display_path(path: pathlib.Path | str, home_dir: pathlib.Path) -> str:
+    raw = str(path or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("~/"):
+        return raw.replace("\\", "/")
+    try:
+        resolved = pathlib.Path(raw).expanduser().resolve()
+        home_res = home_dir.expanduser().resolve()
+        if resolved == home_res:
+            return "~"
+        if resolved.is_relative_to(home_res):
+            return "~/" + resolved.relative_to(home_res).as_posix()
+    except OSError:
+        pass
+    return raw.replace("\\", "/")
+
+
+def _validate_slot_string(raw: str) -> str:
+    val = str(raw or "").strip()
+    if not val or any(ch in val for ch in ("\n", "\r", "\0")):
+        raise ValueError("Invalid profile slot path")
+    parts = pathlib.PurePosixPath(val.replace("\\", "/")).parts
+    if ".." in parts:
+        raise ValueError("Profile slot path must not contain '..'")
+    return val
+
+
+def resolve_isolated_slot_dir(
+    slot_dir: Optional[str],
+    *,
+    adapter: str,
+    profiles_root: pathlib.Path,
+    home_dir: pathlib.Path,
+) -> pathlib.Path:
+    """Resolve a safe slot directory strictly inside `profiles_root` (never host `$HOME`)."""
+    ad = adapter.strip().lower()
+    if ad not in SUPPORTED_ADAPTERS:
+        raise ValueError(f"Unsupported CLI adapter: {adapter}")
+    proot = profiles_root.expanduser().resolve()
+    home_res = home_dir.expanduser().resolve()
+    if not slot_dir:
+        return proot / f"{ad}-main"
+    clean = _validate_slot_string(slot_dir)
+    if clean.startswith("~/"):
+        cand = (home_res / clean[2:]).resolve()
+    else:
+        cand = pathlib.Path(clean).expanduser().resolve()
+    if cand == home_res or home_res.is_relative_to(cand):
+        raise ValueError("Refusing to target host $HOME for isolated CLI login.")
+    if not cand.is_relative_to(proot) or cand == proot:
+        raise ValueError(f"Slot directory must live inside { _display_path(proot, home_res) }.")
+    return cand
+
+
+def _check_codex_auth(slot_dir: pathlib.Path) -> bool:
+    codex_paths = VENDOR_META["codex"]["profile_auth_paths"]
+    return _find_first_auth(slot_dir, codex_paths) is not None
+
+
+class DeviceLoginManager:
+    """Manage background `codex login --device-auth` sessions safely per slot."""
+
+    def __init__(
+        self,
+        *,
+        profiles_root: Optional[pathlib.Path] = None,
+        home_dir: Optional[pathlib.Path] = None,
+        which_fn: Callable[[str], Optional[str]] = shutil.which,
+        popen_fn: Callable[..., Any] = subprocess.Popen,
+        timeout_sec: int = 900,
+    ) -> None:
+        self.home_dir = (home_dir or pathlib.Path.home()).expanduser().resolve()
+        self.profiles_root = (profiles_root or (self.home_dir / ".darkbox-profiles")).expanduser().resolve()
+        self.which_fn = which_fn
+        self.popen_fn = popen_fn
+        self.timeout_sec = max(30, int(timeout_sec))
+        self._lock = threading.Lock()
+        self._sessions: Dict[str, Dict[str, Any]] = {}
+
+    def _public_view(self, session: Dict[str, Any]) -> Dict[str, Any]:
+        slot_path = session.get("_slot_path")
+        if (
+            not session.get("demo")
+            and session.get("status") in ("starting", "awaiting_auth")
+            and isinstance(slot_path, pathlib.Path)
+            and _check_codex_auth(slot_path)
+        ):
+            session["status"] = "logged_in"
+            session["logged_in"] = True
+            session["message"] = "Codex authenticated in isolated profile slot."
+        return {
+            "session_id": session["session_id"],
+            "adapter": session["adapter"],
+            "slot_dir": session["slot_dir"],
+            "status": session["status"],
+            "verification_url": session["verification_url"],
+            "user_code": session["user_code"],
+            "logged_in": bool(session["logged_in"]),
+            "demo": bool(session.get("demo", False)),
+            "message": session["message"],
+            "elapsed_sec": round(max(0.0, time.monotonic() - session["_started"]), 1),
+        }
+
+    def start_demo_codex_login(self, slot_dir: Optional[str] = None) -> Dict[str, Any]:
+        display_slot = _validate_slot_string(slot_dir) if slot_dir else "~/.darkbox-profiles/codex-main"
+        sid = "demo-" + uuid.uuid4().hex[:10]
+        rec = {
+            "session_id": sid,
+            "adapter": "codex",
+            "slot_dir": display_slot,
+            "status": "awaiting_auth",
+            "verification_url": CODEX_DEVICE_URL,
+            "user_code": "DEMO-9K4X",
+            "logged_in": False,
+            "demo": True,
+            "message": "Demo preview: real mode spawns `codex login --device-auth` with isolated CODEX_HOME.",
+            "_started": time.monotonic(),
+            "_polls": 0,
+        }
+        with self._lock:
+            self._sessions[sid] = rec
+            return self._public_view(rec)
+
+    def start_codex_login(
+        self,
+        slot_dir: Optional[str] = None,
+        *,
+        initial_wait_sec: float = 2.5,
+    ) -> Dict[str, Any]:
+        target = resolve_isolated_slot_dir(
+            slot_dir,
+            adapter="codex",
+            profiles_root=self.profiles_root,
+            home_dir=self.home_dir,
+        )
+        binary = self.which_fn("codex")
+        if not binary:
+            raise FileNotFoundError("`codex` CLI not found in PATH. Install with: npm install -g @openai/codex")
+        target.mkdir(parents=True, exist_ok=True)
+        display_slot = _display_path(target, self.home_dir)
+
+        # Terminate any prior pending login targeting the same slot to prevent lock contention.
+        with self._lock:
+            for existing in self._sessions.values():
+                if existing.get("_slot_path") == target and existing.get("_proc") is not None:
+                    proc = existing["_proc"]
+                    if proc.poll() is None:
+                        try:
+                            proc.terminate()
+                        except OSError:
+                            pass
+
+        env = dict(os.environ)
+        env["CODEX_HOME"] = str(target)
+        env["HOME"] = str(target)
+        env["NO_COLOR"] = "1"
+        env["TERM"] = "dumb"
+
+        proc = self.popen_fn(
+            [binary, "login", "--device-auth"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            env=env,
+        )
+
+        sid = uuid.uuid4().hex[:12]
+        ready = threading.Event()
+        rec: Dict[str, Any] = {
+            "session_id": sid,
+            "adapter": "codex",
+            "slot_dir": display_slot,
+            "status": "starting",
+            "verification_url": CODEX_DEVICE_URL,
+            "user_code": "",
+            "logged_in": False,
+            "demo": False,
+            "message": "Starting `codex login --device-auth`…",
+            "_started": time.monotonic(),
+            "_slot_path": target,
+            "_proc": proc,
+            "_ready": ready,
+        }
+        with self._lock:
+            self._sessions[sid] = rec
+
+        def _reader() -> None:
+            chunks: List[str] = []
+            try:
+                stream = proc.stdout
+                if stream is not None:
+                    for line in stream:
+                        chunks.append(line)
+                        joined = "".join(chunks[-40:])
+                        url, code = parse_device_auth_output(joined)
+                        with self._lock:
+                            if url:
+                                rec["verification_url"] = url
+                            if code:
+                                rec["user_code"] = code
+                                if rec["status"] == "starting":
+                                    rec["status"] = "awaiting_auth"
+                                    rec["message"] = "Open the verification link and enter the one-time code."
+                                ready.set()
+                            if _check_codex_auth(target):
+                                rec["status"] = "logged_in"
+                                rec["logged_in"] = True
+                                rec["message"] = "Codex authenticated in isolated profile slot."
+                                ready.set()
+                rc = proc.wait(timeout=max(5, self.timeout_sec))
+                with self._lock:
+                    if rc == 0 or _check_codex_auth(target):
+                        rec["status"] = "logged_in"
+                        rec["logged_in"] = True
+                        rec["message"] = "Codex authenticated in isolated profile slot."
+                    elif rec["status"] != "logged_in":
+                        rec["status"] = "failed"
+                        rec["message"] = f"Device login exited with status {rc}."
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                with self._lock:
+                    if rec["status"] != "logged_in":
+                        rec["status"] = "failed"
+                        rec["message"] = "Device login timed out before authorization completed."
+            except OSError as exc:
+                with self._lock:
+                    if rec["status"] != "logged_in":
+                        rec["status"] = "failed"
+                        rec["message"] = f"Device login error ({type(exc).__name__})."
+            finally:
+                ready.set()
+                if proc.stdout is not None:
+                    proc.stdout.close()
+
+        def _watchdog() -> None:
+            deadline = rec["_started"] + self.timeout_sec
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    return
+                with self._lock:
+                    if rec["status"] == "logged_in":
+                        return
+                time.sleep(0.5)
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+
+        threading.Thread(target=_reader, daemon=True).start()
+        threading.Thread(target=_watchdog, daemon=True).start()
+
+        ready.wait(timeout=max(0.05, float(initial_wait_sec)))
+        with self._lock:
+            return self._public_view(rec)
+
+    def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            rec = self._sessions.get(session_id)
+            if rec is None:
+                return None
+            if rec.get("demo"):
+                rec["_polls"] = int(rec.get("_polls", 0)) + 1
+                if rec["_polls"] >= 2 and not rec["logged_in"]:
+                    rec["status"] = "logged_in"
+                    rec["logged_in"] = True
+                    rec["message"] = "Demo preview: simulated Codex device authentication complete."
+            return self._public_view(rec)
+
+    def list_sessions(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            return [self._public_view(s) for s in self._sessions.values()]
+
+    def close_all(self) -> None:
+        with self._lock:
+            for rec in self._sessions.values():
+                proc = rec.get("_proc")
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+
+
+def _next_failover_slot(
+    adapter: str,
+    existing_slots: Sequence[str],
+    *,
+    profiles_root: pathlib.Path,
+    home_dir: pathlib.Path,
+) -> str:
+    ad = adapter.strip().lower()
+    if ad not in SUPPORTED_ADAPTERS:
+        raise ValueError(f"Unsupported adapter: {adapter}")
+    norm_existing = {s.replace("\\", "/").rstrip("/") for s in existing_slots}
+    base = _display_path(profiles_root, home_dir).rstrip("/")
+    for idx in range(2, 50):
+        cand = f"{base}/{ad}-slot-{idx}"
+        if cand not in norm_existing:
+            return cand
+    return f"{base}/{ad}-slot-{uuid.uuid4().hex[:6]}"
+
+
+def collect_accounts_state(
+    *,
+    backend: str,
+    judge_backend: str,
+    builders: Sequence[AgentSpec],
+    judges: Sequence[AgentSpec],
+    copilot: Optional[Mapping[str, Any]] = None,
+    config_path: Optional[pathlib.Path] = None,
+    profiles_root: Optional[pathlib.Path] = None,
+    home_dir: Optional[pathlib.Path] = None,
+    device_manager: Optional[DeviceLoginManager] = None,
+    demo_connected: Optional[set[str]] = None,
+    which_fn: Callable[[str], Optional[str]] = shutil.which,
+) -> Dict[str, Any]:
+    """Build the `/api/accounts` inventory for all 5 supported CLIs and their live role assignments."""
+    is_demo = backend == "demo"
+    eff_home = (home_dir or pathlib.Path.home()).expanduser().resolve()
+    eff_proot = (profiles_root or (eff_home / ".darkbox-profiles")).expanduser().resolve()
+
+    builder_by_ad: Dict[str, List[AgentSpec]] = {}
+    for spec in builders:
+        builder_by_ad.setdefault(spec.adapter.strip().lower(), []).append(spec)
+    judge_by_ad: Dict[str, List[AgentSpec]] = {}
+    for spec in judges:
+        judge_by_ad.setdefault(spec.adapter.strip().lower(), []).append(spec)
+    copilot_ad = str((copilot or {}).get("adapter") or "").strip().lower()
+
+    doctor_by_ad: Dict[str, Dict[str, Any]] = {}
+    if not is_demo:
+        rep = run_doctor(
+            profiles_root=eff_proot,
+            home_dir=eff_home,
+            which_fn=which_fn,
+            probe_versions=False,
+            probe_docker_image=False,
+            judge_backend=judge_backend,
+        )
+        doctor_by_ad = {str(v["adapter"]): v for v in rep.get("vendors") or []}
+
+    demo_ready_set = set(demo_connected or {"codex", "claude", "grok"})
+    vendors_out: List[Dict[str, Any]] = []
+
+    for ad in SUPPORTED_ADAPTERS:
+        meta = VENDOR_META[ad]
+        b_specs = builder_by_ad.get(ad, [])
+        j_specs = judge_by_ad.get(ad, [])
+        is_copilot = copilot_ad == ad
+
+        configured_raw: List[str] = []
+        for s in (*b_specs, *j_specs):
+            for p in s.profile_dirs:
+                disp = _display_path(p, eff_home) if not is_demo else p.replace("\\", "/")
+                if disp and disp not in configured_raw:
+                    configured_raw.append(disp)
+        if is_copilot and copilot:
+            cp_dirs = copilot.get("profile_dirs") or ([copilot["profile_dir"]] if copilot.get("profile_dir") else [])
+            for p in cp_dirs:
+                disp = _display_path(str(p), eff_home) if not is_demo else str(p).replace("\\", "/")
+                if disp and disp not in configured_raw:
+                    configured_raw.append(disp)
+
+        default_slot = f"~/.darkbox-profiles/{ad}-main" if is_demo else _display_path(eff_proot / f"{ad}-main", eff_home)
+        if is_demo:
+            if not configured_raw:
+                configured_raw = [default_slot]
+            else:
+                # Never leak temp directory paths in demo mode
+                clean_demo_slots: List[str] = []
+                for idx, p in enumerate(configured_raw, 1):
+                    if p.startswith("~/"):
+                        clean_demo_slots.append(p)
+                    else:
+                        clean_demo_slots.append(default_slot if idx == 1 else f"~/.darkbox-profiles/{ad}-slot-{idx}")
+                configured_raw = list(dict.fromkeys(clean_demo_slots))
+            connected = ad in demo_ready_set
+            installed = True
+            auth_source = "profile" if connected else "none"
+            home_auth = False
+            isolated_count = len(configured_raw) if connected else 0
+            slot_details = [
+                {"path": s, "authenticated": connected and idx == 0, "source": "profile" if (connected and idx == 0) else "none"}
+                for idx, s in enumerate(configured_raw)
+            ]
+        else:
+            dv = doctor_by_ad.get(ad, {})
+            installed = bool(dv.get("installed"))
+            connected = bool(dv.get("auth_detected"))
+            auth_source = str(dv.get("auth_source") or "none")
+            home_auth = bool(dv.get("home_auth_detected"))
+            detected_isolated: List[pathlib.Path] = []
+            if eff_proot.is_dir():
+                for child in sorted(eff_proot.iterdir()):
+                    if child.is_dir() and child.name.startswith(f"{ad}-"):
+                        if _find_first_auth(child, meta["profile_auth_paths"]) is not None:
+                            detected_isolated.append(child)
+            isolated_count = len(detected_isolated)
+
+            if not configured_raw:
+                rec = str(dv.get("recommended_profile_dir") or "")
+                configured_raw = [_display_path(rec, eff_home) if rec else default_slot]
+                for extra in dv.get("extra_auth_slots") or []:
+                    disp = _display_path(extra, eff_home)
+                    if disp not in configured_raw:
+                        configured_raw.append(disp)
+
+            slot_details = []
+            for s in configured_raw:
+                try:
+                    resolved = (eff_home / s[2:]).resolve() if s.startswith("~/") else pathlib.Path(s).expanduser().resolve()
+                    is_home_ref = resolved == eff_home
+                    auth_ok = (
+                        home_auth
+                        if is_home_ref
+                        else (_find_first_auth(resolved, meta["profile_auth_paths"]) is not None)
+                    )
+                    src = "home" if (is_home_ref and auth_ok) else ("profile" if auth_ok else "none")
+                except OSError:
+                    auth_ok = False
+                    src = "none"
+                slot_details.append({"path": s, "authenticated": auth_ok, "source": src})
+
+        supports_judge = not (judge_backend == "host" and ad in UNSAFE_ZONE2_ADAPTERS)
+        judge_warning = (
+            "OpenCode lacks a native read-only CLI flag and is disabled for Host Zone 2 Judges "
+            "(switch judge_backend to docker or pick another vendor)."
+            if not supports_judge
+            else ""
+        )
+        primary_spec = (b_specs or j_specs or [None])[0]
+        model = (primary_spec.model if primary_spec and primary_spec.model else "") or (
+            str((copilot or {}).get("model") or "") if is_copilot else ""
+        ) or str(meta["default_model"])
+        effort = (primary_spec.reasoning_effort if primary_spec and primary_spec.reasoning_effort else "") or (
+            str((copilot or {}).get("reasoning_effort") or "") if is_copilot else ""
+        )
+        focus = (j_specs[0].focus if j_specs and j_specs[0].focus else "") or str(meta["focus"])
+
+        vendors_out.append({
+            "adapter": ad,
+            "label": VENDOR_LABELS[ad],
+            "installed": installed,
+            "connected": connected,
+            "status": "connected" if connected else "not_logged_in",
+            "auth_source": auth_source,
+            "home_auth_detected": home_auth,
+            "isolated_profile_count": isolated_count,
+            "profile_dirs": configured_raw,
+            "slots": slot_details,
+            "next_failover_slot": _next_failover_slot(ad, configured_raw, profiles_root=eff_proot, home_dir=eff_home),
+            "default_model": str(meta["default_model"]),
+            "model": model,
+            "reasoning_effort": effort,
+            "focus": focus,
+            "login_cmd": VENDOR_LOGIN_CMDS[ad],
+            "install_hint": str(meta["install_hint"]),
+            "supports_device_login": ad == "codex",
+            "supports_judge": supports_judge,
+            "judge_warning": judge_warning,
+            "supports_copilot": ad in COPILOT_ADAPTERS,
+            "roles": {
+                "builder": bool(b_specs),
+                "judge": bool(j_specs),
+                "copilot": is_copilot,
+            },
+        })
+
+    slot_check = validate_cli_slots(builders, judges, judge_backend=judge_backend)
+    return {
+        "ok": True,
+        "demo": is_demo,
+        "backend": backend,
+        "judge_backend": judge_backend,
+        "config_path": "" if is_demo or not config_path else config_path.name,
+        "can_save_file": bool(config_path) and not is_demo,
+        "copilot_adapter": copilot_ad,
+        "vendors": vendors_out,
+        "slot_validation": slot_check,
+        "device_sessions": device_manager.list_sessions() if device_manager is not None else [],
+    }
+
+
+def _toml_str(value: str) -> str:
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def _toml_str_list(items: Sequence[str]) -> str:
+    return "[" + ", ".join(_toml_str(x) for x in items) + "]"
+
+
+def _format_role_sections(
+    builders: Sequence[AgentSpec],
+    judges: Sequence[AgentSpec],
+    copilot: Optional[Mapping[str, Any]],
+) -> str:
+    lines: List[str] = []
+    if copilot and copilot.get("adapter"):
+        lines.append("[copilot]")
+        lines.append(f'adapter = {_toml_str(str(copilot["adapter"]))}')
+        cp_dirs = list(copilot.get("profile_dirs") or ([copilot["profile_dir"]] if copilot.get("profile_dir") else []))
+        if len(cp_dirs) > 1:
+            lines.append(f"profile_dirs = {_toml_str_list(cp_dirs)}")
+        elif cp_dirs:
+            lines.append(f"profile_dir = {_toml_str(cp_dirs[0])}")
+        if copilot.get("model"):
+            lines.append(f'model = {_toml_str(str(copilot["model"]))}')
+        if copilot.get("reasoning_effort"):
+            lines.append(f'reasoning_effort = {_toml_str(str(copilot["reasoning_effort"]))}')
+        lines.append("")
+
+    for spec in builders:
+        lines.append("[[builders]]")
+        lines.append(f"id = {_toml_str(spec.id)}")
+        lines.append(f"adapter = {_toml_str(spec.adapter)}")
+        if len(spec.profile_dirs) > 1:
+            lines.append(f"profile_dirs = {_toml_str_list(spec.profile_dirs)}")
+        else:
+            lines.append(f"profile_dir = {_toml_str(spec.profile_dir)}")
+        if spec.model:
+            lines.append(f"model = {_toml_str(spec.model)}")
+        if spec.reasoning_effort:
+            lines.append(f"reasoning_effort = {_toml_str(spec.reasoning_effort)}")
+        if spec.binary:
+            lines.append(f"binary = {_toml_str(spec.binary)}")
+        if spec.custom_args:
+            lines.append(f"custom_args = {_toml_str_list(spec.custom_args)}")
+        lines.append("")
+
+    for spec in judges:
+        lines.append("[[judges]]")
+        lines.append(f"id = {_toml_str(spec.id)}")
+        lines.append(f"adapter = {_toml_str(spec.adapter)}")
+        if len(spec.profile_dirs) > 1:
+            lines.append(f"profile_dirs = {_toml_str_list(spec.profile_dirs)}")
+        else:
+            lines.append(f"profile_dir = {_toml_str(spec.profile_dir)}")
+        if spec.model:
+            lines.append(f"model = {_toml_str(spec.model)}")
+        if spec.reasoning_effort:
+            lines.append(f"reasoning_effort = {_toml_str(spec.reasoning_effort)}")
+        if spec.focus:
+            lines.append(f"focus = {_toml_str(spec.focus)}")
+        if spec.binary:
+            lines.append(f"binary = {_toml_str(spec.binary)}")
+        if spec.custom_args:
+            lines.append(f"custom_args = {_toml_str_list(spec.custom_args)}")
+        lines.append("")
+
+    return "\n".join(lines).rstrip() + ("\n" if lines else "")
+
+
+def _section_root_name(header_token: str) -> str:
+    inner = header_token.strip()
+    if inner.startswith("[[") and inner.endswith("]]"):
+        inner = inner[2:-2]
+    elif inner.startswith("[") and inner.endswith("]"):
+        inner = inner[1:-1]
+    return inner.strip().split(".", 1)[0].strip().strip("\"'").lower()
+
+
+def strip_role_sections(toml_text: str) -> str:
+    """Remove `[copilot]`, `[[builders]]`, and `[[judges]]` blocks while preserving all other TOML."""
+    if not toml_text.strip():
+        return ""
+    kept: List[str] = []
+    skipping = False
+    in_multiline: Optional[str] = None
+    for line in toml_text.splitlines(keepends=True):
+        if in_multiline is not None:
+            if not skipping:
+                kept.append(line)
+            if in_multiline in line:
+                in_multiline = None
+            continue
+        m = _TABLE_HEADER_RE.match(line)
+        if m:
+            root = _section_root_name(m.group(1))
+            skipping = root in {"builders", "judges", "copilot"}
+            if not skipping:
+                kept.append(line)
+            continue
+        for delim in ('"""', "'''"):
+            if line.count(delim) % 2 == 1:
+                in_multiline = delim
+                break
+        if not skipping:
+            kept.append(line)
+    # Trim trailing whitespace/comment dividers left solely by removed trailing role sections
+    body = "".join(kept).rstrip()
+    return (body + "\n\n") if body else ""
+
+
+def update_foundry_toml_roles(
+    existing_toml: str,
+    *,
+    builders: Sequence[AgentSpec],
+    judges: Sequence[AgentSpec],
+    copilot: Optional[Mapping[str, Any]],
+) -> str:
+    """Return a valid TOML document updating only `[copilot]`, `[[builders]]`, and `[[judges]]`."""
+    if existing_toml.strip():
+        tomllib.loads(existing_toml)
+    preserved = strip_role_sections(existing_toml)
+    roles_block = _format_role_sections(builders, judges, copilot)
+    merged = (preserved + roles_block).rstrip() + "\n"
+    # Mandatory round-trip validation before writing to disk
+    tomllib.loads(merged)
+    return merged
+
+
+def build_roles_from_payload(
+    payload: Mapping[str, Any],
+    *,
+    judge_backend: str,
+    existing_builders: Sequence[AgentSpec] = (),
+    existing_judges: Sequence[AgentSpec] = (),
+    profiles_root: Optional[pathlib.Path] = None,
+    home_dir: Optional[pathlib.Path] = None,
+) -> Tuple[List[AgentSpec], List[AgentSpec], Optional[Dict[str, Any]]]:
+    """Validate and construct `(builders, judges, copilot_dict)` from `/api/accounts/save` payload."""
+    raw_vendors = payload.get("vendors")
+    if not isinstance(raw_vendors, list) or not raw_vendors:
+        raise ValueError("Expected a non-empty `vendors` list.")
+
+    eff_home = (home_dir or pathlib.Path.home()).expanduser().resolve()
+    eff_proot = (profiles_root or (eff_home / ".darkbox-profiles")).expanduser().resolve()
+    base_disp = _display_path(eff_proot, eff_home).rstrip("/")
+
+    existing_b_map = {s.adapter.strip().lower(): s for s in existing_builders}
+    existing_j_map = {s.adapter.strip().lower(): s for s in existing_judges}
+    custom_builders = [s for s in existing_builders if s.adapter.strip().lower() not in SUPPORTED_ADAPTERS]
+    custom_judges = [s for s in existing_judges if s.adapter.strip().lower() not in SUPPORTED_ADAPTERS]
+
+    has_explicit_copilot = "copilot_adapter" in payload
+    explicit_copilot = payload.get("copilot_adapter")
+    copilot_adapter = str(explicit_copilot).strip().lower() if isinstance(explicit_copilot, str) else ""
+
+    new_builders: List[AgentSpec] = []
+    new_judges: List[AgentSpec] = []
+    copilot_cfg: Optional[Dict[str, Any]] = None
+    seen_adapters: set[str] = set()
+
+    for entry in raw_vendors:
+        if not isinstance(entry, Mapping):
+            raise ValueError("Each vendor entry must be an object.")
+        ad = str(entry.get("adapter") or "").strip().lower()
+        if ad not in SUPPORTED_ADAPTERS:
+            raise ValueError(f"Unsupported adapter: {ad!r}")
+        if ad in seen_adapters:
+            raise ValueError(f"Duplicate adapter entry: {ad!r}")
+        seen_adapters.add(ad)
+
+        meta = VENDOR_META[ad]
+        raw_slots = entry.get("profile_dirs")
+        if raw_slots is None and entry.get("profile_dir"):
+            raw_slots = [entry["profile_dir"]]
+        slots: List[str] = []
+        if isinstance(raw_slots, list):
+            for s in raw_slots:
+                clean = _validate_slot_string(str(s))
+                if clean not in slots:
+                    slots.append(clean)
+        if not slots:
+            slots = [f"{base_disp}/{ad}-main"]
+
+        model = str(entry.get("model") or "").strip() or str(meta["default_model"])
+        effort = str(entry.get("reasoning_effort") or "").strip()
+        focus = str(entry.get("focus") or "").strip() or str(meta["focus"])
+
+        roles = entry.get("roles") if isinstance(entry.get("roles"), Mapping) else entry
+        is_builder = bool(roles.get("builder"))
+        is_judge = bool(roles.get("judge"))
+        is_copilot = (copilot_adapter == ad) if has_explicit_copilot else bool(roles.get("copilot"))
+
+        if is_judge and judge_backend == "host" and ad in UNSAFE_ZONE2_ADAPTERS:
+            raise ValueError(
+                "OpenCode has no verified native read-only CLI flag and cannot be assigned as a Host Zone 2 Judge."
+            )
+        if is_copilot:
+            if ad not in COPILOT_ADAPTERS:
+                raise ValueError(f"Adapter {ad!r} is not supported for Operator Co-Pilot.")
+            if copilot_cfg is not None:
+                raise ValueError("Select at most one Operator Co-Pilot adapter.")
+            copilot_cfg = {
+                "adapter": ad,
+                "profile_dirs": list(slots),
+                "model": model,
+            }
+            if effort:
+                copilot_cfg["reasoning_effort"] = effort
+
+        if is_builder:
+            prev_b = existing_b_map.get(ad)
+            new_builders.append(AgentSpec(
+                id=prev_b.id if prev_b else f"Agent-{ad.capitalize()}",
+                adapter=ad,
+                profile_dirs=list(slots),
+                model=model,
+                reasoning_effort=effort,
+                binary=prev_b.binary if prev_b else "",
+                custom_args=list(prev_b.custom_args) if prev_b else [],
+            ))
+
+        if is_judge:
+            prev_j = existing_j_map.get(ad)
+            new_judges.append(AgentSpec(
+                id=prev_j.id if prev_j else f"Judge-{ad.capitalize()}",
+                adapter=ad,
+                profile_dirs=list(slots),
+                model=model,
+                reasoning_effort=effort,
+                focus=focus,
+                binary=prev_j.binary if prev_j else "",
+                custom_args=list(prev_j.custom_args) if prev_j else [],
+            ))
+
+    if copilot_adapter and copilot_adapter not in COPILOT_ADAPTERS:
+        raise ValueError(f"Adapter {copilot_adapter!r} is not supported for Operator Co-Pilot.")
+
+    new_builders.extend(custom_builders)
+    new_judges.extend(custom_judges)
+    return new_builders, new_judges, copilot_cfg
+
+
+def write_toml_atomic(config_path: pathlib.Path, content: str) -> None:
+    """Atomically write validated TOML with Windows-safe retry on transient PermissionError."""
+    tomllib.loads(content)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    with _SAVE_LOCK:
+        tmp_path: Optional[pathlib.Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=config_path.parent,
+                mode="w",
+                encoding="utf-8",
+                prefix=".foundry-toml-",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                fh.write(content)
+                tmp_path = pathlib.Path(fh.name)
+            for attempt in range(8):
+                try:
+                    os.replace(tmp_path, config_path)
+                    tmp_path = None
+                    return
+                except PermissionError:
+                    if attempt == 7:
+                        raise
+                    time.sleep(0.015 * (attempt + 1))
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass

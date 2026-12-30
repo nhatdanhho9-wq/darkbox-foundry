@@ -145,6 +145,7 @@ def _build_hud_server(
     env_cfg: EnvironmentConfig,
     tools: Sequence[ToolSpec],
     config_dir: pathlib.Path,
+    config_path: Optional[pathlib.Path] = None,
     ssh_cfg: Optional[SSHConfig] = None,
     external_running: Optional[threading.Event] = None,
 ):
@@ -176,7 +177,7 @@ def _build_hud_server(
     }
     return create_hud_server(
         **kwargs, env_config=env_cfg, tools=tools, config_dir=config_dir,
-        external_running=external_running,
+        config_path=config_path, external_running=external_running,
     )
 
 
@@ -387,6 +388,7 @@ def main(argv: List[str] | None = None) -> int:
             env_cfg=env_cfg,
             tools=tools,
             config_dir=cfg_path.parent,
+            config_path=cfg_path,
             ssh_cfg=ssh_cfg,
         )
         print(f"DarkBox Foundry Live HUD listening on http://{args.host}:{srv.server_port}", flush=True)
@@ -496,6 +498,7 @@ def main(argv: List[str] | None = None) -> int:
                 env_cfg=env_cfg,
                 tools=tools,
                 config_dir=cfg_path.parent,
+                config_path=cfg_path,
                 ssh_cfg=ssh_cfg,
                 external_running=run_active,
             )

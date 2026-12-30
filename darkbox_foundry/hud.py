@@ -103,6 +103,44 @@ dialog::backdrop{background:#060810c9}
 dialog label{display:block;margin:15px 0 6px}
 dialog form>.flex{justify-content:end;margin-top:18px}
 #fileModal{width:min(920px,94vw)}
+#accountsBtn{min-height:32px;border-color:#697293;background:#1e2232;color:#e9e6ff}
+#accountsBtn:hover{background:#292f45;border-color:var(--accent)}
+#accountsModal{width:min(880px,96vw);padding:0;overflow:hidden}
+#accountsModal .acc-wrap{display:flex;flex-direction:column;max-height:88vh}
+#accountsModal .acc-head,#accountsModal .acc-foot{padding:16px 20px;border-bottom:1px solid var(--line);background:#121520}
+#accountsModal .acc-foot{border-bottom:none;border-top:1px solid var(--line)}
+#accountsModal .acc-body{padding:16px 20px;overflow:auto;display:grid;gap:14px}
+#accountsModal label{display:inline-flex;align-items:center;gap:7px;margin:0;cursor:pointer;font-size:13px;color:var(--text)}
+#accountsModal input[type="checkbox"],#accountsModal input[type="radio"]{width:17px;height:17px;min-height:0;padding:0;display:inline-block;accent-color:var(--accent);cursor:pointer;flex:none}
+.acc-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;background:var(--sink);border:1px solid var(--line);border-radius:10px}
+.acc-banner{padding:10px 14px;border-radius:8px;border:1px solid #49506a;background:#1b2030;font-size:13px;color:#e4e8f6}
+.acc-banner.warn{border-color:#7d6237;background:#261f14;color:var(--gold)}
+.acc-banner.good{border-color:#2b6b58;background:#132622;color:var(--mint)}
+.acc-card{background:var(--sink);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:grid;gap:11px}
+.acc-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.acc-name{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.acc-badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;border:1px solid #3a4054;background:#1b1f2d;color:var(--muted)}
+.acc-badge.ok{border-color:#2a725a;background:#132c24;color:var(--mint)}
+.acc-badge.off{border-color:#695434;background:#261f14;color:var(--gold)}
+.acc-roles{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:9px 12px;background:#151824;border-radius:8px;border:1px solid #262b3b}
+.acc-roles label.disabled{opacity:.55;cursor:not-allowed}
+.acc-warn{font-size:12px;color:var(--gold)}
+.acc-slots{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.slot-pill{display:inline-flex;align-items:center;gap:6px;border-radius:6px;border:1px solid #343947;background:#171b27;font:12px/1.4 var(--mono);padding:4px 8px;color:#d4d8e7;max-width:100%}
+.slot-pill button{min-height:0;padding:0 5px;border:none;background:transparent;color:var(--muted);font-size:14px}
+.slot-pill button:hover{color:var(--red);background:transparent}
+.acc-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.acc-cmd{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.acc-mini{min-height:30px;padding:0 10px;font-size:12px}
+.device-box{padding:12px 14px;border-radius:10px;border:1px solid #48688c;background:#121d2b;display:grid;gap:8px}
+.device-box a{color:var(--mint);font-weight:700;word-break:break-all}
+.device-code{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
+.device-code strong{font:700 20px/1.2 var(--mono);letter-spacing:2px;padding:6px 12px;border-radius:8px;background:#0b111a;border:1px solid #426085;color:#fff}
+@media(max-width:460px){
+ #accountsModal .acc-head,#accountsModal .acc-foot,#accountsModal .acc-body{padding:12px}
+ .acc-card{padding:11px 12px}
+ .acc-roles{gap:10px}
+}
 pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;max-height:65vh;overflow:auto}
 #notice{position:fixed;top:14px;right:16px;z-index:40;max-width:min(420px,92vw);pointer-events:none;background:#303548;color:white;border:1px solid #49506a;border-radius:10px;padding:10px 16px;box-shadow:0 5px 22px #0006}
 #notice:empty{display:none}
@@ -133,7 +171,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  button,select{font-size:15px;min-height:40px;padding:0 10px}
  textarea,input{font-size:16px}#humanInput{min-height:40px}
  .compose{padding:6px;margin:6px 10px 0}.compose .flex{gap:5px}
- #pauseBtn{margin:0;min-height:36px}
+ #pauseBtn,#accountsBtn{margin:0;min-height:36px}
  #backendPill{border:none;padding:0;font-size:15px;color:#f7f8ff}
  .status{font-size:15px}
  .msg{gap:10px;margin:6px 0 10px}
@@ -144,7 +182,14 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
 @media(max-width:460px){
  .wrap{padding:0 10px}.brand{font-size:16px}.brand svg{width:23px}
  header .wrap{gap:10px;padding:8px 10px;min-height:58px}
- header .flex{gap:10px}.brand{gap:8px;font-size:15px}
+ header .wrap{display:grid;grid-template-columns:1fr auto auto;gap:8px}
+ header .flex{display:contents}
+ header .brand{grid-column:1/3;gap:8px;font-size:15px}
+ header #statusPill{grid-column:3;grid-row:1;justify-self:end}
+ header #preview{text-align:center}
+ header #preview[hidden]+#accountsBtn{grid-column:1/3}
+ #accountsBtn,#pauseBtn{min-height:34px;padding:0 9px;font-size:13px}
+ #preview{padding:4px 9px;font-size:13px}
  #statusPill.status:not(.warn):not(.bad){color:#22C55E}
  .project .flex{grid-template-columns:1fr 1fr}
  #runSelect{grid-column:1/-1;grid-row:2}
@@ -202,7 +247,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  <div class="brand">
  <svg width="30" height="32" viewBox="0 0 30 32" aria-hidden="true"><path fill="#d2c6ff" d="M15 0 29 8 15 16 1 8Z"/><path fill="#a68afa" d="m1 10 13 7.5V32L1 24.5Z"/><path fill="#7556db" d="m16 17.5 13-7.5v14.5L16 32Z"/><path fill="#171523" d="M15 5 20 8 15 11 10 8Z"/></svg>
  DarkBox Foundry <span id="backendPill"></span></div>
- <div class="flex"><a id="preview" hidden target="_blank" rel="noopener noreferrer">Open Live App</a><span class="status" id="statusPill">Connecting</span><button id="pauseBtn">Pause</button></div>
+ <div class="flex"><a id="preview" hidden target="_blank" rel="noopener noreferrer">Open Live App</a><button id="accountsBtn" type="button">Accounts &amp; Roles</button><span class="status" id="statusPill">Connecting</span><button id="pauseBtn">Pause</button></div>
 </div></header>
 <div class="capbar" id="capStrip" aria-label="Capabilities and tools"><b>Capabilities</b></div>
 <main class="wrap">
@@ -267,6 +312,45 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  <div class="flex"><button type="button" id="cancelBtn">Cancel</button><button class="primary">Create project</button></div>
 </form></dialog>
 <dialog id="fileModal"><div class="spread"><h2 id="modalTitle">File</h2><button id="closeBtn">Close</button></div><pre id="modalContent"></pre></dialog>
+<dialog id="accountsModal" aria-labelledby="accountsModalTitle">
+ <div class="acc-wrap">
+  <div class="acc-head spread">
+   <div>
+    <h2 id="accountsModalTitle"><i data-icon="team"></i>Accounts &amp; Roles</h2>
+    <p class="sub" id="accountsSubtitle">Connect CLI accounts, assign Builder / Judge / Co-Pilot roles, and save straight to foundry.toml.</p>
+   </div>
+   <div class="flex">
+    <span class="acc-badge" id="accountsModeBadge">Loading…</span>
+    <button type="button" id="closeAccountsBtn">Close</button>
+   </div>
+  </div>
+  <div class="acc-body">
+   <div class="acc-bar">
+    <div>
+     <b>1-Click $HOME OAuth Import</b>
+     <p class="sub">Copies only vendor OAuth files into <code>~/.darkbox-profiles/</code> — never touches <code>~/.ssh</code> or <code>~/.aws</code>.</p>
+    </div>
+    <div class="flex">
+     <button type="button" id="importHomeBtn">Import $HOME Login</button>
+     <button type="button" id="refreshAccountsBtn">Refresh Status</button>
+    </div>
+   </div>
+   <div id="accountsBanner" class="acc-banner" hidden></div>
+   <div id="codexDeviceBox" class="device-box" hidden></div>
+   <div id="accountsList" class="stack"></div>
+  </div>
+  <div class="acc-foot spread">
+   <div class="flex">
+    <label><input type="radio" name="copilotVendor" value="" id="copilotNoneRadio"> No Co-Pilot</label>
+    <span class="sub" id="accountsSummary"></span>
+   </div>
+   <div class="flex">
+    <button type="button" id="cancelAccountsBtn">Cancel</button>
+    <button type="button" class="primary" id="saveAccountsBtn">Save Roles to foundry.toml</button>
+   </div>
+  </div>
+ </div>
+</dialog>
 <div role="status" id="notice"></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -546,6 +630,259 @@ $('projectForm').onsubmit=async e=>{
 };
 $('switchBtn').onclick=async()=>{
   if(await post('switch-run',{run_name:$('runSelect').value}))$('humanInput').value='';
+};
+let accountsDraft=null, devicePollTimer=null, activeDeviceSession=null;
+function stopDevicePoll(){
+  if(devicePollTimer){clearInterval(devicePollTimer);devicePollTimer=null;}
+}
+function showAccBanner(msg,tone=''){
+  const el=$('accountsBanner');
+  el.hidden=!msg;
+  el.className='acc-banner'+(tone?' '+tone:'');
+  el.textContent=msg||'';
+}
+async function copyText(text,label='Copied'){
+  try{
+    if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);}
+    else{
+      const ta=document.createElement('textarea');
+      ta.value=text;ta.style.position='fixed';ta.style.opacity='0';
+      document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();
+    }
+    tell(label+': '+text);
+  }catch(e){tell('Copy manually: '+text);}
+}
+function renderDeviceBox(sess){
+  const box=$('codexDeviceBox');
+  if(!sess){box.hidden=true;box.innerHTML='';return;}
+  activeDeviceSession=sess;
+  box.hidden=false;
+  const done=!!sess.logged_in||sess.status==='logged_in';
+  const failed=sess.status==='failed';
+  const badge=done?'<span class="acc-badge ok">Logged in</span>':failed?'<span class="acc-badge off">Failed</span>':'<span class="acc-badge off">Waiting for browser login…</span>';
+  const url=sess.verification_url||'https://auth.openai.com/codex/device';
+  const code=sess.user_code||'';
+  box.innerHTML=`
+    <div class="spread"><b>Codex Device Login (${esc(sess.slot_dir)})</b>${badge}</div>
+    <p class="sub">${esc(sess.message||'')}</p>
+    ${done?'':`<div>1. Open <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)} ↗</a></div>`}
+    ${code&&!done?`<div class="device-code"><span>2. Enter one-time code:</span><strong>${esc(code)}</strong><button type="button" class="acc-mini" id="copyDeviceCodeBtn">Copy Code</button></div>`:''}
+  `;
+  const copyBtn=$('copyDeviceCodeBtn');
+  if(copyBtn) copyBtn.onclick=()=>copyText(code,'Copied Codex device code');
+}
+const MIN_SLOTS_WARN='Select at least 2 Builder CLI slots (or failover slots) for real Dual-Zone peer collaboration.';
+function updateAccountsSummary(){
+  if(!accountsDraft)return;
+  const bs=accountsDraft.vendors.filter(v=>v.roles.builder).length;
+  const js=accountsDraft.vendors.filter(v=>v.roles.judge).length;
+  const cp=accountsDraft.copilot_adapter||'None';
+  $('accountsSummary').textContent=`Selected: ${bs} builder${bs===1?'':'s'} · ${js} judge${js===1?'':'s'} · Co-Pilot: ${cp}`;
+  $('copilotNoneRadio').checked=!accountsDraft.copilot_adapter;
+  if(bs<2){
+    showAccBanner(MIN_SLOTS_WARN,'warn');
+  }else if($('accountsBanner').textContent===MIN_SLOTS_WARN){
+    showAccBanner('');
+  }
+}
+function renderAccountsModal(){
+  if(!accountsDraft)return;
+  const d=accountsDraft;
+  $('accountsModeBadge').textContent=d.demo?'Demo preview (host files untouched)':(d.config_path?'Config: '+d.config_path:'In-memory roster');
+  $('accountsSubtitle').textContent=d.demo
+    ?'Interactive preview: test role assignments and connect actions safely without touching host files.'
+    :`Manage all 5 CLIs (${d.backend} builders · ${d.judge_backend} judges) without hand-editing foundry.toml.`;
+  $('accountsList').innerHTML=d.vendors.map((v,idx)=>{
+    const connBadge=v.connected?'<span class="acc-badge ok">Connected</span>':'<span class="acc-badge off">Not logged in</span>';
+    const srcBits=[];
+    if(!v.installed&&!d.demo) srcBits.push('CLI not on PATH');
+    if(v.home_auth_detected) srcBits.push('$HOME session');
+    if(v.isolated_profile_count>0) srcBits.push(`${v.isolated_profile_count} isolated profile${v.isolated_profile_count===1?'':'s'}`);
+    if(!srcBits.length) srcBits.push(v.connected?'Profile ready':'0 isolated profiles');
+    const slotsHtml=v.profile_dirs.map((p,si)=>{
+      const detail=(v.slots||[]).find(s=>s.path===p);
+      const mark=detail?.authenticated?'✓':'○';
+      const rm=si>0?`<button type="button" title="Remove failover slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
+      return `<span class="slot-pill"><span class="${detail?.authenticated?'good':''}">${mark}</span>${esc(p)}${rm}</span>`;
+    }).join('');
+    const connectControl=v.supports_device_login
+      ?`<button type="button" class="acc-mini primary" data-device-login="${idx}">Device Login</button>
+        <span class="acc-cmd"><code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`
+      :`<span class="acc-cmd">Terminal login: <code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`;
+    return `<div class="acc-card" data-vendor="${esc(v.adapter)}">
+      <div class="acc-top">
+        <div class="acc-name"><b>${esc(v.label)}</b><code>${esc(v.adapter)}</code>${connBadge}</div>
+        <span class="sub">${esc(srcBits.join(' · '))}</span>
+      </div>
+      <div class="acc-roles">
+        <label><input type="checkbox" data-role="builder" data-idx="${idx}" ${v.roles.builder?'checked':''}> Zone 1 Builder Team</label>
+        <label class="${v.supports_judge?'':'disabled'}"><input type="checkbox" data-role="judge" data-idx="${idx}" ${v.roles.judge?'checked':''} ${v.supports_judge?'':'disabled'}> Zone 2 Judge</label>
+        <label class="${v.supports_copilot?'':'disabled'}"><input type="radio" name="copilotVendor" value="${esc(v.adapter)}" data-role="copilot" data-idx="${idx}" ${d.copilot_adapter===v.adapter?'checked':''} ${v.supports_copilot?'':'disabled'}> Operator Co-Pilot</label>
+      </div>
+      ${v.judge_warning?`<div class="acc-warn">⚠ ${esc(v.judge_warning)}</div>`:''}
+      <div class="acc-slots">
+        <span class="sub">Slots:</span>${slotsHtml}
+        <button type="button" class="acc-mini" data-add-slot="${idx}">+ Add Failover Slot</button>
+      </div>
+      <div class="acc-actions">
+        <div class="flex">${connectControl}</div>
+        <button type="button" class="acc-mini" data-import-one="${idx}">Import $HOME</button>
+      </div>
+    </div>`;
+  }).join('');
+  for(const inp of $('accountsList').querySelectorAll('input[data-role]')){
+    inp.onchange=()=>{
+      const idx=Number(inp.dataset.idx), role=inp.dataset.role;
+      const v=accountsDraft.vendors[idx];
+      if(role==='copilot'){
+        accountsDraft.copilot_adapter=inp.value;
+        accountsDraft.vendors.forEach(item=>{item.roles.copilot=item.adapter===inp.value;});
+      }else{
+        v.roles[role]=inp.checked;
+      }
+      updateAccountsSummary();
+    };
+  }
+  for(const btn of $('accountsList').querySelectorAll('button[data-add-slot]')){
+    btn.onclick=()=>{
+      const v=accountsDraft.vendors[Number(btn.dataset.addSlot)];
+      const existing=new Set(v.profile_dirs);
+      let next=v.next_failover_slot;
+      if(!next||existing.has(next)){
+        let n=v.profile_dirs.length+1;
+        do{next=`~/.darkbox-profiles/${v.adapter}-slot-${n++}`;}while(existing.has(next));
+      }
+      v.profile_dirs.push(next);
+      v.slots=[...(v.slots||[]),{path:next,authenticated:false,source:'none'}];
+      renderAccountsModal();
+    };
+  }
+  for(const btn of $('accountsList').querySelectorAll('button[data-rm-slot]')){
+    btn.onclick=()=>{
+      const [vi,si]=btn.dataset.rmSlot.split(':').map(Number);
+      const v=accountsDraft.vendors[vi];
+      if(si>0&&si<v.profile_dirs.length){
+        const removed=v.profile_dirs.splice(si,1)[0];
+        v.slots=(v.slots||[]).filter(s=>s.path!==removed);
+        renderAccountsModal();
+      }
+    };
+  }
+  for(const btn of $('accountsList').querySelectorAll('button[data-copy-cmd]')){
+    btn.onclick=()=>{
+      const v=accountsDraft.vendors[Number(btn.dataset.copyCmd)];
+      copyText(v.login_cmd,'Copied login command');
+    };
+  }
+  for(const btn of $('accountsList').querySelectorAll('button[data-import-one]')){
+    btn.onclick=()=>importHomeLogin(accountsDraft.vendors[Number(btn.dataset.importOne)].adapter);
+  }
+  for(const btn of $('accountsList').querySelectorAll('button[data-device-login]')){
+    btn.onclick=()=>startCodexDeviceLogin(accountsDraft.vendors[Number(btn.dataset.deviceLogin)]);
+  }
+  updateAccountsSummary();
+}
+function mergeAccountStatusPreservingDraft(fresh){
+  if(!accountsDraft){accountsDraft=fresh;return;}
+  const byAd=Object.fromEntries(accountsDraft.vendors.map(v=>[v.adapter,v]));
+  fresh.vendors=fresh.vendors.map(fv=>{
+    const prev=byAd[fv.adapter];
+    if(!prev)return fv;
+    return {...fv,roles:{...prev.roles},profile_dirs:[...prev.profile_dirs]};
+  });
+  fresh.copilot_adapter=accountsDraft.copilot_adapter;
+  accountsDraft=fresh;
+}
+async function loadAccounts(preserveDraft=false){
+  try{
+    const r=await fetch('/api/accounts',{cache:'no-store'});
+    const data=await r.json();
+    if(!data.ok)throw Error(data.error||r.statusText);
+    if(preserveDraft) mergeAccountStatusPreservingDraft(data);
+    else accountsDraft=data;
+    if(!preserveDraft){
+      const warns=data.slot_validation?.warnings||[];
+      showAccBanner(warns[0]||'',warns.length?'warn':'');
+      const liveSess=(data.device_sessions||[]).slice(-1)[0];
+      if(liveSess&&liveSess.status==='awaiting_auth') renderDeviceBox(liveSess);
+      else renderDeviceBox(null);
+    }
+    renderAccountsModal();
+  }catch(e){showAccBanner('Failed to load accounts: '+e.message,'warn');}
+}
+async function importHomeLogin(adapter=''){
+  showAccBanner('Importing $HOME OAuth session(s)…');
+  const res=await post('accounts/connect',{action:'import_home',adapter});
+  if(res){
+    if(res.accounts) mergeAccountStatusPreservingDraft(res.accounts);
+    renderAccountsModal();
+    showAccBanner(res.message||'Imported $HOME login.','good');
+  }
+}
+async function startCodexDeviceLogin(vendor){
+  stopDevicePoll();
+  const unauth=(vendor.profile_dirs||[]).find(p=>!(vendor.slots||[]).find(s=>s.path===p&&s.authenticated));
+  const slot=unauth||(vendor.profile_dirs&&vendor.profile_dirs[0])||'~/.darkbox-profiles/codex-main';
+  showAccBanner('Starting Codex Device Login…');
+  const res=await post('accounts/connect',{action:'device_login',adapter:'codex',slot_dir:slot});
+  if(!res||!res.session)return;
+  renderDeviceBox(res.session);
+  showAccBanner('Complete sign-in in your browser using the verification link and one-time code below.','good');
+  if(!res.session.logged_in){
+    const sid=res.session.session_id;
+    devicePollTimer=setInterval(async()=>{
+      if(!$('accountsModal').open){stopDevicePoll();return;}
+      try{
+        const r=await fetch('/api/accounts?session_id='+encodeURIComponent(sid),{cache:'no-store'});
+        const data=await r.json();
+        if(data.session) renderDeviceBox(data.session);
+        if(data.ok){mergeAccountStatusPreservingDraft(data);renderAccountsModal();}
+        if(data.session&&(data.session.logged_in||data.session.status==='failed')){
+          stopDevicePoll();
+          showAccBanner(data.session.message||'Codex login updated.',data.session.logged_in?'good':'warn');
+        }
+      }catch(_e){}
+    },2000);
+  }
+}
+$('accountsBtn').onclick=async()=>{
+  accountsDraft=null;
+  $('accountsModal').showModal();
+  await loadAccounts(false);
+};
+$('closeAccountsBtn').onclick=$('cancelAccountsBtn').onclick=()=>{stopDevicePoll();$('accountsModal').close();};
+$('accountsModal').addEventListener('close',stopDevicePoll);
+$('importHomeBtn').onclick=()=>importHomeLogin('');
+$('refreshAccountsBtn').onclick=()=>loadAccounts(true);
+$('copilotNoneRadio').onchange=()=>{
+  if(!accountsDraft)return;
+  accountsDraft.copilot_adapter='';
+  accountsDraft.vendors.forEach(v=>{v.roles.copilot=false;});
+  updateAccountsSummary();
+};
+$('saveAccountsBtn').onclick=async()=>{
+  if(!accountsDraft)return;
+  $('saveAccountsBtn').disabled=true;
+  const payload={
+    copilot_adapter:accountsDraft.copilot_adapter||'',
+    vendors:accountsDraft.vendors.map(v=>({
+      adapter:v.adapter,
+      builder:!!v.roles.builder,
+      judge:!!v.roles.judge,
+      copilot:accountsDraft.copilot_adapter===v.adapter,
+      profile_dirs:v.profile_dirs,
+      model:v.model,
+      reasoning_effort:v.reasoning_effort,
+      focus:v.focus,
+    })),
+  };
+  const res=await post('accounts/save',payload);
+  $('saveAccountsBtn').disabled=false;
+  if(res){
+    stopDevicePoll();
+    $('accountsModal').close();
+    tell(res.message||'Saved roles to foundry.toml.');
+  }
 };
 refresh();
 setInterval(refresh,2000);

@@ -15,10 +15,10 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from .adapters import AgentSpec, ExecResult, describe_isolation, run_agent_local
 from .capabilities import EnvironmentConfig, ToolSpec, discover_capabilities, write_capability_map
-from .doctor import validate_cli_slots
+from .doctor import seed_profiles_from_home, validate_cli_slots
 from .hud import HUD_HTML
 from .preview import Preview
-from . import advisor, live
+from . import accounts, advisor, live
 from .sandbox import run_foundry_loop
 from .ssh_backend import SSHConfig
 from .workspace import ensure_arsenal, init_workspace, inject_board_note, list_runs, switch_run
@@ -134,6 +134,10 @@ def create_hud_server(
     env_config: Optional[EnvironmentConfig | Dict[str, Any]] = None,
     tools: Sequence[ToolSpec | Dict[str, Any]] = (),
     config_dir: Optional[pathlib.Path] = None,
+    config_path: Optional[pathlib.Path] = None,
+    profiles_root: Optional[pathlib.Path] = None,
+    home_dir: Optional[pathlib.Path] = None,
+    device_manager: Optional[accounts.DeviceLoginManager] = None,
     ssh_config: Optional[SSHConfig | Dict[str, Any]] = None,
     preview_url: str = "",
     preview_cmd: Optional[Sequence[str]] = None,
@@ -143,18 +147,54 @@ def create_hud_server(
 ) -> ThreadingHTTPServer:
     ops_room_dir.mkdir(parents=True, exist_ok=True)
     pause_file = ops_room_dir / "PAUSE_FOUNDRY"
-    pilot = advisor.configure(copilot)
+    builders_list: List[AgentSpec] = list(builders)
+    judges_list: List[AgentSpec] = list(judges)
+    copilot_cfg: Optional[dict] = dict(copilot) if copilot else None
+    pilot = advisor.configure(copilot_cfg)
     pilot_lock = threading.Lock()
+    # Serialize CLI turns separately. State polling and role edits need the roster lock.
+    advice_lock = threading.Lock()
+    demo_connected = {"codex", "claude", "grok"}
+    dev_mgr = device_manager or accounts.DeviceLoginManager(
+        profiles_root=profiles_root,
+        home_dir=home_dir,
+    )
 
     def state():
+        with worker_lock:
+            cur_builders = list(builders_list)
+            cur_judges = list(judges_list)
         data = _collect_workspace_state(
             name=name, backend=backend, workspace_dir=workspace_dir,
             runs_archive_dir=runs_archive_dir, arsenal_dir=arsenal_dir,
-            ops_room_dir=ops_room_dir, builders=builders, judges=judges,
+            ops_room_dir=ops_room_dir, builders=cur_builders, judges=cur_judges,
         )
         data["live_status"] = live.snapshot(ops_room_dir)
-        data["copilot"] = advisor.DEMO_LABEL if backend == "demo" else (pilot.adapter if pilot else "")
+        data["judge_backend"] = judge_backend
+        with pilot_lock:
+            cur_pilot = pilot
+        data["copilot"] = advisor.DEMO_LABEL if backend == "demo" else (cur_pilot.adapter if cur_pilot else "")
         return data
+
+    def _accounts_state() -> Dict[str, Any]:
+        with worker_lock:
+            cur_builders = list(builders_list)
+            cur_judges = list(judges_list)
+        with pilot_lock:
+            cur_copilot = dict(copilot_cfg) if copilot_cfg else None
+        return accounts.collect_accounts_state(
+            backend=backend,
+            judge_backend=judge_backend,
+            builders=cur_builders,
+            judges=cur_judges,
+            copilot=cur_copilot,
+            config_path=config_path,
+            profiles_root=dev_mgr.profiles_root,
+            home_dir=dev_mgr.home_dir,
+            device_manager=dev_mgr,
+            demo_connected=demo_connected,
+            which_fn=dev_mgr.which_fn,
+        )
 
     worker_lock = threading.RLock()
     preview = Preview(workspace_dir, preview_cmd if backend == "local" else None)
@@ -203,11 +243,13 @@ def create_hud_server(
         return "saved_project"
 
     def _launch_background_rounds(extra_rounds: int) -> bool:
-        if not builders:
-            return False
         with worker_lock:
+            if not builders_list:
+                return False
             if _running():
                 return True
+            run_builders = list(builders_list)
+            run_judges = list(judges_list)
             preview.stop()
             worker_state["running"] = True
             worker_state["error"] = ""
@@ -221,8 +263,8 @@ def create_hud_server(
                     runs_archive_dir=runs_archive_dir,
                     arsenal_dir=arsenal_dir,
                     ops_room_dir=ops_room_dir,
-                    builders=builders,
-                    judges=judges,
+                    builders=run_builders,
+                    judges=run_judges,
                     rules_file=rules_file,
                     skills_dir=skills_dir,
                     judge_backend=judge_backend, verify_cmd=verify_cmd, pass_threshold=pass_threshold,
@@ -308,6 +350,17 @@ def create_hud_server(
                 data["tools"] = data["capabilities"]["tools"]
                 self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
+            if parsed.path == "/api/accounts":
+                qs = urllib.parse.parse_qs(parsed.query)
+                sid = (qs.get("session_id") or [""])[0].strip()
+                session_view = dev_mgr.get_session(sid) if sid else None
+                if backend == "demo" and session_view and session_view.get("logged_in"):
+                    demo_connected.add("codex")
+                payload = _accounts_state()
+                if sid:
+                    payload["session"] = session_view
+                self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if parsed.path == "/api/file":
                 rel = (urllib.parse.parse_qs(parsed.query).get("path") or [""])[0]
                 fp = _safe_workspace_path(workspace_dir, rel)
@@ -354,15 +407,19 @@ def create_hud_server(
                 if not isinstance(message, str) or not 0 < len(message.strip()) <= 3000:
                     self._send(400, b'{"ok":false,"error":"Enter 1 to 3000 characters."}', "application/json")
                     return
-                if not pilot and backend != "demo":
+                with pilot_lock:
+                    cur_pilot = pilot
+                if not cur_pilot and backend != "demo":
                     self._send(409, b'{"ok":false,"error":"Configure [copilot] first."}', "application/json")
                     return
                 try:
-                    with pilot_lock:
+                    with advice_lock:
                         context = state()
+                        if backend != "demo":
+                            context["copilot"] = cur_pilot.adapter
                         context["judge_backend"] = judge_backend
                         reply = advisor.advise(
-                            message.strip(), context, workspace_dir, pilot,
+                            message.strip(), context, workspace_dir, cur_pilot,
                             docker_image, docker_network, arsenal_dir=arsenal_dir,
                             judge_backend=judge_backend,
                             allow_oauth_egress=allow_oauth_egress,
@@ -377,6 +434,12 @@ def create_hud_server(
                     )
                     self._send(502, json.dumps({"ok": False, "error": hint}).encode("utf-8"), "application/json")
                 return
+            if parsed.path == "/api/accounts/connect":
+                self._handle_accounts_connect(body)
+                return
+            if parsed.path == "/api/accounts/save":
+                self._handle_accounts_save(body)
+                return
             with worker_lock:
                 if parsed.path in ("/api/new-project", "/api/switch-run") and _running():
                     self._send(409, b'{"ok":false,"error":"Wait for the current run to finish."}', "application/json")
@@ -386,7 +449,7 @@ def create_hud_server(
                     or (parsed.path == "/api/new-project" and str(body.get("goal") or "").strip())
                 )
                 if starts_run and not _running():
-                    slots = validate_cli_slots(builders, judges, judge_backend=judge_backend)
+                    slots = validate_cli_slots(builders_list, judges_list, judge_backend=judge_backend)
                     if not slots["ok"]:
                         # Reject before archiving a project or writing an instruction.
                         reason = {"ok": False, "code": "MIN_CLI_SLOTS_REQUIRED",
@@ -394,6 +457,222 @@ def create_hud_server(
                         self._send(409, json.dumps(reason).encode("utf-8"), "application/json")
                         return
                 self._action(parsed, body, rounds)
+
+        def _handle_accounts_connect(self, body: dict) -> None:
+            action = str(body.get("action") or "").strip().lower()
+            adapter = str(body.get("adapter") or "").strip().lower()
+            slot_dir = str(body.get("slot_dir") or "").strip() or None
+
+            if action == "import_home":
+                if adapter and adapter not in accounts.SUPPORTED_ADAPTERS:
+                    self._send(400, b'{"ok":false,"error":"Unsupported CLI adapter."}', "application/json")
+                    return
+                if backend == "demo":
+                    targets = [adapter] if adapter else ["codex", "agy", "claude", "grok"]
+                    demo_connected.update(targets)
+                    seeded = [
+                        {"adapter": a, "profile_dir": f"~/.darkbox-profiles/{a}-main", "copied": ["demo-preview"]}
+                        for a in targets
+                    ]
+                    payload = {
+                        "ok": True,
+                        "demo": True,
+                        "action": "import_home",
+                        "seeded": seeded,
+                        "message": "Demo preview: simulated $HOME OAuth import (host files untouched).",
+                        "accounts": _accounts_state(),
+                    }
+                    self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                    return
+                res = seed_profiles_from_home(
+                    profiles_root=dev_mgr.profiles_root,
+                    home_dir=dev_mgr.home_dir,
+                    adapters=[adapter] if adapter else None,
+                    overwrite=bool(body.get("overwrite", False)),
+                )
+                seeded = res.get("seeded") or []
+                msg = (
+                    f"Imported OAuth session(s) for {', '.join(s['adapter'] for s in seeded)} into isolated profiles."
+                    if seeded
+                    else "No new $HOME OAuth sessions were copied (already imported or not logged in on $HOME)."
+                )
+                payload = {
+                    "ok": True,
+                    "demo": False,
+                    "action": "import_home",
+                    "seeded": seeded,
+                    "message": msg,
+                    "accounts": _accounts_state(),
+                }
+                self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                return
+
+            if action == "device_login":
+                target_ad = adapter or "codex"
+                if target_ad != "codex":
+                    cmd = accounts.VENDOR_LOGIN_CMDS.get(target_ad, f"{target_ad} login")
+                    self._send(
+                        400,
+                        json.dumps({
+                            "ok": False,
+                            "error": f"Browser Device Login is supported for Codex. For {target_ad}, run `{cmd}` in your terminal.",
+                            "login_cmd": cmd,
+                        }).encode("utf-8"),
+                        "application/json",
+                    )
+                    return
+                if backend == "demo":
+                    sess = dev_mgr.start_demo_codex_login(slot_dir)
+                    payload = {
+                        "ok": True,
+                        "demo": True,
+                        "action": "device_login",
+                        "session": sess,
+                        "accounts": _accounts_state(),
+                    }
+                    self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                    return
+                try:
+                    sess = dev_mgr.start_codex_login(slot_dir)
+                except (ValueError, FileNotFoundError) as exc:
+                    self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
+                    return
+                except OSError as exc:
+                    self._send(
+                        502,
+                        json.dumps({"ok": False, "error": f"Failed to start Codex device login ({type(exc).__name__})."}).encode("utf-8"),
+                        "application/json",
+                    )
+                    return
+                payload = {
+                    "ok": True,
+                    "demo": False,
+                    "action": "device_login",
+                    "session": sess,
+                    "accounts": _accounts_state(),
+                }
+                self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                return
+
+            if action == "poll_device":
+                sid = str(body.get("session_id") or "").strip()
+                sess = dev_mgr.get_session(sid) if sid else None
+                if sess is None:
+                    self._send(404, b'{"ok":false,"error":"Device login session not found."}', "application/json")
+                    return
+                if backend == "demo" and sess.get("logged_in"):
+                    demo_connected.add("codex")
+                payload = {
+                    "ok": True,
+                    "demo": backend == "demo",
+                    "action": "poll_device",
+                    "session": sess,
+                    "accounts": _accounts_state(),
+                }
+                self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                return
+
+            if action == "login_command":
+                if adapter not in accounts.SUPPORTED_ADAPTERS:
+                    self._send(400, b'{"ok":false,"error":"Unsupported CLI adapter."}', "application/json")
+                    return
+                payload = {
+                    "ok": True,
+                    "action": "login_command",
+                    "adapter": adapter,
+                    "login_cmd": accounts.VENDOR_LOGIN_CMDS[adapter],
+                    "install_hint": accounts.VENDOR_META[adapter]["install_hint"],
+                }
+                self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                return
+
+            self._send(400, b'{"ok":false,"error":"Unsupported connect action."}', "application/json")
+
+        def _handle_accounts_save(self, body: dict) -> None:
+            nonlocal copilot_cfg, pilot
+            with worker_lock:
+                if _running():
+                    self._send(409, b'{"ok":false,"error":"Wait for the current run to finish before changing roles."}', "application/json")
+                    return
+                try:
+                    new_builders, new_judges, new_copilot = accounts.build_roles_from_payload(
+                        body,
+                        judge_backend=judge_backend,
+                        existing_builders=builders_list,
+                        existing_judges=judges_list,
+                        profiles_root=dev_mgr.profiles_root,
+                        home_dir=dev_mgr.home_dir,
+                    )
+                    new_pilot = advisor.configure(new_copilot)
+                except ValueError as exc:
+                    self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
+                    return
+
+                if backend == "demo":
+                    toml_preview = accounts.update_foundry_toml_roles(
+                        "",
+                        builders=new_builders,
+                        judges=new_judges,
+                        copilot=new_copilot,
+                    )
+                    builders_list[:] = new_builders
+                    judges_list[:] = new_judges
+                    with pilot_lock:
+                        copilot_cfg = new_copilot
+                        pilot = new_pilot
+                    acc = _accounts_state()
+                    payload = {
+                        "ok": True,
+                        "demo": True,
+                        "saved_to_disk": False,
+                        "toml_preview": toml_preview,
+                        "message": "Demo preview: roles applied in memory (host files untouched).",
+                        "accounts": acc,
+                        "slot_validation": acc["slot_validation"],
+                    }
+                    self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                    return
+
+                saved_to_disk = False
+                if config_path is not None:
+                    try:
+                        existing_text = config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
+                        updated_toml = accounts.update_foundry_toml_roles(
+                            existing_text,
+                            builders=new_builders,
+                            judges=new_judges,
+                            copilot=new_copilot,
+                        )
+                        accounts.write_toml_atomic(config_path, updated_toml)
+                        saved_to_disk = True
+                    except (OSError, ValueError) as exc:
+                        self._send(
+                            500,
+                            json.dumps({"ok": False, "error": f"Could not save config ({type(exc).__name__})."}).encode("utf-8"),
+                            "application/json",
+                        )
+                        return
+
+                builders_list[:] = new_builders
+                judges_list[:] = new_judges
+                with pilot_lock:
+                    copilot_cfg = new_copilot
+                    pilot = new_pilot
+                acc = _accounts_state()
+                payload = {
+                    "ok": True,
+                    "demo": False,
+                    "saved_to_disk": saved_to_disk,
+                    "config_path": config_path.name if config_path else "",
+                    "message": (
+                        f"Saved roles to {config_path.name} and reloaded live roster."
+                        if saved_to_disk
+                        else "Reloaded live roster in memory (no config file path attached)."
+                    ),
+                    "accounts": acc,
+                    "slot_validation": acc["slot_validation"],
+                }
+                self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
 
         def _action(self, parsed: urllib.parse.ParseResult, body: dict, rounds: int) -> None:
             if parsed.path == "/api/inject":
@@ -415,7 +694,7 @@ def create_hud_server(
                 preview.stop()
                 res = init_workspace(
                     workspace_dir, runs_archive_dir, arsenal_dir,
-                    new_run=True, archive_label=_infer_current_slug(), run_title=title, agent_count=len(builders),
+                    new_run=True, archive_label=_infer_current_slug(), run_title=title, agent_count=len(builders_list),
                 )
                 _move_verdicts(res["archived_to"])
                 write_capability_map(workspace_dir, _capabilities(refresh=True))
@@ -449,6 +728,7 @@ def create_hud_server(
             with worker_lock:
                 closed = True
                 preview.stop()
+            dev_mgr.close_all()
 
         def shutdown(self):
             super().shutdown()
