@@ -14,13 +14,7 @@
 ## 3 Onboarding Paths
 
 ### Path 1 — Zero-Prereq Blank Machine (`install.sh` / `install.ps1`)
-
-Download just `install.sh` or `install.ps1` from your trusted repository in a browser.
-Open a terminal in Downloads and copy the repository’s HTTPS clone URL when prompted.
-No Git checkout is required. Allow time for package downloads and the first Docker build.
-Both installers also accept `FOUNDRY_REPO_URL`. Windows uses winget for Node.js LTS.
-
-Fresh Linux (Ubuntu/Debian/Fedora/Arch), macOS, headless VPS, or clean Windows 10/11 (`winget`): checks/installs `git`, `python3 >= 3.11`, optional Docker and Node/npm vendor CLIs (`codex`, `claude`, `opencode`), clones/updates the repo, and launches `foundry up`.
+Download just `install.sh` or `install.ps1` from your trusted repository (no Git checkout needed; both accept `FOUNDRY_REPO_URL`). On fresh Linux (Ubuntu/Debian/Fedora/Arch), macOS, headless VPS, or clean Windows 10/11 (`winget` for Git, Python, Node.js LTS), it installs prerequisites, optional Docker and vendor CLIs (`codex`, `claude`, `opencode`), clones/updates the repo, and launches `foundry up` (allow time for package downloads and the first Docker build).
 
 ```bash
 # Linux / macOS / headless VPS (supports --check and --dry-run)
@@ -96,26 +90,19 @@ Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.
 
 ## Reading a live run
 
-1. Open **Pulse Monitor** in the demo. The gallery shows four HTTP responses.
-   **Open Live App** opens the sample page in a new tab.
-   A redirect counts as healthy, so three of the four probes passed.
-2. Ask the Co-Pilot how to test the empty window.
-   Check the proposed plan before sending it to the board.
-   Sending a plan saves a note. It does not launch a round.
-3. Use **Send & Run** to start builders. Demo runs simulate CLI turns.
-   A real run requires signed-in profiles and a working backend.
-4. Watch the pipeline and the agent cards as builders finish.
-   Slot numbers identify the active account without publishing profile paths.
-   Failover counts cover the lifetime of each agent in the current process.
-5. Check the Layer 1 result before reading Council votes.
-   A failed gate skips the Council. A fast review can be provisional.
-   The pipeline returns to idle when the loop stops.
+1. Open **Pulse Monitor** in the demo: the gallery shows four HTTP responses (`3/4` pass because redirects count as healthy), and **Open Live App** opens the sample page in a new tab.
+2. Ask the Co-Pilot how to test the empty window, review the proposed plan, and send it to the board (saves a note without launching a round).
+3. Use **Send & Run** to start builders (demo runs simulate turns; real runs require signed-in profiles and a working backend).
+4. Watch the 4-stage pipeline and agent cards as builders finish: slot numbers identify the active account without publishing profile paths, and failover counts span the current process.
+5. Check Layer 1 before reading Council votes: a failed gate skips the Council, a fast review can be provisional, and the pipeline returns to idle when the loop stops.
 
 ### Connecting Accounts & Live Co-Pilot (Web UI Wizard + Host/Docker Modes)
 
 If `foundry up` opens the disposable demo, exit with Ctrl+C and run `foundry serve` in the same directory. Visit http://127.0.0.1:8787/ to connect real accounts. A failover slot backs up one builder and does not count as a second peer.
 
 Click **`Accounts & Roles`** in the HUD header (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to configure all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth logins safely (never touches `~/.ssh` or `~/.aws`), run 1-click Codex `Device Login` (`codex login --device-auth` with live verification link + 9-char code polling), checkbox-assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Operator Co-Pilot**, append `+ Add Failover Slot`, and click **Save Roles to foundry.toml** to hot-reload immediately (interactive preview only in `demo` mode).
+
+When a CLI has several profiles, use the checkboxes beside each profile to choose which roles can use it. A new failover inherits the selected roles. Clear Judge on a backup to reserve it for building and advice. If several peers share one CLI, new backups go to the first remaining peer in each selected role.
 
 **Operator Co-Pilot** respects your configured `judge_backend`: `"host"` runs read-only directly on the host over an empty scratch directory (so `agy`, `codex`, `claude`, and `grok` work out-of-the-box without Docker); `"docker"` runs in a disposable `:ro` container using `docker_image`, `docker_network`, and `allow_oauth_egress`. Treat Co-Pilot questions and board context as data shared with the chosen vendor; see [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
 

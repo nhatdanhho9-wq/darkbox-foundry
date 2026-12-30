@@ -185,6 +185,54 @@ class AccountsWizard(unittest.TestCase):
         self.assertEqual(codex["roles"]["builder"], True)
         self.assertIn("~/.darkbox-profiles/codex-slot-2", codex["profile_dirs"])
 
+    def test_same_vendor_peers_and_role_specific_failovers_survive_save(self):
+        from darkbox_foundry.adapters import AgentSpec
+
+        base = self.serve(
+            backend="local", config_path=self.cfg, judge_backend="host",
+            builders=[AgentSpec("First", "codex", "~/first", model="fast"),
+                      AgentSpec("Second", "codex", "~/second", model="large")],
+            judges=[AgentSpec("Trial", "codex", "~/trial", focus="blind_user_trial", model="review")],
+            copilot={"adapter": "codex", "profile_dir": "~/pilot", "model": "chat"},
+        )
+        code, state = self.call(base, "/api/accounts")
+        self.assertEqual(code, 200)
+        vendor = next(v for v in state["vendors"] if v["adapter"] == "codex")
+        self.assertEqual(vendor["role_profiles"], {
+            "builder": ["~/first", "~/second"], "judge": ["~/trial"], "copilot": ["~/pilot"],
+        })
+        vendor["profile_dirs"].append("~/backup")
+        vendor["role_profiles"]["builder"].append("~/backup")
+        vendor["role_profiles"]["copilot"].append("~/backup")
+        code, saved = self.call(base, "/api/accounts/save", state)
+        self.assertEqual(code, 200, saved)
+        parsed = tomllib.loads(self.cfg.read_text(encoding="utf-8"))
+        self.assertEqual([(b["id"], b["model"]) for b in parsed["builders"]],
+                         [("First", "fast"), ("Second", "large")])
+        self.assertEqual(parsed["builders"][0]["profile_dirs"], ["~/first", "~/backup"])
+        self.assertEqual(parsed["builders"][1]["profile_dir"], "~/second")
+        self.assertEqual(parsed["judges"], [{"id": "Trial", "adapter": "codex", "model": "review",
+                                             "profile_dir": "~/trial", "focus": "blind_user_trial"}])
+        self.assertEqual(parsed["copilot"]["model"], "chat")
+        self.assertEqual(parsed["copilot"]["profile_dirs"], ["~/pilot", "~/backup"])
+        self.assertEqual(saved["slot_validation"]["builder_slots"], 2)
+        original = self.cfg.read_bytes()
+        code, state = self.call(base, "/api/accounts")
+        code, saved = self.call(base, "/api/accounts/save", state)
+        self.assertEqual(code, 200, saved)
+        self.assertEqual(self.cfg.read_bytes(), original)
+
+    def test_invalid_role_profile_rejected_before_disk_write(self):
+        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")
+        original = self.cfg.read_bytes()
+        for pool in ([], ["~/unlisted"]):
+            code, result = self.call(base, "/api/accounts/save", {
+                "vendors": [{"adapter": "codex", "builder": True, "profile_dirs": ["~/first"],
+                             "role_profiles": {"builder": pool}}],
+            })
+            self.assertEqual(code, 400, result)
+            self.assertEqual(self.cfg.read_bytes(), original)
+
     def test_import_home_copies_vendor_oauth_and_skips_ssh_and_aws(self):
         base = self.serve(backend="local", config_path=self.cfg)
         code, imported = self.call(base, "/api/accounts/connect", {"action": "import_home", "adapter": "codex"})

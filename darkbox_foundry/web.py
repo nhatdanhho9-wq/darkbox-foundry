@@ -600,6 +600,7 @@ def create_hud_server(
                         judge_backend=judge_backend,
                         existing_builders=builders_list,
                         existing_judges=judges_list,
+                        existing_copilot=copilot_cfg,
                         profiles_root=dev_mgr.profiles_root,
                         home_dir=dev_mgr.home_dir,
                     )

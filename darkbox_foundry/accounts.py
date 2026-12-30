@@ -11,6 +11,7 @@ Provides:
 """
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 import pathlib
@@ -465,6 +466,7 @@ def collect_accounts_state(
         doctor_by_ad = {str(v["adapter"]): v for v in rep.get("vendors") or []}
 
     demo_ready_set = set(demo_connected or {"codex", "claude", "grok"})
+    sessions = device_manager.list_sessions() if device_manager is not None else []
     vendors_out: List[Dict[str, Any]] = []
 
     for ad in SUPPORTED_ADAPTERS:
@@ -474,39 +476,49 @@ def collect_accounts_state(
         is_copilot = copilot_ad == ad
 
         configured_raw: List[str] = []
-        for s in (*b_specs, *j_specs):
-            for p in s.profile_dirs:
-                disp = _display_path(p, eff_home) if not is_demo else p.replace("\\", "/")
+        demo_paths: Dict[str, str] = {}
+
+        def display_pool(paths: Sequence[str]) -> List[str]:
+            pool = []
+            for path in paths:
+                if is_demo:
+                    raw = str(path).replace("\\", "/")
+                    if raw not in demo_paths:
+                        suffix = "main" if not demo_paths else f"slot-{len(demo_paths) + 1}"
+                        demo_paths[raw] = raw if raw.startswith("~/") else f"~/.darkbox-profiles/{ad}-{suffix}"
+                    disp = demo_paths[raw]
+                else:
+                    disp = _display_path(path, eff_home)
                 if disp and disp not in configured_raw:
                     configured_raw.append(disp)
+                if disp and disp not in pool:
+                    pool.append(disp)
+            return pool
+
+        cp_dirs = []
         if is_copilot and copilot:
             cp_dirs = copilot.get("profile_dirs") or ([copilot["profile_dir"]] if copilot.get("profile_dir") else [])
-            for p in cp_dirs:
-                disp = _display_path(str(p), eff_home) if not is_demo else str(p).replace("\\", "/")
-                if disp and disp not in configured_raw:
-                    configured_raw.append(disp)
+        role_profiles = {
+            "builder": display_pool([p for spec in b_specs for p in spec.profile_dirs]),
+            "judge": display_pool([p for spec in j_specs for p in spec.profile_dirs]),
+            "copilot": display_pool(cp_dirs),
+        }
 
         default_slot = f"~/.darkbox-profiles/{ad}-main" if is_demo else _display_path(eff_proot / f"{ad}-main", eff_home)
         if is_demo:
             if not configured_raw:
                 configured_raw = [default_slot]
-            else:
-                # Never leak temp directory paths in demo mode
-                clean_demo_slots: List[str] = []
-                for idx, p in enumerate(configured_raw, 1):
-                    if p.startswith("~/"):
-                        clean_demo_slots.append(p)
-                    else:
-                        clean_demo_slots.append(default_slot if idx == 1 else f"~/.darkbox-profiles/{ad}-slot-{idx}")
-                configured_raw = list(dict.fromkeys(clean_demo_slots))
             connected = ad in demo_ready_set
             installed = True
             auth_source = "profile" if connected else "none"
             home_auth = False
-            isolated_count = len(configured_raw) if connected else 0
+            ready_paths = {default_slot} if connected else set()
+            ready_paths.update(session["slot_dir"] for session in sessions
+                               if session["adapter"] == ad and session["logged_in"])
+            isolated_count = len(ready_paths)
             slot_details = [
-                {"path": s, "authenticated": connected and idx == 0, "source": "profile" if (connected and idx == 0) else "none"}
-                for idx, s in enumerate(configured_raw)
+                {"path": s, "authenticated": s in ready_paths, "source": "profile" if s in ready_paths else "none"}
+                for s in dict.fromkeys([*configured_raw, *sorted(ready_paths)])
             ]
         else:
             dv = doctor_by_ad.get(ad, {})
@@ -531,7 +543,9 @@ def collect_accounts_state(
                         configured_raw.append(disp)
 
             slot_details = []
-            for s in configured_raw:
+            # A completed login may belong to an unsaved draft failover.
+            detected_paths = [_display_path(path, eff_home) for path in detected_isolated]
+            for s in dict.fromkeys([*configured_raw, *detected_paths]):
                 try:
                     resolved = (eff_home / s[2:]).resolve() if s.startswith("~/") else pathlib.Path(s).expanduser().resolve()
                     is_home_ref = resolved == eff_home
@@ -572,6 +586,8 @@ def collect_accounts_state(
             "home_auth_detected": home_auth,
             "isolated_profile_count": isolated_count,
             "profile_dirs": configured_raw,
+            "role_profiles": role_profiles,
+            "peer_counts": {"builder": len(b_specs), "judge": len(j_specs)},
             "slots": slot_details,
             "next_failover_slot": _next_failover_slot(ad, configured_raw, profiles_root=eff_proot, home_dir=eff_home),
             "default_model": str(meta["default_model"]),
@@ -602,7 +618,7 @@ def collect_accounts_state(
         "copilot_adapter": copilot_ad,
         "vendors": vendors_out,
         "slot_validation": slot_check,
-        "device_sessions": device_manager.list_sessions() if device_manager is not None else [],
+        "device_sessions": sessions,
     }
 
 
@@ -740,6 +756,7 @@ def build_roles_from_payload(
     judge_backend: str,
     existing_builders: Sequence[AgentSpec] = (),
     existing_judges: Sequence[AgentSpec] = (),
+    existing_copilot: Optional[Mapping[str, Any]] = None,
     profiles_root: Optional[pathlib.Path] = None,
     home_dir: Optional[pathlib.Path] = None,
 ) -> Tuple[List[AgentSpec], List[AgentSpec], Optional[Dict[str, Any]]]:
@@ -752,8 +769,6 @@ def build_roles_from_payload(
     eff_proot = (profiles_root or (eff_home / ".darkbox-profiles")).expanduser().resolve()
     base_disp = _display_path(eff_proot, eff_home).rstrip("/")
 
-    existing_b_map = {s.adapter.strip().lower(): s for s in existing_builders}
-    existing_j_map = {s.adapter.strip().lower(): s for s in existing_judges}
     custom_builders = [s for s in existing_builders if s.adapter.strip().lower() not in SUPPORTED_ADAPTERS]
     custom_judges = [s for s in existing_judges if s.adapter.strip().lower() not in SUPPORTED_ADAPTERS]
 
@@ -798,6 +813,43 @@ def build_roles_from_payload(
         is_judge = bool(roles.get("judge"))
         is_copilot = (copilot_adapter == ad) if has_explicit_copilot else bool(roles.get("copilot"))
 
+        # Older clients send one common pool. The wizard can narrow each role
+        # independently, retaining the failover order for that role.
+        pools = entry.get("role_profiles")
+
+        def selected(role: str) -> List[str]:
+            if pools is None:
+                return list(slots)
+            values = pools.get(role) if isinstance(pools, Mapping) else None
+            if not isinstance(values, list) or not values or any(p not in slots for p in values):
+                raise ValueError(f"Select at least one listed {ad} profile for {role}.")
+            return list(dict.fromkeys(values))
+
+        def assign_peers(role: str, existing: Sequence[AgentSpec]) -> List[AgentSpec]:
+            paths = selected(role)
+            peers = [spec for spec in existing if spec.adapter.strip().lower() == ad]
+            if not peers:
+                prefix = "Agent" if role == "builder" else "Judge"
+                return [AgentSpec(id=f"{prefix}-{ad.capitalize()}", adapter=ad,
+                                  profile_dirs=paths, model=model, reasoning_effort=effort,
+                                  focus=focus if role == "judge" else "")]
+            if len(peers) == 1:
+                peer = peers[0]
+                if pools is None:
+                    return [replace(peer, profile_dirs=paths, model=model, reasoning_effort=effort,
+                                    focus=focus if role == "judge" else peer.focus)]
+                return [replace(peer, profile_dirs=paths)]
+            # Saving the wizard must not merge two same-vendor peers into one.
+            # New failovers back up the first remaining peer for this role.
+            groups = []
+            for peer in peers:
+                old_paths = [_display_path(x, eff_home) for x in peer.profile_dirs]
+                groups.append([p for p in old_paths if p in paths])
+            known = {p for group in groups for p in group}
+            first = next((group for group in groups if group), groups[0])
+            first.extend(p for p in paths if p not in known)
+            return [replace(peer, profile_dirs=group) for peer, group in zip(peers, groups) if group]
+
         if is_judge and judge_backend == "host" and ad in UNSAFE_ZONE2_ADAPTERS:
             raise ValueError(
                 "OpenCode has no verified native read-only CLI flag and cannot be assigned as a Host Zone 2 Judge."
@@ -809,36 +861,23 @@ def build_roles_from_payload(
                 raise ValueError("Select at most one Operator Co-Pilot adapter.")
             copilot_cfg = {
                 "adapter": ad,
-                "profile_dirs": list(slots),
+                "profile_dirs": selected("copilot"),
                 "model": model,
             }
             if effort:
                 copilot_cfg["reasoning_effort"] = effort
 
-        if is_builder:
-            prev_b = existing_b_map.get(ad)
-            new_builders.append(AgentSpec(
-                id=prev_b.id if prev_b else f"Agent-{ad.capitalize()}",
-                adapter=ad,
-                profile_dirs=list(slots),
-                model=model,
-                reasoning_effort=effort,
-                binary=prev_b.binary if prev_b else "",
-                custom_args=list(prev_b.custom_args) if prev_b else [],
-            ))
+            if pools is not None and existing_copilot and existing_copilot.get("adapter") == ad:
+                for key in ("model", "reasoning_effort"):
+                    if key in existing_copilot:
+                        copilot_cfg[key] = existing_copilot[key]
+                    else:
+                        copilot_cfg.pop(key, None)
 
+        if is_builder:
+            new_builders.extend(assign_peers("builder", existing_builders))
         if is_judge:
-            prev_j = existing_j_map.get(ad)
-            new_judges.append(AgentSpec(
-                id=prev_j.id if prev_j else f"Judge-{ad.capitalize()}",
-                adapter=ad,
-                profile_dirs=list(slots),
-                model=model,
-                reasoning_effort=effort,
-                focus=focus,
-                binary=prev_j.binary if prev_j else "",
-                custom_args=list(prev_j.custom_args) if prev_j else [],
-            ))
+            new_judges.extend(assign_peers("judge", existing_judges))
 
     if copilot_adapter and copilot_adapter not in COPILOT_ADAPTERS:
         raise ValueError(f"Adapter {copilot_adapter!r} is not supported for Operator Co-Pilot.")

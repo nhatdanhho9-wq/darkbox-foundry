@@ -127,6 +127,8 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .acc-warn{font-size:12px;color:var(--gold)}
 .acc-slots{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .slot-pill{display:inline-flex;align-items:center;gap:6px;border-radius:6px;border:1px solid #343947;background:#171b27;font:12px/1.4 var(--mono);padding:4px 8px;color:#d4d8e7;max-width:100%}
+.slot-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%;min-width:0}
+.slot-row .slot-pill{overflow-wrap:anywhere}
 .slot-pill button{min-height:0;padding:0 5px;border:none;background:transparent;color:var(--muted);font-size:14px}
 .slot-pill button:hover{color:var(--red);background:transparent}
 .acc-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -671,11 +673,11 @@ function renderDeviceBox(sess){
   const copyBtn=$('copyDeviceCodeBtn');
   if(copyBtn) copyBtn.onclick=()=>copyText(code,'Copied Codex device code');
 }
-const MIN_SLOTS_WARN='Select at least 2 Builder CLI slots (or failover slots) for real Dual-Zone peer collaboration.';
+const MIN_SLOTS_WARN='Select at least two builders. Failover profiles back up a builder and do not count as peers.';
 function updateAccountsSummary(){
   if(!accountsDraft)return;
-  const bs=accountsDraft.vendors.filter(v=>v.roles.builder).length;
-  const js=accountsDraft.vendors.filter(v=>v.roles.judge).length;
+  const count=role=>accountsDraft.vendors.reduce((n,v)=>n+(v.roles[role]?(v.peer_counts[role]||1):0),0);
+  const bs=count('builder'), js=count('judge');
   const cp=accountsDraft.copilot_adapter||'None';
   $('accountsSummary').textContent=`Selected: ${bs} builder${bs===1?'':'s'} · ${js} judge${js===1?'':'s'} · Co-Pilot: ${cp}`;
   $('copilotNoneRadio').checked=!accountsDraft.copilot_adapter;
@@ -703,7 +705,13 @@ function renderAccountsModal(){
       const detail=(v.slots||[]).find(s=>s.path===p);
       const mark=detail?.authenticated?'✓':'○';
       const rm=si>0?`<button type="button" title="Remove failover slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
-      return `<span class="slot-pill"><span class="${detail?.authenticated?'good':''}">${mark}</span>${esc(p)}${rm}</span>`;
+      const pill=`<span class="slot-pill"><span class="${detail?.authenticated?'good':''}">${mark}</span>${esc(p)}${rm}</span>`;
+      if(v.profile_dirs.length===1)return pill;
+      const choices=Object.entries({builder:'Builder',judge:'Judge',copilot:'Co-Pilot'})
+        .filter(([role])=>v.roles[role])
+        .map(([role,label])=>`<label><input type="checkbox" data-slot-role="${role}" data-slot="${idx}:${si}"
+          aria-label="${label} for ${esc(p)}" ${v.role_profiles[role].includes(p)?'checked':''}> ${label}</label>`).join('');
+      return `<div class="slot-row">${pill}${choices}</div>`;
     }).join('');
     const connectControl=v.supports_device_login
       ?`<button type="button" class="acc-mini primary" data-device-login="${idx}">Device Login</button>
@@ -736,11 +744,27 @@ function renderAccountsModal(){
       const v=accountsDraft.vendors[idx];
       if(role==='copilot'){
         accountsDraft.copilot_adapter=inp.value;
-        accountsDraft.vendors.forEach(item=>{item.roles.copilot=item.adapter===inp.value;});
+        accountsDraft.vendors.forEach(item=>{
+          item.roles.copilot=item.adapter===inp.value;
+          item.role_profiles.copilot=item.roles.copilot?[...item.profile_dirs]:[];
+        });
       }else{
         v.roles[role]=inp.checked;
+        v.role_profiles[role]=inp.checked?[...v.profile_dirs]:[];
       }
-      updateAccountsSummary();
+      renderAccountsModal();
+    };
+  }
+  for(const inp of $('accountsList').querySelectorAll('input[data-slot-role]')){
+    inp.onchange=()=>{
+      const [vi,si]=inp.dataset.slot.split(':').map(Number);
+      const v=accountsDraft.vendors[vi], role=inp.dataset.slotRole, pool=v.role_profiles[role];
+      const path=v.profile_dirs[si];
+      if(inp.checked)pool.push(path);
+      else if(pool.length===1){
+        inp.checked=true;
+        showAccBanner('Keep one profile for each selected role, or turn off the role above.','warn');
+      }else v.role_profiles[role]=pool.filter(p=>p!==path);
     };
   }
   for(const btn of $('accountsList').querySelectorAll('button[data-add-slot]')){
@@ -753,6 +777,9 @@ function renderAccountsModal(){
         do{next=`~/.darkbox-profiles/${v.adapter}-slot-${n++}`;}while(existing.has(next));
       }
       v.profile_dirs.push(next);
+      for(const role of Object.keys(v.role_profiles)){
+        if(v.roles[role])v.role_profiles[role].push(next);
+      }
       v.slots=[...(v.slots||[]),{path:next,authenticated:false,source:'none'}];
       renderAccountsModal();
     };
@@ -762,7 +789,15 @@ function renderAccountsModal(){
       const [vi,si]=btn.dataset.rmSlot.split(':').map(Number);
       const v=accountsDraft.vendors[vi];
       if(si>0&&si<v.profile_dirs.length){
-        const removed=v.profile_dirs.splice(si,1)[0];
+        const removed=v.profile_dirs[si];
+        if(Object.values(v.role_profiles).some(pool=>pool.length===1&&pool.includes(removed))){
+          showAccBanner('Assign another profile or turn off its role before removing this slot.','warn');
+          return;
+        }
+        v.profile_dirs.splice(si,1);
+        for(const role of Object.keys(v.role_profiles)){
+          v.role_profiles[role]=v.role_profiles[role].filter(p=>p!==removed);
+        }
         v.slots=(v.slots||[]).filter(s=>s.path!==removed);
         renderAccountsModal();
       }
@@ -788,7 +823,7 @@ function mergeAccountStatusPreservingDraft(fresh){
   fresh.vendors=fresh.vendors.map(fv=>{
     const prev=byAd[fv.adapter];
     if(!prev)return fv;
-    return {...fv,roles:{...prev.roles},profile_dirs:[...prev.profile_dirs]};
+    return {...fv,roles:{...prev.roles},role_profiles:prev.role_profiles,profile_dirs:[...prev.profile_dirs]};
   });
   fresh.copilot_adapter=accountsDraft.copilot_adapter;
   accountsDraft=fresh;
@@ -857,8 +892,8 @@ $('refreshAccountsBtn').onclick=()=>loadAccounts(true);
 $('copilotNoneRadio').onchange=()=>{
   if(!accountsDraft)return;
   accountsDraft.copilot_adapter='';
-  accountsDraft.vendors.forEach(v=>{v.roles.copilot=false;});
-  updateAccountsSummary();
+  accountsDraft.vendors.forEach(v=>{v.roles.copilot=false;v.role_profiles.copilot=[];});
+  renderAccountsModal();
 };
 $('saveAccountsBtn').onclick=async()=>{
   if(!accountsDraft)return;
@@ -871,6 +906,7 @@ $('saveAccountsBtn').onclick=async()=>{
       judge:!!v.roles.judge,
       copilot:accountsDraft.copilot_adapter===v.adapter,
       profile_dirs:v.profile_dirs,
+      role_profiles:v.role_profiles,
       model:v.model,
       reasoning_effort:v.reasoning_effort,
       focus:v.focus,
