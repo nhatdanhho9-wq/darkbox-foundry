@@ -31,7 +31,7 @@ DarkBox Foundry is a **Zero-Trust Dual-Zone Multi-CLI Agent Factory** built arou
    - Recommended combinations: **`2x agy`** (two separate profile dirs), **`agy + codex`**, **`claude + codex`**, **`codex + grok`**, or 3–5 mixed vendors.
    - Zero AI credentials yet? Run **`python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080`** (or **`foundry demo`** after editable install) for a credential-free Live Web HUD preview.
 2. **Zero-Trust Dual-Zone Boundary:**
-   - **Zone 1 (Dirty Build Sandbox):** Parallel peer builder CLIs edit `/workspace`, coordinate via `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` + git-committed every round), and share a persistent Shared Arsenal directory (`arsenal_dir` in `foundry.toml`, mounted at `/arsenal` in Docker and exported as `$EVO_ARSENAL` for historical compatibility). In Docker mode (`--backend docker`), containers run non-root (`foundry`, UID `10001`) with `--cap-drop=ALL` and `--security-opt=no-new-privileges`, mounting **only** workspace, arsenal, isolated OAuth profile dir, and explicitly declared `[environment]` items — **never** host `~/.ssh`, `~/.aws`, `~/.gnupg`, or `.gitconfig`.
+   - **Zone 1 (Dirty Build Sandbox):** Parallel peer builder CLIs edit `/workspace`, coordinate via `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` + git-committed every round), and share a persistent Shared Arsenal directory (`arsenal_dir` in `foundry.toml`, mounted at `/arsenal` in Docker and exported as `$EVO_ARSENAL` for historical compatibility). In Docker mode (`--backend docker`), containers run as a non-root user (image default UID `10001`, matching the caller’s non-root UID and GID on Linux) with `--cap-drop=ALL` and `--security-opt=no-new-privileges`, mounting **only** workspace, arsenal, isolated OAuth profile dir, and explicitly declared `[environment]` items — **never** host `~/.ssh`, `~/.aws`, `~/.gnupg`, or `.gitconfig`.
    - **Zone 2 (Clean Judge & Release Enclave):** Runs **outside** the build sandbox in `read_only=True` mode.
      - **Layer 1 (Deterministic, 0 tokens):** `scan_secret_hygiene()` blocks private keys, API/GitHub/Slack/AWS tokens, and private LAN/CGNAT IPv4 leaks (RFC 1918 & RFC 6598 private ranges), plus executes `--verify-cmd`.
      - **Layer 2 (Multi-Vendor AI Judge Council):** Runs independent Judges in parallel, reads `BOARD.md` + `CAPABILITY_MAP.md` + up to 2 UI screenshots (`-i` for multimodal judges like Codex), computes `final_score = 0.30 * Layer1 + 0.70 * CouncilAvg`, and writes structured verdicts to `release-ops/verdicts/*.json`.
@@ -287,6 +287,8 @@ Verify:
 - `workspace/CAPABILITY_MAP.md` exists and lists declared `[[tools]]` (`ONLINE`/`OFFLINE`), `[environment]` settings, detected toolchains, and the Shared Arsenal (`$EVO_ARSENAL`).
 
 ---
+
+On Linux, run Foundry as the regular user that owns the workspace, shared tools and isolated profiles. The Docker adapter forwards that user's non-root UID and GID for bind mounts. When launched by root, the image keeps its default UID 10001. With a remote or rootless daemon, check the daemon's UID mapping and write access before running the builders. Keep profile permissions private.
 
 ## Phase 5 — Run a Verified End-to-End Smoke Loop (One Terminal!)
 

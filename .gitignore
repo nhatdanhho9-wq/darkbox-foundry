@@ -8,3 +8,9 @@ foundry.toml
 .venv/
 venv/
 .DS_Store
+
+# Local projects, archived work, host probes and Council output
+/workspace/
+/darkbox-runs/
+/evo-arsenal/
+/release-ops/

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import sys
 import tempfile
 import threading
 import unittest
@@ -190,6 +192,10 @@ class TestDarkBoxFoundry(unittest.TestCase):
                 backend="docker", docker_image="darkbox-foundry-sandbox:latest", docker_network="none",
             )
             self.assertEqual(dcmd[:3], ["docker", "run", "--rm"])
+            if sys.platform == "linux" and os.geteuid() and os.getegid():
+                self.assertEqual(dcmd[dcmd.index("--user") + 1], f"{os.geteuid()}:{os.getegid()}")
+            else:
+                self.assertNotIn("--user", dcmd)
             self.assertIn("--cap-drop=ALL", dcmd)
             self.assertIn("--security-opt=no-new-privileges", dcmd)
             self.assertIn("none", dcmd)

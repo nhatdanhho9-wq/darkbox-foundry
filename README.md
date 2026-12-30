@@ -108,7 +108,7 @@ flowchart LR
 
 | Mode | Config / Flag | What Is Isolated | Recommended For |
 |---|---|---|---|
-| **Docker Zone 1 (Recommended)** | `backend = "docker"` + `Dockerfile.sandbox` | Unprivileged UID `10001` container (`--cap-drop=ALL`, `--security-opt=no-new-privileges`, optional `docker_network = "none"`); mounts **only** `/workspace`, `/arsenal`, explicit OAuth profile dir, and declared `[environment]` mounts — **never host `~/.ssh`, `~/.aws`, or push tokens** | Daily unattended autonomous loops with `--dangerously-skip-permissions` |
+| **Docker Zone 1 (Recommended)** | `backend = "docker"` + `Dockerfile.sandbox` | Non-root container (image default UID `10001`, matching the caller’s non-root UID and GID on Linux) (`--cap-drop=ALL`, `--security-opt=no-new-privileges`, optional `docker_network = "none"`); mounts **only** `/workspace`, `/arsenal`, explicit OAuth profile dir, and declared `[environment]` mounts — **never host `~/.ssh`, `~/.aws`, or push tokens** | Daily unattended autonomous loops with `--dangerously-skip-permissions` |
 | **Local Subprocess** | `backend = "local"` | Separate `HOME` / `CODEX_HOME` profile directories; shares host filesystem & network | Fast local iteration inside trusted development repos or machines without Docker |
 | **KVM / Dedicated VM** | Isolated VM + host-side Zone 2 | Full kernel, rootfs, and firewall isolation + optional GPU/ADB passthrough | High-parallelism 4–6 agent factories and untrusted builds |
 
@@ -133,7 +133,8 @@ In a live production benchmark against a real Solana Anchor static analyzer (`So
 | Python 3.12 stdlib suite | All unit, CLI, security, and HTTP integration tests passed (`0` external runtime deps) |
 | Wheel install | `foundry --version` returned `darkbox-foundry 0.3.0` |
 | Docker Zone 1 sandbox | Non-root UID `10001` with `codex` and `claude` verified on `$PATH` inside `--cap-drop=ALL` container |
-| Chromium desktop & mobile | At `1440×900` and `390×844`, the board left 20 px below the final message. Both views had zero horizontal overflow. |
+| Docker bind mounts on Linux | A builder running as UID `12345` wrote to the workspace, profile and shared tools directories, each owned by that user with mode `0700`. |
+| Chromium desktop & mobile | The board left 56 px below the last message at `1440×900` and 32 px at `390×844`. Both views had zero horizontal overflow. |
 | Live demo HUD (`:8080`) | Project creation, note/Send & Run, file preview, pause/resume, and archive restore verified in Chromium and across network namespaces |
 
 *Note: `foundry demo` displays illustrative Council scores and runs zero paid AI calls.*
