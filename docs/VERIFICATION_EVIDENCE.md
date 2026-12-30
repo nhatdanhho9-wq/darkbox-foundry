@@ -1,4 +1,12 @@
-# DarkBox Foundry 0.4.0 verification
+# DarkBox Foundry 0.4.1 verification
+
+On Linux with Python 3.12 and Docker, `python3 -m unittest discover -s tests -q` reported `Ran 138 tests in 43.178s` and `OK` with zero skips. A fresh editable installation reported `darkbox-foundry 0.4.1`.
+
+Chromium in a separate container reached the host via its LAN address at 1440×900 and 390×844. Both runs opened Accounts & Roles, assigned a Co-Pilot, added a backup profile, waited for the demo login to complete, saved the roles and restored the roster. Both also opened Pulse, asked the Co-Pilot a question, sent a plan and switched projects. Both measured zero horizontal overflow and zero overlap with board history.
+
+A separate two-peer fixture served the generated result over HTTP after the round ended. A browser in another container opened the app and read `Alpha + Beta`. A standalone CLI check confirmed that terminating the HUD closed its preview port. These checks used a demo or local test programs. Native Windows 11, live vendor authorization and a signed-in multi-vendor review remain unverified.
+
+## Earlier 0.4.0 verification
 
 ## Linux release checks
 
