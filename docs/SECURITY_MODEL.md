@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.4.2 — Security Model & Isolation Boundaries
+# DarkBox Foundry v0.4.3 — Security Model & Isolation Boundaries
 
 DarkBox Foundry enforces a **Dual-Zone** split between **Zone 1 (Build Sandbox)** and **Zone 2 (Host Verification & Judge Council)**. This document states the exact controls implemented in code and their known residual risks — without claiming air-gapped guarantees where outbound network access and mounted credentials coexist.
 
@@ -99,3 +99,8 @@ The wizard rejects equal or nested profile directories across Builder, Judge and
 `run_with_failover` in [adapters.py](../darkbox_foundry/adapters.py) passes one path at a time to the executor. `build_command_and_env` sets the host process's `HOME` and Codex's `CODEX_HOME`. A Docker judge or advisor gets its own `/profile:ro` and an ephemeral copy for writes. The builder receives no profile unless explicitly enabled. For a blind trial the Arsenal is omitted, so install the reviewer CLI in the image.
 
 Distinct folders do not prove distinct vendor identities. Use different accounts for independent review. Host execution shares the OS user and inherited environment. Hand-edited TOML bypasses wizard validation, and SSH profiles must also be checked on the remote machine.
+
+
+### Local telemetry in 0.4.3
+
+Quota data in the HUD and MCP includes numeric usage, reset times and turn counters. The quota reader opens local session logs or the AGY cache and emits only selected fields. It makes no network calls. Anyone able to read HUD status can see these metrics. Parallel boxes use separate project and operations directories and share the configured AI accounts. Keep the HUD on a trusted network.

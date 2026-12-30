@@ -1,4 +1,14 @@
-# DarkBox Foundry 0.4.2 verification
+# DarkBox Foundry 0.4.3 verification
+
+## Round 012 · Quotas, motion and project switches
+
+The Linux suite passed 213 tests in 58.918 seconds with no skips. The quota checks cover malformed records, profile isolation, retries, AGY reads, token counts and all four HTTP and MCP views. A separate run read real Codex session data with both windows and valid reset times across those views. The test account with no available reading returned null percentages. Raw sessions and authentication data stay outside this repository.
+
+Chromium at 1440×900 and 390×844 measured zero horizontal overflow and no clipped controls in English or Vietnamese. The lowest measured text contrast at the primary button gradient endpoints was 5.48 to 1. The demo showed 14 rings, running clocks, cooldown and pipeline motion. Reduced motion stopped the continuous animations. The two screenshots below show **sample percentages** from Simulate Live.
+
+[Desktop gauges](assets/quota-desktop.png) · [Mobile gauges](assets/quota-mobile.png) · [Switch confirmation](assets/switch-modal-desktop.png) · [Separate box in Vietnamese](assets/separate-390.png)
+
+The running guard returned HTTP 409. Tests exercised both switch modes and verified that the active worker finishes before the workspace moves. At each viewport the separate-box link opened a second HTTP 200 server, all 31 original workspace files retained their hashes, and the child was shut down. The lab keeps the browser reports and hash manifest under `/workspace/evidence/r012-agent05/final/`. The 32 published filenames represent 26 distinct screenshots.
 
 ## Round 011 · Live pipeline and keyboard checks
 
