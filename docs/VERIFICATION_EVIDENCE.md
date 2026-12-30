@@ -1,10 +1,23 @@
 # DarkBox Foundry 0.4.1 verification
 
-On Linux with Python 3.12 and Docker, `python3 -m unittest discover -s tests -q` reported `Ran 146 tests in 42.621s` and `OK` with zero skips. A fresh editable installation reported `darkbox-foundry 0.4.1`.
+## Round 007
 
-Chromium in a separate container reached the host via its LAN address at 1440×900 and 390×844. Both runs opened Accounts & Roles, assigned a Co-Pilot, added a backup profile, excluded it from judging, waited for the demo login to complete, saved the roles, reopened the wizard, verified each profile’s assignments and restored the roster. Both also opened Pulse, asked the Co-Pilot a question, sent a plan and switched projects. Both measured zero horizontal overflow and zero overlap with board history.
+The unmodified `192b3ba` baseline ran 147 tests in 43.038s. After the role separation changes, Linux with Python 3.12 and Docker reported `Ran 149 tests in 45.386s`, `OK`, zero skips. Compilation passed. The repository scan with `check_private_ips=True` returned `{'clean': True, 'hits': []}`.
 
-A separate two-peer fixture served the generated result over HTTP after the round ended. A browser in another container opened the app and read `Alpha + Beta`. A standalone CLI check confirmed that terminating the HUD closed its preview port. These checks used a demo or local test programs. Native Windows 11, live vendor authorization and a signed-in multi-vendor review remain unverified.
+Chromium in a separate Docker network namespace reached the host at 1440×900 and 390×844. On a **local HUD with a disposable home**, both browsers selected Codex and AGY builders, a Codex judge and a Codex Co-Pilot, added a builder backup, clicked **Save Roles to foundry.toml** and reloaded. Both saves returned HTTP 200 and `saved_to_disk=true`. Independent TOML reads confirmed the environment section survived. The mobile header and footer occupied 15.4% of the dialog. Both sizes had zero horizontal overflow and all three per-slot role controls on one line.
+
+| Saved Codex role | Directory under `~/.darkbox-profiles` | Offline Docker probe |
+| --- | --- | --- |
+| Builder | `codex-main` | `builder-1` |
+| Builder backup | `codex-slot-4` | `builder-2` |
+| Judge | `codex-slot-2` | `judge-1` |
+| Co-Pilot | `codex-slot-3` | `copilot-1` |
+
+[Desktop save](assets/live-roles-desktop.png) and [mobile save](assets/live-roles-mobile.png) show the reloaded configuration with empty login folders. Four offline containers ran a marker reader through the Codex command builder with a simulated first-slot quota error. Each ran as UID 10001 and saw only its expected marker in `/profile:ro`. The reviewer and advisor read the same marker in `/tmp/foundry-home`. See [adapter execution and failover](../darkbox_foundry/adapters.py) and [wizard regression tests](../tests/test_accounts_wizard.py). These probes verify folder routing, not account identity.
+
+In a separate **signed-in host** check, `codex login status` returned `Logged in using ChatGPT`. Chromium clicked Ask at 390×844 and displayed the 182-character Codex response (HTTP 200). A Council run on the Pulse sample passed Layer 1 at 100. Codex returned a valid negative verdict in 19.74s. AGY and Grok exited 1 without a login in that environment. The Council failed. This was an existing session, not a completed new device authorization.
+
+The **demo** browser run exercised Device Login, Preview only (not written), roster reload, Ask, Send Plan and Open Live App on both screens. Board history clearance was 22 px and 26 px with no overlap or browser errors. A separate local two-peer fixture served `Alpha + Beta` after the round and closed its preview port on shutdown. Native Windows 11 and signed-in multi-vendor release approval remain unverified.
 
 ## Earlier 0.4.0 verification
 

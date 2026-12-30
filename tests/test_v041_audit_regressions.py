@@ -160,6 +160,10 @@ class TestV041AuditRegressions(unittest.TestCase):
             "Import $HOME Login",
             "Device Login",
             "Save Roles to foundry.toml",
+            "Preview only",
+            "foundry.toml is not written",
+            "Each profile can serve one role",
+            "appearance:none",
             "https://auth.openai.com/codex/device",
         ):
             self.assertIn(marker, HUD_HTML, f"HUD_HTML missing {marker!r}")

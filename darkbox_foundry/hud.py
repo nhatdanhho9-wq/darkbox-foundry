@@ -111,7 +111,15 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 #accountsModal .acc-foot{border-bottom:none;border-top:1px solid var(--line)}
 #accountsModal .acc-body{padding:16px 20px;overflow:auto;display:grid;gap:14px}
 #accountsModal label{display:inline-flex;align-items:center;gap:7px;margin:0;cursor:pointer;font-size:13px;color:var(--text)}
-#accountsModal input[type="checkbox"],#accountsModal input[type="radio"]{width:17px;height:17px;min-height:0;padding:0;display:inline-block;accent-color:var(--accent);cursor:pointer;flex:none}
+#accountsModal input[type="checkbox"],#accountsModal input[type="radio"]{appearance:none;-webkit-appearance:none;width:18px;height:18px;min-height:18px;padding:0;display:inline-block;cursor:pointer;flex:none;border:2px solid #e7eefc;background:#10141e;border-radius:4px}
+#accountsModal input[type="radio"]{border-radius:50%}
+#accountsModal input[type="checkbox"]:checked{background:#d9ccff;border-color:#fff;box-shadow:inset 0 0 0 3px #241b3d}
+#accountsModal input[type="radio"]:checked{border-color:#fff;background:radial-gradient(circle at center,#241b3d 0 4px,#d9ccff 5px)}
+#accountsModal input:disabled{border-color:#c5d0e4;background:#2a3144;opacity:1}
+#accountsModal label{white-space:nowrap}
+.short-role{display:none}
+#accountsModeBadge{max-width:100%;overflow-wrap:anywhere}
+.acc-head>div,.acc-card,.slot-row{min-width:0}
 .acc-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;background:var(--sink);border:1px solid var(--line);border-radius:10px}
 .acc-banner{padding:10px 14px;border-radius:8px;border:1px solid #49506a;background:#1b2030;font-size:13px;color:#e4e8f6}
 .acc-banner.warn{border-color:#7d6237;background:#261f14;color:var(--gold)}
@@ -123,7 +131,7 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .acc-badge.ok{border-color:#2a725a;background:#132c24;color:var(--mint)}
 .acc-badge.off{border-color:#695434;background:#261f14;color:var(--gold)}
 .acc-roles{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:9px 12px;background:#151824;border-radius:8px;border:1px solid #262b3b}
-.acc-roles label.disabled{opacity:.55;cursor:not-allowed}
+.acc-roles label.disabled{opacity:1;color:#d5dced;cursor:not-allowed}
 .acc-warn{font-size:12px;color:var(--gold)}
 .acc-slots{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .slot-pill{display:inline-flex;align-items:center;gap:6px;border-radius:6px;border:1px solid #343947;background:#171b27;font:12px/1.4 var(--mono);padding:4px 8px;color:#d4d8e7;max-width:100%}
@@ -139,9 +147,23 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .device-code{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
 .device-code strong{font:700 20px/1.2 var(--mono);letter-spacing:2px;padding:6px 12px;border-radius:8px;background:#0b111a;border:1px solid #426085;color:#fff}
 @media(max-width:460px){
- #accountsModal .acc-head,#accountsModal .acc-foot,#accountsModal .acc-body{padding:12px}
- .acc-card{padding:11px 12px}
- .acc-roles{gap:10px}
+ #accountsModal .acc-wrap{max-height:90dvh}
+ #accountsModal .acc-head,#accountsModal .acc-foot,#accountsModal .acc-body{padding:8px 10px;gap:6px}
+ #accountsSubtitle,.acc-roles .long-role,.long-role,#accountsSummary,#accountsModal .acc-bar p{display:none}
+ .short-role{display:inline}
+ #accountsModalTitle{font-size:16px;margin:0}
+ #accountsModal .acc-head{display:flex;align-items:center;justify-content:space-between}
+ #accountsModal .acc-head .flex,#accountsModal .acc-foot .flex{gap:6px;flex-wrap:nowrap}
+ #accountsModal .acc-foot{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
+ #accountsModal .acc-foot .spread{display:flex;flex:1;align-items:center;gap:6px;min-width:0}
+ #saveHint{margin:0;font-size:12px;line-height:1.3}
+ #accountsModal .acc-foot button{white-space:nowrap}
+ #accountsModal .acc-head button,#accountsModal .acc-foot button{min-height:32px;padding:0 8px;font-size:12px}
+ #accountsModal label{font-size:12px;gap:5px;min-height:26px}
+ .acc-card{padding:10px;gap:8px}
+ .acc-roles,.slot-row{gap:4px 10px}
+ .acc-roles{padding:5px 8px}
+ .slot-row .slot-pill{flex-basis:100%;width:100%}
 }
 pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;max-height:65vh;overflow:auto}
 #notice{position:fixed;top:14px;right:16px;z-index:40;max-width:min(420px,92vw);pointer-events:none;background:#303548;color:white;border:1px solid #49506a;border-radius:10px;padding:10px 16px;box-shadow:0 5px 22px #0006}
@@ -341,14 +363,17 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
    <div id="codexDeviceBox" class="device-box" hidden></div>
    <div id="accountsList" class="stack"></div>
   </div>
-  <div class="acc-foot spread">
-   <div class="flex">
-    <label><input type="radio" name="copilotVendor" value="" id="copilotNoneRadio"> No Co-Pilot</label>
-    <span class="sub" id="accountsSummary"></span>
-   </div>
-   <div class="flex">
-    <button type="button" id="cancelAccountsBtn">Cancel</button>
-    <button type="button" class="primary" id="saveAccountsBtn">Save Roles to foundry.toml</button>
+  <div class="acc-foot">
+   <p class="sub" id="saveHint">Writes foundry.toml and reloads the roster.</p>
+   <div class="spread">
+    <div class="flex">
+     <label><input type="radio" name="copilotVendor" value="" id="copilotNoneRadio" aria-label="No Co-Pilot"> <span class="long-role">No Co-Pilot</span><span class="short-role">None</span></label>
+     <span class="sub" id="accountsSummary"></span>
+    </div>
+    <div class="flex">
+     <button type="button" id="cancelAccountsBtn">Cancel</button>
+     <button type="button" class="primary" id="saveAccountsBtn">Save Roles to foundry.toml</button>
+    </div>
    </div>
   </div>
  </div>
@@ -583,7 +608,12 @@ async function post(path,data={}){
     if(!result.ok)throw Error(result.error||r.statusText);
     await refresh();
     return result;
-  }catch(e){tell(e.message);}
+  }catch(e){
+    if($('accountsModal').open){
+      showAccBanner(e.message,'warn');
+      $('accountsBanner').scrollIntoView({block:'nearest'});
+    }else tell(e.message);
+  }
 }
 async function openFile(path){
   $('modalTitle').textContent=path;
@@ -688,10 +718,31 @@ function updateAccountsSummary(){
     showAccBanner('');
   }
 }
+function addSlot(v){
+  const used=new Set(v.profile_dirs);
+  let next=v.next_failover_slot;
+  let n=2;
+  const root=next.slice(0,next.lastIndexOf('/'));
+  while(used.has(next))next=`${root}/${v.adapter}-slot-${n++}`;
+  v.profile_dirs.push(next);
+  if(!v.slots.some(s=>s.path===next))v.slots.push({path:next,authenticated:false,source:'none'});
+  return next;
+}
+function assignRole(v,role,enabled){
+  v.roles[role]=enabled;
+  v.role_profiles[role]=[];
+  if(!enabled)return;
+  const used=new Set(Object.values(v.role_profiles).flat());
+  const free=v.profile_dirs.find(p=>!used.has(p));
+  v.role_profiles[role]=[free||addSlot(v)];
+}
 function renderAccountsModal(){
   if(!accountsDraft)return;
   const d=accountsDraft;
-  $('accountsModeBadge').textContent=d.demo?'Demo preview (host files untouched)':(d.config_path?'Config: '+d.config_path:'In-memory roster');
+  $('accountsModeBadge').textContent=d.demo?'Demo · nothing written':(d.config_path?'Live config':'Memory only');
+  $('accountsModeBadge').title=d.config_path||'';
+  $('saveAccountsBtn').textContent=d.demo?'Preview only':(d.config_path?'Save Roles to foundry.toml':'Apply in Memory');
+  $('saveHint').textContent=d.demo?'Demo only. foundry.toml is not written.':(d.config_path?'Writes '+d.config_path+' and reloads the roster.':'Applies the roster in memory. No config file is attached.');
   $('accountsSubtitle').textContent=d.demo
     ?'Interactive preview: test role assignments and connect actions safely without touching host files.'
     :`Manage all 5 CLIs (${d.backend} builders · ${d.judge_backend} judges) without hand-editing foundry.toml.`;
@@ -702,6 +753,9 @@ function renderAccountsModal(){
     if(v.home_auth_detected) srcBits.push('$HOME session');
     if(v.isolated_profile_count>0) srcBits.push(`${v.isolated_profile_count} isolated profile${v.isolated_profile_count===1?'':'s'}`);
     if(!srcBits.length) srcBits.push(v.connected?'Profile ready':'0 isolated profiles');
+    const activeRoles=Object.keys(v.role_profiles).filter(role=>v.roles[role]);
+    const target=activeRoles.length>1?`<select class="acc-mini" aria-label="Failover role for ${esc(v.adapter)}" data-backup-role="${idx}">
+      ${activeRoles.map(role=>`<option value="${role}">${role==='copilot'?'Co-Pilot':role==='judge'?'Judge':'Builder'}</option>`).join('')}</select>`:'';
     const slotsHtml=v.profile_dirs.map((p,si)=>{
       const detail=(v.slots||[]).find(s=>s.path===p);
       const mark=detail?.authenticated?'✓':'○';
@@ -724,14 +778,14 @@ function renderAccountsModal(){
         <span class="sub">${esc(srcBits.join(' · '))}</span>
       </div>
       <div class="acc-roles">
-        <label><input type="checkbox" data-role="builder" data-idx="${idx}" ${v.roles.builder?'checked':''}> Zone 1 Builder Team</label>
-        <label class="${v.supports_judge?'':'disabled'}"><input type="checkbox" data-role="judge" data-idx="${idx}" ${v.roles.judge?'checked':''} ${v.supports_judge?'':'disabled'}> Zone 2 Judge</label>
-        <label class="${v.supports_copilot?'':'disabled'}"><input type="radio" name="copilotVendor" value="${esc(v.adapter)}" data-role="copilot" data-idx="${idx}" ${d.copilot_adapter===v.adapter?'checked':''} ${v.supports_copilot?'':'disabled'}> Operator Co-Pilot</label>
+        <label><input type="checkbox" data-role="builder" data-idx="${idx}" ${v.roles.builder?'checked':''} aria-label="Zone 1 Builder Team"> <span><span class="long-role">Zone 1 </span>Builder<span class="long-role"> Team</span></span></label>
+        <label class="${v.supports_judge?'':'disabled'}"><input type="checkbox" data-role="judge" data-idx="${idx}" ${v.roles.judge?'checked':''} ${v.supports_judge?'':'disabled'} aria-label="Zone 2 Judge"> <span><span class="long-role">Zone 2 </span>Judge</span></label>
+        <label class="${v.supports_copilot?'':'disabled'}"><input type="radio" name="copilotVendor" value="${esc(v.adapter)}" data-role="copilot" data-idx="${idx}" ${d.copilot_adapter===v.adapter?'checked':''} ${v.supports_copilot?'':'disabled'} aria-label="Operator Co-Pilot"> <span><span class="long-role">Operator </span>Co-Pilot</span></label>
       </div>
       ${v.judge_warning?`<div class="acc-warn">⚠ ${esc(v.judge_warning)}</div>`:''}
       <div class="acc-slots">
         <span class="sub">Slots:</span>${slotsHtml}
-        <button type="button" class="acc-mini" data-add-slot="${idx}">+ Add Failover Slot</button>
+        ${target}<button type="button" class="acc-mini" data-add-slot="${idx}">+ Add Failover Slot</button>
       </div>
       <div class="acc-actions">
         <div class="flex">${connectControl}</div>
@@ -746,12 +800,10 @@ function renderAccountsModal(){
       if(role==='copilot'){
         accountsDraft.copilot_adapter=inp.value;
         accountsDraft.vendors.forEach(item=>{
-          item.roles.copilot=item.adapter===inp.value;
-          item.role_profiles.copilot=item.roles.copilot?[...item.profile_dirs]:[];
+          assignRole(item,'copilot',item.adapter===inp.value);
         });
       }else{
-        v.roles[role]=inp.checked;
-        v.role_profiles[role]=inp.checked?[...v.profile_dirs]:[];
+        assignRole(v,role,inp.checked);
       }
       renderAccountsModal();
     };
@@ -761,7 +813,16 @@ function renderAccountsModal(){
       const [vi,si]=inp.dataset.slot.split(':').map(Number);
       const v=accountsDraft.vendors[vi], role=inp.dataset.slotRole, pool=v.role_profiles[role];
       const path=v.profile_dirs[si];
-      if(inp.checked)pool.push(path);
+      if(inp.checked){
+        const owner=Object.keys(v.role_profiles).find(r=>r!==role&&v.role_profiles[r].includes(path));
+        if(owner){
+          inp.checked=false;
+          showAccBanner('Each profile can serve one role. Add a failover slot or free this profile first.','warn');
+          $('accountsBanner').scrollIntoView({block:'nearest'});
+          return;
+        }
+        pool.push(path);
+      }
       else if(pool.length===1){
         inp.checked=true;
         showAccBanner('Keep one profile for each selected role, or turn off the role above.','warn');
@@ -771,17 +832,9 @@ function renderAccountsModal(){
   for(const btn of $('accountsList').querySelectorAll('button[data-add-slot]')){
     btn.onclick=()=>{
       const v=accountsDraft.vendors[Number(btn.dataset.addSlot)];
-      const existing=new Set(v.profile_dirs);
-      let next=v.next_failover_slot;
-      if(!next||existing.has(next)){
-        let n=v.profile_dirs.length+1;
-        do{next=`~/.darkbox-profiles/${v.adapter}-slot-${n++}`;}while(existing.has(next));
-      }
-      v.profile_dirs.push(next);
-      for(const role of Object.keys(v.role_profiles)){
-        if(v.roles[role])v.role_profiles[role].push(next);
-      }
-      v.slots=[...(v.slots||[]),{path:next,authenticated:false,source:'none'}];
+      const role=btn.parentElement.querySelector('[data-backup-role]')?.value||Object.keys(v.roles).find(r=>v.roles[r]);
+      const next=addSlot(v);
+      if(role)v.role_profiles[role].push(next);
       renderAccountsModal();
     };
   }
@@ -838,6 +891,28 @@ async function loadAccounts(preserveDraft=false){
     else accountsDraft=data;
     if(!preserveDraft){
       const warns=data.slot_validation?.warnings||[];
+      // Older configurations used one profile for multiple roles. Prepare a
+      // separate draft for review without touching the config or copying logins.
+      let changed=false;
+      for(const v of data.vendors){
+        const used=new Set();
+        for(const role of ['builder','judge','copilot']){
+          v.role_profiles[role]=v.role_profiles[role].map(path=>{
+            if(path==='~'||used.has(path)){
+              changed=true;
+              if(path==='~'&&!v.profile_dirs.includes(v.default_slot)){
+                v.profile_dirs.push(v.default_slot);
+                path=v.default_slot;
+              }else path=addSlot(v);
+            }
+            used.add(path);
+            return path;
+          });
+        }
+        v.profile_dirs=v.profile_dirs.map(p=>p==='~'?v.default_slot:p);
+        v.profile_dirs=[...new Set(v.profile_dirs)];
+      }
+      if(changed)warns.unshift('Shared profiles were separated in this draft. Import your home login for the main profile and sign in separately for each new slot.');
       showAccBanner(warns[0]||'',warns.length?'warn':'');
       const liveSess=(data.device_sessions||[]).slice(-1)[0];
       if(liveSess&&liveSess.status==='awaiting_auth') renderDeviceBox(liveSess);
