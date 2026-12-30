@@ -5,7 +5,7 @@
 On Linux, the subprocess and live HUD checks passed with temporary workspaces. Reproduce them from the repository root with the following command. The optional evidence file contains the actual requests and response bodies, including the Base64 image. It records whether authorization was supplied and omits the credential.
 
 ```sh
-FOUNDRY_MCP_EVIDENCE=/tmp/r009_v042_mcp_e2e.json python3 -m unittest discover -s tests -p test_mcp_server.py -v
+FOUNDRY_MCP_EVIDENCE=/tmp/r009_v042_mcp_e2e.json python3 -m unittest discover -s tests -p 'test_mcp_server*.py' -v
 ```
 
 | Transport | Observed result |
