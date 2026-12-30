@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.3.0 — Zone 1 Dirty Build Sandbox Image (Zero Production Secrets)
+# DarkBox Foundry v0.4.0 — Zone 1 Dirty Build Sandbox Image (Zero Production Secrets)
 #
 # Build with default CLIs (codex + claude):
 #   docker build -f Dockerfile.sandbox -t darkbox-foundry-sandbox:latest .
@@ -27,8 +27,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       bash ca-certificates curl git gnupg jq ripgrep \
       python3 python3-pip python3-venv \
       build-essential pkg-config \
-    && curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
+    && curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o /tmp/nodesource.sh && bash /tmp/nodesource.sh && rm /tmp/nodesource.sh \
     && apt-get install -y --no-install-recommends nodejs \
+    && test "$(node -p 'process.versions.node.split(".")[0]')" = "${NODE_MAJOR}" \
     && rm -rf /var/lib/apt/lists/*
 
 # Install selectable vendor AI CLIs into /usr/local/bin so `--backend docker` never hits

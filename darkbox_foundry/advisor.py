@@ -54,7 +54,7 @@ def configure(options):
         "adapter", "profile_dir", "profile_dirs", "model", "reasoning_effort") if k in options})
 
 
-def advise(question, state, workspace, spec, image, network):
+def advise(question, state, workspace, spec, image, network, arsenal_dir=None):
     verdict = state["latest_verdict"]
     phase = state["live_status"]["phase"]
     board = state["board_md"].strip()
@@ -68,7 +68,7 @@ def advise(question, state, workspace, spec, image, network):
                 action = "Test that an empty probe window returns None and a redirect counts as healthy."
             elif any(word in question.lower() for word in ("score", "judge", "verdict")):
                 action = "Review the Council notes and reproduce the reported 3 of 4 healthy probes."
-        return f"{DEMO_LABEL}\n{phase} · Council {outcome}. Latest note: {last}\nNext: {action}"
+        return f"{DEMO_LABEL}\n{phase} · Final Score {outcome}. Latest note: {last}\nNext: {action}"
     if not spec:
         raise ValueError("Configure [copilot] in foundry.toml first.")
     cap = workspace / "CAPABILITY_MAP.md"
@@ -94,7 +94,7 @@ def advise(question, state, workspace, spec, image, network):
         root.chmod(0o755)
         result = run_with_failover(run_agent_local, spec, prompt, root, read_only=True,
                                    judge_backend="docker", docker_image=image, docker_network=network,
-                                   timeout_sec=90)
+                                   arsenal_dir=arsenal_dir, timeout_sec=90)
     if not result.ok or not result.stdout.strip():
         raise RuntimeError("CLI unavailable")
     return result.stdout.strip()[:6000]

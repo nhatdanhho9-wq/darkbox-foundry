@@ -349,7 +349,10 @@ def create_hud_server(
                 try:
                     with pilot_lock:
                         context = state()
-                        reply = advisor.advise(message.strip(), context, workspace_dir, pilot, docker_image, docker_network)
+                        reply = advisor.advise(
+                            message.strip(), context, workspace_dir, pilot,
+                            docker_image, docker_network, arsenal_dir=arsenal_dir,
+                        )
                     payload = dict(ok=True, reply=reply, label=context["copilot"])
                     self._send(200, json.dumps(payload).encode(), "application/json")
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):

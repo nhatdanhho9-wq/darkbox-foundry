@@ -32,18 +32,22 @@ DarkBox Foundry is a **Dual-Zone Multi-CLI Agent Factory** with explicit, audite
 
 | Path | Responsibility |
 |---|---|
-| `darkbox_foundry/cli.py` | CLI entrypoint (`doctor`, `demo`, `init`, `sync-skills`, `capabilities`, `run`, `serve`, `judge`, `list-runs`, `switch-run`) |
+| `darkbox_foundry/cli.py` | CLI entrypoint (`up`, `doctor`, `demo`, `init`, `sync-skills`, `capabilities`, `run`, `serve`, `judge`, `list-runs`, `switch-run`) |
 | `darkbox_foundry/doctor.py` | `>= 2` CLI slot checks, `$HOME` & isolated profile OAuth discovery, `--seed-profiles`, Docker daemon/image checks, `foundry.toml` generator |
 | `darkbox_foundry/adapters.py` | Headless command & env builder for `codex`, `claude`, `grok`, `agy`, `opencode`, `custom` (local, Docker Zone 1/2, SSH flags, and `profile_dirs` slot failover) |
 | `darkbox_foundry/ssh_backend.py` | Universal remote Linux VM/VPS SSH execution backend (`backend = "ssh"`, `[ssh]` strict validation, POSIX `shlex.quote()` safety) |
+| `darkbox_foundry/remote_workspace.py` | OpenSSH `tar` round-trip workspace upload/download sync (`upload_round`, `download_round`) for `backend = "ssh"` |
 | `contrib/kvm-cloudinit/` | Optional headless Linux KVM + cloud-init VM bootstrap and host-side L3 `nftables`/`iptables` firewall templates (RFC 5737 placeholders only) |
 | `darkbox_foundry/capabilities.py` | `[environment]` & `[[tools]]` parsing, pack merging, tool/toolchain probing, `CAPABILITY_MAP.md` & prompt summary renderer |
+| `darkbox_foundry/live.py` | Atomic `ops_room_dir/live_status.json` writer for the 4-stage live pipeline and per-builder/judge slot, elapsed, and failover telemetry |
+| `darkbox_foundry/advisor.py` | Read-only Realtime Operator Co-Pilot (`[copilot]` via disposable `:ro` Docker enclave or demo grounded advisor) and `preview_url` discovery |
 | `darkbox_foundry/sandbox.py` | Parallel round orchestrator, prompt builder, auto-sync, Hybrid Judge loop, stagnation & quorum auto-stop |
-| `darkbox_foundry/judge.py` | Zone 2 Layer 1 secret/LAN-IP hygiene + verify command + Layer 2 parallel AI Judge Council |
+| `darkbox_foundry/judge.py` | Zone 2 Layer 1 secret/LAN-IP hygiene + sandboxed verify command + Layer 2 parallel AI Judge Council |
 | `darkbox_foundry/skill_sync.py` | Universal `AGENTS.md` + `SKILL.md` + `extra_skill_dirs` synchronizer across all 5 vendor discovery paths |
 | `darkbox_foundry/workspace.py` | Archive-First `init_workspace`, `list_runs`, `switch_run`, `ensure_arsenal`, `merge_inbox_and_commit` |
-| `darkbox_foundry/web.py` + `hud.py` | Zero-dependency `ThreadingHTTPServer` Live Web HUD (`/`, `/api/live`, `/api/file`, `/api/img`, `/api/inject`, `/api/new-project`, `/api/switch-run`, `/api/toggle-pause`) |
-| `darkbox_foundry/demo.py` | Zero-credential disposable demo workspace (`foundry demo`) |
+| `darkbox_foundry/web.py` + `hud.py` | Zero-dependency `ThreadingHTTPServer` Live Web HUD (`/`, `/demo/pulse`, `/api/live`, `/api/copilot`, `/api/file`, `/api/img`, `/api/inject`, `/api/new-project`, `/api/switch-run`, `/api/toggle-pause`) |
+| `darkbox_foundry/demo.py` | Zero-credential disposable demo workspace (`foundry demo`) with sample Pulse preview & `pulse.png` gallery |
+| `install.sh`, `install.ps1`, `start.sh`, `start.bat` | Zero-prereq blank-machine installers (Linux/macOS/VPS + Windows `winget`) and 1-command `foundry up` launchers |
 | `Dockerfile.sandbox` + `docker-compose.yml` | Hardened Zone 1 container image with `ARG INSTALL_CLIS` selectable vendor CLI installation |
 | `packs/*.toml` | 4 ready-to-use environment packs (`web-fullstack`, `rust-web3`, `gpu-ml`, `mobile-adb`) |
 

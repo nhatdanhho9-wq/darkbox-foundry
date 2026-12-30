@@ -211,7 +211,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
   </div>
  </div>
  <nav id="quick" aria-label="Project overview">
-  <a href="#review">Council <b id="quickScore"></b></a>
+  <a href="#review">Final Score <b id="quickScore"></b></a>
   <a href="#capabilities">Tools <b id="quickTools"></b></a>
  </nav>
  <div id="pipeline" aria-label="Live pipeline"></div>

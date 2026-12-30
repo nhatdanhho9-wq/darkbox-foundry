@@ -104,6 +104,7 @@ class LivePipeline(unittest.TestCase):
         def check(spec, prompt, cwd, **kw):
             self.assertTrue(kw["read_only"])
             self.assertEqual(kw["judge_backend"], "docker")
+            self.assertEqual(kw["arsenal_dir"], self.options["arsenal_dir"])
             self.assertFalse(cwd.is_relative_to(self.ws))
             self.assertEqual(list(cwd.iterdir()), [])
             for part in ("board note", "final_score", "CAPABILITY_MAP.md", "IDLE", "git log"):
@@ -111,4 +112,7 @@ class LivePipeline(unittest.TestCase):
             return ExecResult(True, 0, "Review tests", "", 0, False, [])
 
         with patch.object(advisor, "run_agent_local", check):
-            self.assertEqual(advisor.advise("Next?", state, self.ws, spec, "image", "none"), "Review tests")
+            self.assertEqual(
+                advisor.advise("Next?", state, self.ws, spec, "image", "none", arsenal_dir=self.options["arsenal_dir"]),
+                "Review tests",
+            )

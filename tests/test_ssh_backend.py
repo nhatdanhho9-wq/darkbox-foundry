@@ -400,18 +400,24 @@ class TestSSHBackend(unittest.TestCase):
             self.assertIn("virt-install", dry_virt.stdout)
             self.assertIn("cloud-localds", dry_virt.stdout)
 
+            user_data = key.parent / "user-data"
+            self.assertIn("package_update: true", user_data.read_text())
             dry_qemu = subprocess.run(
                 [
                     "bash", str(kit / "create_kvm_vm.sh"),
                     "--base-image", "/tmp/ubuntu.img",
                     "--ssh-pubkey", str(key.with_suffix(".pub")), "--work-dir", directory.name,
-                    "--runtime", "qemu",
+                    "--runtime", "qemu", "--offline",
                     "--dry-run",
                 ],
                 capture_output=True, text=True, timeout=15,
             )
             self.assertEqual(dry_qemu.returncode, 0, dry_qemu.stderr)
             self.assertIn("qemu-system-x86_64", dry_qemu.stdout)
+            self.assertIn("package_update: false", user_data.read_text())
+            self.assertNotIn("packages:", user_data.read_text())
+            self.assertIn("-display none", dry_qemu.stdout)
+            self.assertNotIn("-nographic", dry_qemu.stdout)
 
             for fw_backend, marker in (("nft", "darkbox_foundry_l3"), ("iptables", "DARKBOX_FOUNDRY_Z1")):
                 fw = subprocess.run(

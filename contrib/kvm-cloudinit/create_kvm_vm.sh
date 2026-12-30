@@ -26,6 +26,7 @@ BRIDGE="virbr-foundry"
 RUNTIME="auto"
 WORK_DIR=""
 DRY_RUN=0
+OFFLINE=0
 
 usage() {
   cat <<'EOF'
@@ -52,6 +53,7 @@ Options:
   --runtime <auto|libvirt|qemu>
                               Hypervisor launcher (default: auto)
   --work-dir <dir>            Directory for overlay disk & seed.iso (default: /var/lib/darkbox-kvm/<name>)
+  --offline                   Skip guest package downloads on isolated networks
   --dry-run                   Render templates and print commands without launching a VM
   -h, --help                  Show this help text
 EOF
@@ -78,6 +80,7 @@ while [[ $# -gt 0 ]]; do
     --qemu) RUNTIME="qemu"; shift ;;
     --runtime) RUNTIME="$2"; shift 2 ;;
     --out-dir|--work-dir) WORK_DIR="$2"; shift 2 ;;
+    --offline) OFFLINE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -157,11 +160,13 @@ render_template() {
   local dst="$2"
   python3 - "$src" "$dst" \
     "$VM_NAME" "$FOUNDRY_USER" "$PUBKEY_CONTENT" "$REMOTE_WORKSPACE" "$REMOTE_ARSENAL" \
-    "$VM_IFACE" "$IP_CIDR" "$GATEWAY" "$DNS_1" "$DNS_2" <<'PY'
+    "$VM_IFACE" "$IP_CIDR" "$GATEWAY" "$DNS_1" "$DNS_2" "$OFFLINE" <<'PY'
 import pathlib, sys
-src, dst, vm_name, user, pubkey, ws, ars, iface, ip_cidr, gw, dns1, dns2 = sys.argv[1:]
+src, dst, vm_name, user, pubkey, ws, ars, iface, ip_cidr, gw, dns1, dns2, offline = sys.argv[1:]
 text = pathlib.Path(src).read_text(encoding="utf-8")
 repl = {
+    "__PACKAGE_SETUP__": ("package_update: false" if offline == "1" else
+                          pathlib.Path(src).with_name("packages.tmpl").read_text(encoding="utf-8").rstrip()),
     "__VM_HOSTNAME__": vm_name,
     "__FOUNDRY_USER__": user,
     "__SSH_AUTHORIZED_KEY__": pubkey,
@@ -212,7 +217,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   if [[ "$SELECTED_RUNTIME" == "libvirt" ]]; then
     echo "[DRY-RUN] virt-install --name ${VM_NAME} --vcpus ${VCPUS} --memory ${RAM_MB} --os-variant ${OS_VARIANT} --import --graphics none --noautoconsole --disk path=${OVERLAY_IMG},format=qcow2,bus=virtio --disk path=${SEED_ISO},device=cdrom --network bridge=${BRIDGE},model=virtio"
   else
-    echo "[DRY-RUN] qemu-system-x86_64 -name ${VM_NAME} -enable-kvm -cpu host -smp ${VCPUS} -m ${RAM_MB} -nographic -daemonize -pidfile ${WORK_DIR}/${VM_NAME}.pid -drive file=${OVERLAY_IMG},format=qcow2,if=virtio -drive file=${SEED_ISO},format=raw,media=cdrom,readonly=on -netdev bridge,id=net0,br=${BRIDGE} -device virtio-net-pci,netdev=net0"
+    echo "[DRY-RUN] qemu-system-x86_64 -name ${VM_NAME} -enable-kvm -cpu host -smp ${VCPUS} -m ${RAM_MB} -display none -serial file:${WORK_DIR}/serial.log -daemonize -pidfile ${WORK_DIR}/${VM_NAME}.pid -drive file=${OVERLAY_IMG},format=qcow2,if=virtio -drive file=${SEED_ISO},format=raw,media=cdrom,readonly=on -netdev bridge,id=net0,br=${BRIDGE} -device virtio-net-pci,netdev=net0"
   fi
   exit 0
 fi
@@ -248,7 +253,7 @@ else
     -cpu host \
     -smp "$VCPUS" \
     -m "$RAM_MB" \
-    -nographic \
+    -display none -serial "file:${WORK_DIR}/serial.log" \
     -daemonize \
     -pidfile "${WORK_DIR}/${VM_NAME}.pid" \
     -drive "file=${OVERLAY_IMG},format=qcow2,if=virtio" \

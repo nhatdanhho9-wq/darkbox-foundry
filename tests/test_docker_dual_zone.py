@@ -519,6 +519,121 @@ print(json.dumps({'pass': True, 'score': 98, 'summary': socket.gethostname() + '
         with self.assertRaises(ValueError):
             build_command_and_env(spec, "review", self.ws, read_only=True)
 
+    def test_real_dual_docker_full_round_pipeline_and_read_only_council(self):
+        """Full round with Zone 1 builders, Layer 1 verifier, and Zone 2 Council all inside separate Docker containers."""
+        from darkbox_foundry import live
+
+        ws = self.ws
+        runs = self.root / "runs"
+        arsenal = self.arsenal
+        ops = self.root / "ops"
+        prof_b1 = self.root / "prof-b1"
+        prof_b2 = self.root / "prof-b2"
+        prof_j1 = self.root / "prof-j1"
+        prof_j2 = self.root / "prof-j2"
+        for d in (ws / "inbox", runs, ops, prof_b1, prof_b2, prof_j1, prof_j2):
+            d.mkdir(parents=True, exist_ok=True)
+        (prof_j1 / "judge_id.txt").write_text("Judge-Docker-1", encoding="utf-8")
+        (prof_j2 / "judge_id.txt").write_text("Judge-Docker-2", encoding="utf-8")
+        if os.geteuid() == 0:
+            for d in (self.root, ws, ws / "inbox", arsenal, prof_b1, prof_b2, prof_j1, prof_j2):
+                os.chmod(d, 0o777)
+
+        z1_checks = (
+            "import errno, os, pathlib, shutil, socket; "
+            "assert os.geteuid() == 10001, f'expected uid 10001, got {os.geteuid()}'; "
+            "assert pathlib.Path('/.dockerenv').exists(); "
+            f"assert socket.gethostname() != {HOST_HOSTNAME!r}; "
+            "assert [n for _, n in socket.if_nameindex()] == ['lo']; "
+            "assert shutil.which('codex') and shutil.which('claude'), 'vendor CLIs missing in sandbox image'; "
+        )
+        b1_script = (
+            z1_checks
+            + "pathlib.Path('/workspace/dual_calc.py').write_text("
+            "'def sub(a, b): return a - b\\n', encoding='utf-8'); "
+            "pathlib.Path('/workspace/inbox/r001_builder-docker-1.md').write_text("
+            "'Builder-Docker-1 wrote dual_calc.py inside Docker Zone 1.\\nSTATUS: MISSION_COMPLETE\\n', encoding='utf-8'); "
+            "print('builder1_ok')"
+        )
+        b2_script = (
+            z1_checks
+            + "pathlib.Path('/workspace/test_dual_calc.py').write_text("
+            "'import unittest\\nfrom dual_calc import sub\\n"
+            "class TestDualCalc(unittest.TestCase):\\n"
+            "    def test_sub(self): self.assertEqual(sub(9, 4), 5)\\n', encoding='utf-8'); "
+            "pathlib.Path('/workspace/inbox/r001_builder-docker-2.md').write_text("
+            "'Builder-Docker-2 wrote test_dual_calc.py inside Docker Zone 1.\\nSTATUS: MISSION_COMPLETE\\n', encoding='utf-8'); "
+            "print('builder2_ok')"
+        )
+        j_script = (
+            "import errno, json, os, pathlib, socket, sys\n"
+            "assert os.geteuid() == 10001\n"
+            "assert pathlib.Path('/.dockerenv').exists()\n"
+            f"assert socket.gethostname() != {HOST_HOSTNAME!r}\n"
+            "assert pathlib.Path('/profile/judge_id.txt').read_text(encoding='utf-8').strip() == sys.argv[1]\n"
+            "for target in ('/workspace/.ro_probe', '/arsenal/.ro_probe', '/profile/.ro_probe'):\n"
+            "    try:\n"
+            "        pathlib.Path(target).write_text('x', encoding='utf-8')\n"
+            "    except OSError as exc:\n"
+            "        assert exc.errno in (errno.EROFS, errno.EACCES), f'{target}: {exc}'\n"
+            "    else:\n"
+            "        raise AssertionError(f'{target} was writable in Zone 2 Docker enclave!')\n"
+            "ok = (pathlib.Path('/workspace/dual_calc.py').is_file() and "
+            "pathlib.Path('/workspace/test_dual_calc.py').is_file() and "
+            "'builder-docker-1' in pathlib.Path('/workspace/BOARD.md').read_text(encoding='utf-8').lower())\n"
+            "print(json.dumps({'pass': ok, 'score': 95 if ok else 15, 'blockers': [] if ok else ['missing files'], "
+            "'strengths': ['dual-docker read-only enclave verified'], "
+            "'summary': f'{sys.argv[1]}@{socket.gethostname()} read-only verified'}))\n"
+        )
+
+        builders = [
+            AgentSpec("Builder-Docker-1", "custom", str(prof_b1), binary="python3", custom_args=["-c", b1_script, "{prompt}"]),
+            AgentSpec("Builder-Docker-2", "custom", str(prof_b2), binary="python3", custom_args=["-c", b2_script, "{prompt}"]),
+        ]
+        judges = [
+            AgentSpec("Judge-Docker-1", "custom", str(prof_j1), binary="python3", custom_args=["-c", j_script, "Judge-Docker-1", "{prompt}"]),
+            AgentSpec("Judge-Docker-2", "custom", str(prof_j2), binary="python3", custom_args=["-c", j_script, "Judge-Docker-2", "{prompt}"]),
+        ]
+
+        res = run_foundry_loop(
+            workspace_dir=ws,
+            runs_archive_dir=runs,
+            arsenal_dir=arsenal,
+            ops_room_dir=ops,
+            builders=builders,
+            judges=judges,
+            verify_cmd=["python3", "-m", "unittest", "discover", "-v"],
+            run_title="Full Dual-Docker Pipeline Audit",
+            max_rounds=1,
+            consensus_quorum=2,
+            pass_threshold=85,
+            stagger_sec=0.0,
+            backend="docker",
+            judge_backend="docker",
+            docker_image=DOCKER_IMAGE,
+            docker_network="none",
+            probe_capabilities=False,
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["rounds_completed"], 1)
+        self.assertIn("HYBRID_JUDGE_PASSED", res["stop_reason"])
+
+        verdict = json.loads(sorted((ops / "verdicts").glob("*.json"))[-1].read_text(encoding="utf-8"))
+        self.assertTrue(verdict["final_pass"], verdict)
+        self.assertTrue(verdict["layer1"]["checks"]["verify_cmd_pass"])
+        self.assertTrue(verdict["layer2"]["workspace_untouched"])
+        self.assertEqual(verdict["layer2"]["pass_votes"], 2)
+        summaries = {j["verdict"]["summary"] for j in verdict["layer2"]["judges"]}
+        self.assertEqual(len(summaries), 2, f"Expected 2 distinct Zone 2 container hostnames: {summaries}")
+
+        live_raw = (ops / "live_status.json").read_text(encoding="utf-8")
+        self.assertNotIn("prof-", live_raw)
+        snap = live.snapshot(ops)
+        self.assertEqual(snap["phase"], "IDLE")
+        self.assertEqual(len(snap["builders"]), 2)
+        self.assertEqual(len(snap["judges"]), 2)
+        self.assertTrue(all(j["read_only"] for j in snap["judges"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,12 +12,12 @@ Wheel installs include all four packs, the example rules and the verification sk
 
 ## Changes in 0.4.0
 
-The installers and launchers call `foundry up`. The HUD reads atomic `live_status.json` snapshots and supports HTTP previews, a bundled Pulse screenshot and board plans from the advisor. The advisor uses a disposable Docker directory, with a deterministic zero-credential demo. Chromium opened the preview and sent an advisor plan through the DOM at both viewport sizes. Loopback OpenSSH ran a key-authenticated command and tar round trip. Native Windows/macOS installation, live vendor advice and independent Council review remain unverified.
+The installers and launchers call `foundry up`. The HUD reads atomic `live_status.json` snapshots and supports HTTP previews, a bundled Pulse screenshot and board plans from the advisor. The advisor uses a disposable Docker directory, with a deterministic zero-credential demo. Chromium opened the preview and sent an advisor plan through the DOM at both viewport sizes. Loopback OpenSSH ran a key-authenticated command and tar round trip. The Ubuntu 24.04 installer bootstrapped Git and Python in a fresh container. Native Windows/macOS installation and independent release Council approval remain unverified.
 
-Linux and Docker returned 116/116 tests OK (~35s, 0 skipped). See docs/VERIFICATION_EVIDENCE.md. SSH transfers ordinary files via tar. Remote workspace deletion, remote profile provisioning and guest storage cleanup remain operator responsibilities. SSH transport was tested locally. KVM provisioning was dry-run only.
+Linux and Docker returned 117/117 tests OK (~42s, 0 skipped). See docs/VERIFICATION_EVIDENCE.md. SSH transfers ordinary files via tar. Remote workspace deletion, remote profile provisioning and guest storage cleanup remain operator responsibilities. OpenSSH and tar ran over loopback and to a Debian 12 KVM guest. Direct QEMU uses a serial log and supports offline provisioning. A controlled IPv4 request timed out under the nftables egress policy and succeeded after teardown. Libvirt and iptables remain dry-run checks.
 
 Docker verification runs in a separate offline container. Docker Judges mount the project, Arsenal and their own profile read-only. The host option still rejects OpenCode. Builders and reviewers support ordered profile pools with in-process cooldowns. The HUD forwards the configured verification command and reports slot changes.
-The browser fixture runs two Python builders and a reviewer from Send & Run. The first builder retries after a deterministic quota error. A vendor Council review and public release remain outstanding.
+The browser fixture runs two Python builders and a reviewer from Send & Run. The first builder retries after a deterministic quota error. A separate live Dual-Docker SemVer run with two AGY builders and one AGY judge scored 97.2. The stats exercise recorded an unparseable judge reply and failed. A live AGY advisor summarized that failure without changing the workspace. A three-vendor release review and public release remain outstanding.
 
 ## Operational decisions
 
@@ -32,11 +32,11 @@ The browser fixture runs two Python builders and a reviewer from Send & Run. The
 
 Run `python3 -m py_compile darkbox_foundry/*.py tests/*.py` and `python3 -m unittest discover -s tests -v` from the checkout. The release was exercised on Python 3.12 with Chromium at 1440×900 and 390×844. Check the selected vendor CLIs inside the sandbox and validate the chosen accounts before starting a production mission. See AI_BOOTSTRAP_PLAYBOOK.md. No public deployment or submission is recorded.
 
-The previous installed wheel reported version 0.3.0. In a network-disabled sandbox, the default Docker image reported UID 10001, Codex CLI 0.180.0 and Claude Code 2.1.358. The browser checks covered both requested viewport sizes and a separate Docker client reached the demo on port 8080.
+A no-cache build of the default Docker image reported Node.js 22.24.0. With networking disabled the image reported UID 10001, Codex CLI 0.180.0 and Claude Code 2.1.358. The browser checks covered both requested viewport sizes and a separate Docker client reached the demo on port 8080.
 
 
 ### Browser and gate checks
 
 Run `python3 scripts/check_demo.py "$DEMO_URL" "$HOME/foundry-browser-proof"` against an idle demo. Both Chromium viewports completed pause, resume, project creation, keyboard entry, Send & Run and archive restore across a separate network namespace. The output includes private HTTP bodies and browser traces. The dashboard distinguishes host probes, host PATH and Arsenal contents.
 
-Unconfigured commands earn no verification points. Empty unittest discovery and failed peer participation prevent promotion. A fast review by a single member of a larger Council is provisional. The offline Docker integration (`tests/test_docker_dual_zone.py`) and a live `2x agy` Docker Zone 1 (`allow_oauth_egress=true`, `/profile:ro`, UID `10001`, `CapEff=0`) + independent host Zone 2 `Judge-AGY` (`--mode plan`) run both passed (`HYBRID_JUDGE_PASSED(score=95.8,round=1)`); cross-vendor two-account live runs require 2 signed-in vendor accounts on the operator host.
+Unconfigured commands earn no verification points. Empty unittest discovery and failed peer participation prevent promotion. A fast review by a single member of a larger Council is provisional. Both the offline Dual-Docker integration (`tests/test_docker_dual_zone.py`) and the live authenticated `2x agy` Dual-Docker run (`backend="docker"` + `judge_backend="docker"`, `UID 10001`, `CapEff=0`, `/workspace:ro` Judge, `workspace_untouched=true`, `HYBRID_JUDGE_PASSED(score=97.2,round=1)`, plus live `:ro` Docker Co-Pilot in `16.49s`) passed; multi-vendor signed-in live Council runs require signed-in accounts for each vendor on the operator host.

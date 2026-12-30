@@ -2,31 +2,65 @@
 
 ## Linux release checks
 
-**116/116 tests OK (~35s, 0 skipped).** The full run used Python 3.12 and the local Docker Engine with the sandbox image already built. There were no skipped tests. The browser client uses Playwright separately from the standard-library runtime.
+**117/117 tests OK (~42s, 0 skipped).** The full run used Python 3.12 and the local Docker Engine after a no-cache build of the default sandbox. The browser client uses Playwright separately from the standard-library runtime.
 
 ```bash
 python3 -m py_compile darkbox_foundry/*.py tests/*.py scripts/*.py
 python3 -m unittest discover -s tests -v
 ```
 
+A fresh Ubuntu 24.04 container started without Git or Python. A standalone copy
+of `install.sh` ran with `--repo file:///upstream --no-launch` against a read-only
+Git snapshot. It installed Git 2.43.0 and Python 3.12.3, cloned the repository,
+created `foundry.toml`, ran init, skill sync and capabilities, and printed the
+headless tunnel and device login instructions. The test stopped before serving.
+
+## Clean sandbox build
+
+```bash
+docker build --no-cache -t foundry-check-agent05:v04 -f Dockerfile.sandbox .
+docker run --rm --network none foundry-check-agent05:v04 sh -ec 'id -u; node --version; codex --version; claude --version'
+docker tag foundry-check-agent05:v04 darkbox-foundry-sandbox:latest
+```
+
+The default build from Ubuntu 24.04 returned `Successfully built dd254b44e5d8`.
+The offline version check returned `10001`, `v22.24.0`, `codex-cli 0.180.0`
+and `2.1.358 (Claude Code)`. Versions may change on a new build.
+The installer download now has its own exit check and the build verifies the Node major.
+
 ## Isolation and execution
 
 - Docker verification reported `uid=10001 CapEff=0 net=lo`. The workspace rejected a write with `Read-only file system`. Two Judge containers returned distinct hostnames and rejected writes to the workspace, Arsenal and separate profiles.
-- The SSH tests covered input validation, quoting, stdin, timeout handling and local shell execution. The transfer test ran two peers in a separate directory and returned ordinary files and inbox entries using tar. An ephemeral loopback OpenSSH server also authenticated a temporary key, executed a command, and transferred a workspace with tar in both directions. No external VPS was contacted. KVM provisioning and firewall tests used dry runs.
+- The SSH tests covered input validation, quoting, stdin, timeout handling and local shell execution. The transfer test ran two peers in a separate directory and returned ordinary files and inbox entries using tar. An ephemeral loopback OpenSSH server also authenticated a temporary key, executed a command, and transferred a workspace with tar in both directions. The CI suite uses dry runs for the KVM kit.
+- A separate Linux host test booted a SHA-512 checked Debian 12 genericcloud image with the [KVM kit](../contrib/kvm-cloudinit/README.md) and `--qemu --offline --iface ens3`. The guest reported `status: done`, kernel `6.1.0-59-cloud-amd64` and UID 1000. Foundry uploaded a seed to a new round under `/workspace`, executed a key-authenticated SSH command and downloaded the guest hostname, kernel and seed via tar.
+- The VM bridge and a routed HTTP listener occupied isolated network namespaces. Guest IPv4 HTTP returned `controlled destination` before the test, timed out with nftables `--block-all-egress`, then returned the original response after teardown. Management SSH succeeded under the policy. This covers one routed IPv4 path. External VPS, IPv6, libvirt and live iptables behavior remain unverified.
 - Repository hygiene with private-IP checking returned `{"clean": true, "hits": []}`.
 
 ## Browser acceptance
 
-Chromium reached the HUD through the VM LAN interface from a separate Docker network namespace. Both viewports returned HTTP 200 for the document and live data. Both rendered the Ready dot as `rgb(34, 197, 94)`. Pause, Resume, project creation, Send & Run, asking the Co-Pilot, sending its plan to the board and switching back succeeded. The preview opened in another tab and showed 75% availability. The browser scrolled to the history control before measuring its distance from the last visible message.
+Chromium reached the HUD through the VM LAN interface from a separate Docker network namespace. The demo labels 95.8 as Final Score and 94/100 as Council. Both viewports returned HTTP 200 for the document and live data. Both rendered the Ready dot as `rgb(34, 197, 94)`. Pause, Resume, project creation, Send & Run, asking the Co-Pilot, sending its plan to the board and switching back succeeded. The preview opened in another tab and showed 75% availability. The browser scrolled to the history control before measuring its distance from the last visible message.
 
 | Viewport | Horizontal overflow | Expanded overlap | Board clearance | Browser errors |
 |---|---:|---:|---:|---:|
 | 1440 × 900 | 0 px | 0 px | 22 px | 0 |
 | 390 × 844 | 0 px | 0 px | 26 px | 0 |
 
-On a fresh local HUD, Chromium typed `Check both peers` with `page.keyboard.type` and clicked Send & Run. The POST to `/api/inject` returned HTTP 200. Alpha retried on slot 2. Alpha and Beta each wrote a file and a board entry. Verification exited 0. The same page displayed `Verified both peer files` and 97.2 from a deterministic reviewer. This fixture does not establish vendor Council approval.
+On a fresh local HUD, Chromium typed `Check both peers` with `page.keyboard.type` and clicked Send & Run. The POST to `/api/inject` returned HTTP 200. Alpha retried on slot 2. Alpha and Beta each wrote a file and a board entry. Verification exited 0. The same page displayed `Verified both peer files` and 97.2 from a deterministic reviewer. This fixture exercises the browser loop and slot failover, not a vendor Council.
 
-The earlier authenticated AGY run recorded 53.78 + 60.09 + 29.86 = 143.73 seconds of cumulative agent time. With parallel builders, estimated wall-clock time was about 90 seconds plus overhead.
+## Live authenticated Dual-Docker + Co-Pilot run
+
+A live full-round run executed real authenticated `agy` (`gemini-4-neon-low`, binary mounted read-only via `/arsenal/bin/agy:ro`) with both `backend = "docker"` and `judge_backend = "docker"` (`docker_network = "bridge"`, `allow_oauth_egress = true`, `arsenal_writable = false`):
+
+- **Zone 1 Builders (Docker):** `Agent-AGY-1` (`40.81s`, container `79d06728a886`) implemented `semver_util.py` and `Agent-AGY-2` (`43.48s`, container `5e6bd7dcb1b8`) implemented `test_semver_util.py` in parallel (`UID 10001`, `CapEff = 0000000000000000`, `/profile:ro`, `/arsenal:ro`).
+- **Zone 2 Layer 1 (`verify_cmd` in offline Docker):** `python3 -m unittest discover -v` ran inside a disposable `--network none --user 10001:10001 /workspace:ro` container (`backend: "docker"`, `exit_code: 0`, `Ran 4 tests ... OK`), `secret_hygiene_clean: true` (`100/100`).
+- **Zone 2 Layer 2 Judge (Docker `:ro`):** `Judge-AGY-Docker` (`--mode plan`, `20.67s`) audited `/workspace:ro`, `/arsenal:ro`, and `/profile:ro` (`workspace_untouched: true`) and returned `pass: true`, `score: 96/100`, `blockers: []`, resulting in `HYBRID_JUDGE_PASSED(score=97.2,round=1)` and `live_status.json` returning to `IDLE`.
+- **Live Read-Only Operator Co-Pilot (`advisor.advise()`):** Real authenticated `agy` ran inside a disposable empty `:ro` Docker mount (`16.49s`), summarizing the container IDs, `4/4` passing tests, and the judge's minor gap without mutating `/workspace`. Total end-to-end wall-clock duration (Dual-Docker round + Co-Pilot) was `84.88s`; sanitized evidence hygiene returned `{"clean": true, "hits": []}`.
+- **Scope note:** This live Dual-Docker run exercised one authenticated vendor (`agy`); multi-vendor live Council runs (`codex` + `claude`/`agy` + `grok`) require signed-in accounts for each vendor on the operator host. The earlier v0.3.0 authenticated `2x agy` Zone 1 Docker + Host Zone 2 run recorded `53.78 + 60.09 + 29.86 = 143.73s` cumulative agent time (~`90s` wall-clock with parallel builders).
+
+The live SemVer score happens to match the deterministic browser fixture.
+Neither score represents independent approval of this release.
+A separate stats exercise passed Layer 1 but returned `UNPARSEABLE_JUDGE_JSON`
+and failed with 30/100. A zero exit code alone cannot approve a review.
 
 ## Reproduce the browser check
 

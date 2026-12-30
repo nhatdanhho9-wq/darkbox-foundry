@@ -20,22 +20,11 @@ users:
     shell: /bin/bash
     lock_passwd: true
     groups: [docker]
-    sudo: false
+    sudo: null
     ssh_authorized_keys:
       - "__SSH_AUTHORIZED_KEY__"
 
-package_update: true
-package_upgrade: false
-packages:
-  - ca-certificates
-  - curl
-  - git
-  - python3
-  - python3-venv
-  - build-essential
-  - docker.io
-  - ripgrep
-  - jq
+__PACKAGE_SETUP__
 
 write_files:
   - path: /etc/ssh/sshd_config.d/99-darkbox-foundry.conf

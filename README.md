@@ -11,20 +11,23 @@
 
 ---
 
-## 3 Onboarding Paths (5-Second Start)
+## 3 Onboarding Paths
 
 ### Path 1 — Zero-Prereq Blank Machine (`install.sh` / `install.ps1`)
 
-Run the installer from the checkout. With a standalone installer, supply your
-Git URL using `--repo` on Unix or `-RepoUrl` on Windows. Both installers also
-accept `FOUNDRY_REPO_URL`. Windows installs Node.js LTS through winget.
+Download just `install.sh` or `install.ps1` from your trusted repository in a browser.
+Open a terminal in Downloads and copy the repository’s HTTPS clone URL when prompted.
+No Git checkout is required. Allow time for package downloads and the first Docker build.
+Both installers also accept `FOUNDRY_REPO_URL`. Windows uses winget for Node.js LTS.
 
 Fresh Linux (Ubuntu/Debian/Fedora/Arch), macOS, headless VPS, or clean Windows 10/11 (`winget`): checks/installs `git`, `python3 >= 3.11`, optional Docker and Node/npm vendor CLIs (`codex`, `claude`, `opencode`), clones/updates the repo, and launches `foundry up`.
 
 ```bash
 # Linux / macOS / headless VPS (supports --check and --dry-run)
-./install.sh --check
-./install.sh --install-clis "codex claude"
+bash install.sh --check
+printf "Repository HTTPS clone URL: "
+read -r repo
+bash install.sh --repo "$repo" --install-clis "codex claude"
 
 # Headless Linux server ($DISPLAY empty): keep HUD on 127.0.0.1 and tunnel from your laptop
 ssh -L 8787:127.0.0.1:8787 <user>@<your-server-host>
@@ -35,7 +38,7 @@ codex login --device-auth
 ```powershell
 # Clean Windows 10/11 via winget (supports -Check and -DryRun)
 .\install.ps1 -Check
-.\install.ps1 -InstallClis "codex claude"
+.\install.ps1 -RepoUrl (Read-Host "Repository HTTPS clone URL") -InstallClis "codex claude"
 ```
 
 ### Path 2 — 1-Command Launcher (`foundry up` / `start.sh` / `start.bat`) or 0-Credential `demo`
@@ -49,8 +52,10 @@ python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080
 # writes foundry.toml if missing, runs init + sync-skills + capabilities, and opens the HUD
 # (falls back gracefully to interactive demo + login guide if < 2 authenticated CLI slots are ready)
 ./start.sh                    # or: start.bat on Windows
-# Optional editable install for the short `foundry` command:
-python3 -m pip install -e . && foundry up --host 127.0.0.1 --port 8787
+# Optional editable install for the short `foundry` command (venv avoids PEP 668 errors on Ubuntu 24.04/Debian 12+):
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e . && foundry up --host 127.0.0.1 --port 8787
 ```
 
 Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) (or `:8787` with `foundry up`). The Web HUD has no built-in login and binds loopback (`127.0.0.1`) by default; pass `--host 0.0.0.0` only on a trusted LAN or behind an authenticated reverse proxy (see [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)).
@@ -209,7 +214,7 @@ remote_workspace = "/workspace"
 remote_arsenal = "/opt/evo-arsenal"
 strict_host_key_checking = "accept-new"
 ```
-Each round streams the workspace (excluding `.git/`) over OpenSSH + `tar` into a fresh directory under `remote_workspace` and pulls back new/changed regular files before Zone 2 review. Optional Linux KVM + cloud-init + L3 firewall kit lives in [`contrib/kvm-cloudinit/README.md`](contrib/kvm-cloudinit/README.md) (validated via `bash -n` and `--dry-run`, while real OpenSSH command + tar sync is tested against an ephemeral loopback `sshd`).
+Each round streams the workspace (excluding `.git/`) over OpenSSH + `tar` into a fresh directory under `remote_workspace` and pulls back new/changed regular files before Zone 2 review. Optional Linux KVM + cloud-init + L3 firewall kit lives in [`contrib/kvm-cloudinit/README.md`](contrib/kvm-cloudinit/README.md) with CI dry runs and a separate Debian 12 KVM test of OpenSSH, tar and nftables.
 
 ---
 
@@ -283,7 +288,7 @@ bash -n install.sh start.sh && ./install.sh --check
 python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-proof" --live-host 127.0.0.1
 ```
 
-- **Linux + Docker release verification:** All `116/116` unit, Dual-Docker enclave, real loopback OpenSSH (`sshd`), live pipeline, Co-Pilot, installer, and HTTP tests pass with `0 skipped` (~35s); see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
+- **Linux + Docker release verification:** All `117/117` unit, Dual-Docker enclave, real loopback OpenSSH (`sshd`), live pipeline, Co-Pilot, installer, and HTTP tests pass with `0 skipped` (~42s); see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
 - **Browser acceptance (`scripts/check_demo.py`):** Exercises Desktop (`1440×900`) and Mobile (`390×844`) Chromium views (4-stage pipeline, 6 live agent cards, sample `pulse.png` gallery, `Open Live App` popup, interactive Co-Pilot + `Send Plan → Team Board`, `overflow=0`, `overlapPx=0`, green `#22C55E` Ready dot, `errors=[]`).
 - **Built-in Layer 1 Release Hygiene (`darkbox_foundry/judge.py`):** Blocks Zone 2 promotion on leaked private keys, cloud/vendor tokens, staged/obfuscated profile credentials, or RFC 1918 / RFC 6598 private LAN IP addresses.
 
