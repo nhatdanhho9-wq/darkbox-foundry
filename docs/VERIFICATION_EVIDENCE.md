@@ -2,7 +2,7 @@
 
 ## Round 007
 
-The unmodified `192b3ba` baseline ran 147 tests in 43.038s. After the role separation changes, Linux with Python 3.12 and Docker reported `Ran 149 tests in 45.445s`, `OK`, zero skips. Compilation passed. The repository scan with `check_private_ips=True` returned `{'clean': True, 'hits': []}`.
+The unmodified `192b3ba` baseline ran 147 tests in 43.038s. With the role separation, AGY detection and trial prompt changes in `d6ca33a`, Linux with Python 3.12 and Docker reported `Ran 150 tests in 43.584s`, `OK`, zero skips. Compilation passed. The repository scan with `check_private_ips=True` returned `{'clean': True, 'hits': []}`.
 
 Chromium in a separate Docker network namespace reached the host at 1440×900 and 390×844. On a **local HUD with a disposable home**, both browsers selected Codex and AGY builders, a Codex judge and a Codex Co-Pilot, added a builder backup, clicked **Save Roles to foundry.toml** and reloaded. Both saves returned HTTP 200 and `saved_to_disk=true`. Independent TOML reads confirmed the environment section survived. The mobile header and footer occupied 15.4% of the dialog. Both sizes had zero horizontal overflow and all three per-slot role controls on one line.
 
