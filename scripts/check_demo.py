@@ -9,7 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 
 
 def check(browser, base, out, device, width, height):
-    context = browser.new_context(viewport={"width": width, "height": height})
+    context = browser.new_context(permissions=["clipboard-read","clipboard-write"], viewport={"width": width, "height": height})
     context.tracing.start(screenshots=True, snapshots=True, sources=True)
     page = context.new_page()
     page.set_default_timeout(12000)
@@ -73,6 +73,66 @@ def check(browser, base, out, device, width, height):
         if not loc("#galleryBox img").first.evaluate("img => img.naturalWidth >= 600"):
             raise RuntimeError("Sample PNG did not load")
         page.screenshot(path=out / f"foundry-hud-{device}-{width}x{height}.png")
+        expect(loc("#unbound")).to_be_visible()
+        expect(loc("#unbound")).to_contain_text("No advisor account")
+        expect(loc("#actions")).to_be_hidden()
+        report["theme"] = page.evaluate("""() => ({
+          surface:getComputedStyle(document.body).backgroundColor,
+          numeric:getComputedStyle(document.querySelector('.score strong')).fontVariantNumeric,
+          keyframes:[...document.styleSheets[0].cssRules].filter(r=>r.type===7).map(r=>r.name)
+        })""")
+        if (report["theme"]["surface"] != "rgb(13, 14, 17)" or
+                "tabular-nums" not in report["theme"]["numeric"] or
+                not {"flow", "enter", "live", "flash"} <= set(report["theme"]["keyframes"])):
+            raise RuntimeError(report["theme"])
+        page.emulate_media(reduced_motion="reduce")
+        expect(loc("#pilot")).to_have_css("animation-name", "none")
+        page.emulate_media(reduced_motion="no-preference")
+        page.evaluate("window.sameDocument=true")
+        click("VI", "settings/language")
+        expect(loc("#pilot h2")).to_have_text("Cố Vấn Điều Hành")
+        expect(loc("#reports")).to_have_value("vi")
+        expect(loc("#humanInput")).to_have_attribute("placeholder", "Tiếp theo nhóm nên làm gì?")
+        if page.evaluate("document.documentElement.scrollWidth-innerWidth"):
+            raise RuntimeError("Vietnamese HUD overflow")
+        page.screenshot(path=out / f"vi-{device}.png", animations="disabled")
+        click("EN", "settings/language")
+        expect(loc("#pilot h2")).to_have_text("Command Advisor")
+        if not page.evaluate("window.sameDocument"):
+            raise RuntimeError("Language change reloaded the HUD")
+        loc("#unbound [data-open=mcpBtn]").click()
+        expect(loc("#mcpCode")).to_contain_text("foundry.toml")
+        button("Copy MCP Config").click()
+        expect(loc("#copyStatus")).to_have_text("Copied")
+        if page.evaluate("window.isSecureContext"):
+            copied = json.loads(page.evaluate("navigator.clipboard.readText()"))
+            if copied["mcpServers"]["darkbox"]["command"] != "foundry":
+                raise RuntimeError("Unexpected local MCP config")
+        button("Remote HTTP").click()
+        expect(loc("#mcpCode")).to_contain_text("/mcp")
+        expect(loc("#mcpToken")).to_have_attribute("type", "password")
+        page.screenshot(path=out / f"mcp-{device}.png", animations="disabled")
+        button("Copy MCP Config").click()
+        expect(loc("#copyStatus")).to_have_text("Copied")
+        if page.evaluate("window.isSecureContext"):
+            copied = json.loads(page.evaluate("navigator.clipboard.readText()"))
+            if not copied["mcpServers"]["darkbox"]["url"].endswith("/mcp"):
+                raise RuntimeError("Unexpected HTTP MCP config")
+        loc("#mcpModal [data-close]").click()
+        button("+ Attach Tool / Device").click()
+        loc("#toolForm [name=name]").fill("BrowserProbe")
+        loc("#toolForm [name=kind]").fill("cli")
+        loc("#toolForm [name=check_cmd]").fill("python3 --version")
+        loc("#toolForm [name=usage_hint]").fill("Check the Python version")
+        click("Attach tool", "tools/add")
+        expect(loc("#toolsBox")).to_contain_text("BrowserProbe")
+        click("Refresh Capabilities", "capabilities/refresh")
+        page.once("dialog", lambda dialog: dialog.accept())
+        with page.expect_response(lambda r: r.url.endswith("/api/tools/remove")) as removed:
+            loc("[data-remove=BrowserProbe]").click()
+        if not removed.value.ok:
+            raise RuntimeError("Could not remove probe")
+        expect(loc("#toolsBox")).not_to_contain_text("BrowserProbe")
         with page.expect_popup() as popup:
             loc("#preview").click()
         expect(popup.value.locator("main")).to_contain_text("75%")
@@ -144,6 +204,12 @@ def check(browser, base, out, device, width, height):
         saved = click("Create project", "new-project")
         expect(loc("#foundryName")).to_have_text(title)
         report["steps"][-1]["dom"] = loc("#foundryName").inner_text()
+        loc("#humanInput").fill("ACTION_NEEDED: Check redirects manually")
+        click("Note only", "inject")
+        expect(loc("#actions")).to_contain_text("Check redirects manually")
+        loc("#actions [data-open=accountsBtn]").click()
+        expect(loc("#accountsModal")).to_be_visible()
+        loc("#closeAccountsBtn").click()
         message = "Check redirects and empty windows"
         loc("#humanInput").click()
         page.keyboard.type(message, delay=15)
@@ -158,7 +224,7 @@ def check(browser, base, out, device, width, height):
         report["steps"][-1]["dom"] = loc("#boardPane").inner_text()
         loc("#question").click()
         page.keyboard.type("What should we check next?")
-        click("Ask", "copilot")
+        click("Ask", "advisor")
         expect(loc("#answer")).to_contain_text("Next:")
         plan = loc("#answer").inner_text()
         click("Send Plan → Team Board", "inject")
@@ -174,7 +240,7 @@ def check(browser, base, out, device, width, height):
         report["steps"][-1]["dom"] = loc("#foundryName").inner_text()
         loc("#foundryName").scroll_into_view_if_needed()
         page.screenshot(path=out / f"switch-after-{device}.png")
-        button("Accounts & Roles").click()
+        loc("#accountsBtn").click()
         modal = loc("#accountsModal")
         expect(modal).to_be_visible()
         expect(loc("#accountsList [data-vendor]")).to_have_count(5)
@@ -182,9 +248,9 @@ def check(browser, base, out, device, width, height):
         if modal.evaluate("e => e.scrollWidth > e.clientWidth"):
             raise RuntimeError("Accounts panel overflows horizontally")
         expect(loc("#accountsSummary")).to_be_visible()
-        expect(loc("#accountsSummary")).to_contain_text("Co-Pilot:")
+        expect(loc("#accountsSummary")).to_contain_text("Advisor:")
         expect(loc("#profileStatus")).to_contain_text("selected profiles with login")
-        expect(modal.locator("label").filter(has_text="No Co-Pilot")).to_be_visible()
+        expect(modal.locator("label").filter(has_text="No Advisor")).to_be_visible()
         expect(loc("#accountPill")).to_have_text("Demo only")
         expect(loc("#statusPill")).to_have_text("HUD idle")
         expect(modal.locator(".acc-cmd code").first).to_have_css("font-size", "15px")
@@ -202,7 +268,8 @@ def check(browser, base, out, device, width, height):
         }""")
         if fit["overlap"] > 1 or fit["cardBottom"] > fit["footTop"] + 1:
             raise RuntimeError(fit)
-        page.screenshot(path=out / f"accounts-{device}.png")
+        report["accounts_geometry"] = fit
+        page.screenshot(path=out / f"accounts-{device}.png", animations="disabled")
         codex = loc('[data-vendor="codex"]')
         expect(button("Preview only")).to_be_visible()
         expect(loc("#saveHint")).to_contain_text("foundry.toml is not written")
@@ -222,7 +289,7 @@ def check(browser, base, out, device, width, height):
                 expect(codex.locator(f'[data-slot-role="{role}"]:checked')).to_have_count(len(selected))
 
         check_pools()
-        expect(loc("#accountsSummary")).to_contain_text("Co-Pilot: codex")
+        expect(loc("#accountsSummary")).to_contain_text("Advisor: codex")
         backup = codex.locator('[data-slot-role="builder"][aria-label$="codex-slot-4"]')
         status = loc("#profileStatus")
         original = status.inner_text()
@@ -251,11 +318,11 @@ def check(browser, base, out, device, width, height):
         if saved["saved_to_disk"]:
             raise RuntimeError("Demo saved real configuration")
         expect(loc("#agents")).to_contain_text("Slot 1/2")
-        button("Accounts & Roles").click()
+        loc("#accountsBtn").click()
         expect(codex.locator("[data-role=copilot]")).to_be_checked()
         check_pools()
         loc("#copilotNoneRadio").check()
-        expect(loc("#accountsSummary")).to_contain_text("Co-Pilot: None")
+        expect(loc("#accountsSummary")).to_contain_text("Advisor: None")
         codex.locator('[data-rm-slot][aria-label$="codex-slot-4"]').click()
         click("Preview only", "accounts/save")
         expect(loc("#agents")).not_to_contain_text("Slot 1/2")

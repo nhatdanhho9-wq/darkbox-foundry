@@ -9,18 +9,19 @@ HUD_HTML = r"""<!doctype html>
 <style>
 :root{
  color-scheme:dark;
- --bg:#0d0f15;--panel:#161922;--sink:#10121a;--line:#2c303d;--text:#f2f3fc;
- --muted:#c2c7da;--accent:#b6a3ff;--mint:#68e4ba;--red:#ff8c97;--gold:#ffc881;
+ --bg:#0d0e11;--panel:#15171c;--sink:#0d0e11;--line:#34363a;--text:#f5f2eb;
+ --muted:#c4c5c7;--accent:#ffb34d;--mint:#46dfab;--red:#ff8178;--gold:#ffc881;
+ --amber:#f59e0b;--copper:#ff6b2c;--live:#10b981;--fail:#ef4444;
  --mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
 }
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.52 "Inter","Segoe UI",Arial,sans-serif;overflow-wrap:anywhere}
-button,select,textarea,input{font:inherit;color:inherit;border:1px solid #818ba8;border-radius:8px;background:#202430;padding:0 13px;min-height:38px}
+button,select,textarea,input{font:inherit;color:inherit;border:1px solid #8a8b8d;border-radius:8px;background:#242527;padding:0 13px;min-height:38px}
 button,select{cursor:pointer;font-weight:600;font-size:13px}
 button{display:inline-flex;align-items:center;justify-content:center;gap:7px}
-button:hover,select:hover{background:#2a2e40}
-button.primary{background:#b7a4ff;color:#19132d;border-color:transparent}
-button.primary:hover{background:#d2c5ff}
+button:hover,select:hover{background:#2e2f31}
+button.primary{background:#ffbf65;color:#18191b;border-color:transparent}
+button.primary:hover{background:#ffbf65}
 button:disabled{opacity:.55;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 svg{vertical-align:middle;flex:none}
@@ -28,16 +29,16 @@ h1,h2,h3,p{margin:0}
 h1{font-size:28px;letter-spacing:-.8px;line-height:1.2}
 h2{font-size:16px;letter-spacing:-.25px;display:flex;align-items:center;gap:10px}
 h2 svg{color:var(--accent)}
-.sub,small{font-size:14px;color:#dce1f2}
+.sub,small{font-size:14px;color:#e1e2e4}
 .wrap{max-width:1510px;margin:auto;padding:0 3.6vw}
 .flex,.spread,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .spread{justify-content:space-between}
-header{border-bottom:1px solid var(--line);background:#12141c}
-.capbar{display:none;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 3.6vw;border-bottom:1px solid var(--line);background:#10131b}
+header{border-bottom:1px solid var(--line);background:#141517}
+.capbar{display:none;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 3.6vw;border-bottom:1px solid var(--line);background:#131416}
 .capbar b{font-size:13px;font-weight:700}
 header .wrap{min-height:66px}
 .brand{font-size:18px;letter-spacing:-.45px;font-weight:700;gap:11px}
-#backendPill{color:var(--muted);font-weight:500;letter-spacing:0;font-size:13px;padding-left:13px;border-left:1px solid #494d5e}
+#backendPill{color:var(--muted);font-weight:500;letter-spacing:0;font-size:13px;padding-left:13px;border-left:1px solid #4d4e50}
 .status{color:var(--mint);font-size:13px;font-weight:600}
 #statusPill:not(.warn):not(.bad){color:#22C55E}
 .status:before{content:"";display:inline-block;width:7px;height:7px;background:currentColor;border-radius:50%;vertical-align:2px;margin-right:7px}
@@ -55,31 +56,31 @@ section,dialog{background:var(--panel);border:1px solid var(--line);border-radiu
 .head{padding:16px 20px;border-bottom:1px solid var(--line);min-height:58px}
 .pad{padding:18px 20px}
 .ghost{background:transparent;border-color:transparent;color:var(--muted);min-height:30px;padding:0 4px}
-.compose{margin:18px 20px 0;background:var(--sink);border:1px solid #818ba8;border-radius:10px;padding:12px}
+.compose{margin:18px 20px 0;background:var(--sink);border:1px solid #8a8b8d;border-radius:10px;padding:12px}
 textarea,input{background:var(--sink);display:block;width:100%}
 textarea{resize:vertical;min-height:62px;padding:8px}
-textarea::placeholder,input::placeholder{color:#979db2}
+textarea::placeholder,input::placeholder{color:#9d9ea0}
 #humanInput{border:none;padding:1px 3px;min-height:55px;margin-bottom:8px}
-#extraRounds{background:var(--sink);font-weight:500;color:#d4d7e4;padding:0 6px}
+#extraRounds{background:var(--sink);font-weight:500;color:#d7d8da;padding:0 6px}
 #boardPane{padding-top:10px;padding-bottom:14px;overflow:visible}
 .msg:last-child{margin-bottom:8px}
 .board-foot{padding:0 20px 16px}
-#historyBtn{display:flex;width:100%;min-height:38px;border:1px solid #818ba8;border-radius:8px;color:#d6ccff;background:#1b1f2d;font-size:13px;font-weight:600}
-#historyBtn:hover{background:#252a3c;border-color:#a89bdf}
+#historyBtn{display:flex;width:100%;min-height:38px;border:1px solid #8a8b8d;border-radius:8px;color:#d5d6d8;background:#1f2022;font-size:13px;font-weight:600}
+#historyBtn:hover{background:#2a2b2d;border-color:#ffbf65}
 #historyBtn[hidden]{display:none}
 .round-title{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:13px;font-weight:600;margin:15px 0}
 .round-title:after{content:"";background:var(--line);height:1px;flex:1}
 .msg{display:flex;gap:13px;margin:15px 0 20px}
-.avatar{width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:10px;font-weight:700;color:#a6c8ff;background:#253653}
+.avatar{width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:10px;font-weight:700;color:#ffbf65;background:#333436}
 .avatar.c1{background:#46302a;color:#ffb585}
-.avatar.c2{background:#332c50;color:#c9b3ff}
+.avatar.c2{background:#323335;color:#ffbf65}
 .avatar.c3{background:#183c36;color:var(--mint)}
-.msg p{white-space:pre-wrap;color:#d3d6e4;margin-top:3px;line-height:1.56}
-code{font: .92em var(--mono);color:#d4c7ff;background:#26243a;padding:1px 4px;border-radius:4px}
+.msg p{white-space:pre-wrap;color:#d6d7d9;margin-top:3px;line-height:1.56}
+code{font: .92em var(--mono);color:#ffbf65;background:#27282a;padding:1px 4px;border-radius:4px}
 .gate{color:var(--mint)}
 .judge b{display:block}
 .judge{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center;padding-top:11px;margin-top:11px;border-top:1px solid var(--line)}
-.judge .sub{margin-left:8px;font-size:14px;color:#e4e8f6}
+.judge .sub{margin-left:8px;font-size:14px;color:#e8e9eb}
 .points{font-variant-numeric:tabular-nums;font-size:15px;font-weight:700}
 .summary{display:flex;align-items:center;gap:20px}
 .score{position:relative;width:86px;flex:none}
@@ -91,7 +92,7 @@ code{font: .92em var(--mono);color:#d4c7ff;background:#26243a;padding:1px 4px;bo
 .tool+.tool{margin-top:11px}
 .tool p{font-size:13px;color:var(--muted)}
 .chips{display:flex;gap:7px;flex-wrap:wrap}
-.chip{border-radius:6px;border:1px solid #343947;background:var(--sink);font:13px/1.5 var(--mono);padding:4px 8px;color:#d4d8e7;max-width:100%;min-height:0}
+.chip{border-radius:6px;border:1px solid #393a3c;background:var(--sink);font:13px/1.5 var(--mono);padding:4px 8px;color:#d8d9db;max-width:100%;min-height:0}
 #capLegend{margin-bottom:10px}
 #chainStat{margin:14px 0 8px;border-top:1px solid var(--line);padding-top:10px}
 #arsenalDetail:not(:empty){margin-top:14px}
@@ -103,19 +104,19 @@ dialog::backdrop{background:#060810c9}
 dialog label{display:block;margin:15px 0 6px}
 dialog form>.flex{justify-content:end;margin-top:18px}
 #fileModal{width:min(920px,94vw)}
-#accountsBtn{min-height:32px;border-color:#697293;background:#1e2232;color:#e9e6ff}
-#accountsBtn:hover{background:#292f45;border-color:var(--accent)}
+#accountsBtn{min-height:32px;border-color:#727375;background:#222325;color:#eaebed}
+#accountsBtn:hover{background:#2f3032;border-color:var(--accent)}
 #accountsModal{width:min(880px,96vw);padding:0;overflow:hidden}
 #accountsModal .acc-wrap{display:flex;flex-direction:column;max-height:min(88vh,90dvh);overflow:hidden}
-#accountsModal .acc-head,#accountsModal .acc-foot{flex:none;padding:16px 20px;border-bottom:1px solid var(--line);background:#121520}
+#accountsModal .acc-head,#accountsModal .acc-foot{flex:none;padding:16px 20px;border-bottom:1px solid var(--line);background:#151618}
 #accountsModal .acc-foot{border-bottom:none;border-top:1px solid var(--line);position:relative;z-index:3}
 #accountsModal .acc-body{flex:1 1 auto;min-height:0;padding:16px 20px;overflow:auto;display:grid;gap:14px}
 #accountsModal label{display:inline-flex;align-items:center;gap:7px;margin:0;cursor:pointer;font-size:13px;color:var(--text)}
-#accountsModal input[type="checkbox"],#accountsModal input[type="radio"]{appearance:none;-webkit-appearance:none;width:18px;height:18px;min-height:18px;padding:0;display:inline-block;cursor:pointer;flex:none;border:2px solid #e7eefc;background:#10141e;border-radius:4px}
+#accountsModal input[type="checkbox"],#accountsModal input[type="radio"]{appearance:none;-webkit-appearance:none;width:18px;height:18px;min-height:18px;padding:0;display:inline-block;cursor:pointer;flex:none;border:2px solid #edeef0;background:#141517;border-radius:4px}
 #accountsModal input[type="radio"]{border-radius:50%}
-#accountsModal input[type="checkbox"]:checked{background:#d9ccff;border-color:#fff;box-shadow:inset 0 0 0 3px #241b3d}
-#accountsModal input[type="radio"]:checked{border-color:#fff;background:radial-gradient(circle at center,#241b3d 0 4px,#d9ccff 5px)}
-#accountsModal input:disabled{border-color:#c5d0e4;background:#2a3144;opacity:1}
+#accountsModal input[type="checkbox"]:checked{background:#d6d7d9;border-color:#fff;box-shadow:inset 0 0 0 3px #222325}
+#accountsModal input[type="radio"]:checked{border-color:#fff;background:radial-gradient(circle at center,#222325 0 4px,#d6d7d9 5px)}
+#accountsModal input:disabled{border-color:#cecfd1;background:#303133;opacity:1}
 #accountsModal label{white-space:nowrap}
 #accountsSummary{font-size:13px;line-height:1.4}
 .acc-cmd,.acc-cmd code{font-size:15px;line-height:1.45}
@@ -126,31 +127,31 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 #accountsModeBadge{max-width:100%;overflow-wrap:anywhere}
 .acc-head>div,.acc-card,.slot-row{min-width:0}
 .acc-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;background:var(--sink);border:1px solid var(--line);border-radius:10px}
-.acc-banner{padding:10px 14px;border-radius:8px;border:1px solid #49506a;background:#1b2030;font-size:13px;color:#e4e8f6}
+.acc-banner{padding:10px 14px;border-radius:8px;border:1px solid #505153;background:#202123;font-size:13px;color:#e8e9eb}
 .acc-banner.warn{border-color:#7d6237;background:#261f14;color:var(--gold)}
 .acc-banner.good{border-color:#2b6b58;background:#132622;color:var(--mint)}
 .acc-card{background:var(--sink);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:grid;gap:11px}
 .acc-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .acc-name{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.acc-badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;border:1px solid #3a4054;background:#1b1f2d;color:var(--muted)}
+.acc-badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;border:1px solid #404143;background:#1f2022;color:var(--muted)}
 .acc-badge.ok{border-color:#2a725a;background:#132c24;color:var(--mint)}
 .acc-badge.off{border-color:#695434;background:#261f14;color:var(--gold)}
-.acc-roles{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:9px 12px;background:#151824;border-radius:8px;border:1px solid #262b3b}
-.acc-roles label.disabled{opacity:1;color:#d5dced;cursor:not-allowed}
+.acc-roles{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:9px 12px;background:#18191b;border-radius:8px;border:1px solid #2b2c2e}
+.acc-roles label.disabled{opacity:1;color:#dbdcde;cursor:not-allowed}
 .acc-warn{font-size:12px;color:var(--gold)}
 .acc-slots{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.slot-pill{display:inline-flex;align-items:center;gap:6px;border-radius:6px;border:1px solid #343947;background:#171b27;font:12px/1.4 var(--mono);padding:4px 8px;color:#d4d8e7;max-width:100%}
+.slot-pill{display:inline-flex;align-items:center;gap:6px;border-radius:6px;border:1px solid #393a3c;background:#1b1c1e;font:12px/1.4 var(--mono);padding:4px 8px;color:#d8d9db;max-width:100%}
 .slot-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%;min-width:0}
 .slot-row .slot-pill{overflow-wrap:anywhere}
 .slot-pill button{min-height:0;padding:0 5px;border:none;background:transparent;color:var(--muted);font-size:14px}
 .slot-pill button:hover{color:var(--red);background:transparent}
 .acc-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.acc-cmd{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;color:#e7eefc}
+.acc-cmd{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;color:#edeef0}
 .acc-mini{min-height:30px;padding:0 10px;font-size:12px}
-.device-box{padding:12px 14px;border-radius:10px;border:1px solid #48688c;background:#121d2b;display:grid;gap:8px}
+.device-box{padding:12px 14px;border-radius:10px;border:1px solid #606163;background:#1b1c1e;display:grid;gap:8px}
 .device-box a{color:var(--mint);font-weight:700;word-break:break-all}
 .device-code{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
-.device-code strong{font:700 20px/1.2 var(--mono);letter-spacing:2px;padding:6px 12px;border-radius:8px;background:#0b111a;border:1px solid #426085;color:#fff}
+.device-code strong{font:700 20px/1.2 var(--mono);letter-spacing:2px;padding:6px 12px;border-radius:8px;background:#101113;border:1px solid #595a5c;color:#fff}
 @media(max-width:460px){
  #accountsModal .acc-wrap{max-height:90dvh}
  #accountsModal .acc-head,#accountsModal .acc-foot,#accountsModal .acc-body{padding:8px 10px;gap:6px}
@@ -158,13 +159,13 @@ dialog form>.flex{justify-content:end;margin-top:18px}
  #accountsModal .acc-foot .spread{display:grid;grid-template-columns:auto 1fr}
  #accountsModal .acc-foot .spread>div:first-child{display:contents}
  #accountsModal .acc-foot .spread>div:last-child{justify-self:end}
- #accountsSummary{grid-column:1/-1;grid-row:1;font-size:13px;color:#f7f8ff}
+ #accountsSummary{grid-column:1/-1;grid-row:1;font-size:13px;color:#f8f9fb}
  #accountsModal .acc-bar{padding:8px}
  #accountsModal .acc-bar button{font-size:12px;min-height:34px;padding:0 8px}
  #accountsModal .acc-body{scrollbar-gutter:stable;min-height:0}
  #accountsModal .acc-wrap{overflow:hidden}
  #accountsList{display:grid;gap:28px;min-width:0}
- #accountsList .acc-top::after{content:attr(data-position);color:#dce1f2;font-size:13px;font-weight:650}
+ #accountsList .acc-top::after{content:attr(data-position);color:#e1e2e4;font-size:13px;font-weight:650}
  #accountsModal .acc-card{scroll-margin-block:4px}
  #accountsModalTitle{font-size:16px;margin:0}
  #accountsModal .acc-head{display:flex;align-items:center;justify-content:space-between}
@@ -185,7 +186,7 @@ dialog form>.flex{justify-content:end;margin-top:18px}
  #accountsModal .acc-foot .spread>div:last-child{justify-self:stretch;justify-content:space-between}
 }
 pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;max-height:65vh;overflow:auto}
-#notice{position:fixed;top:14px;right:16px;z-index:40;max-width:min(420px,92vw);pointer-events:none;background:#303548;color:white;border:1px solid #49506a;border-radius:10px;padding:10px 16px;box-shadow:0 5px 22px #0006}
+#notice{position:fixed;top:14px;right:16px;z-index:40;max-width:min(420px,92vw);pointer-events:none;background:#353638;color:white;border:1px solid #505153;border-radius:10px;padding:10px 16px;box-shadow:0 5px 22px #0006}
 #notice:empty{display:none}
 @media(max-width:1020px){
  .wrap{padding:0 2vw}.grid{gap:14px;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
@@ -195,7 +196,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
 @media(max-width:820px){
  .wrap{padding:0 14px}.capbar{display:flex;padding:8px 14px}.grid{grid-template-columns:100%}
  header .wrap{min-height:58px;padding-top:8px;padding-bottom:8px}.brand{font-size:16px;gap:10px}
- button:not(.primary),select,textarea,input,.compose{border-color:#C9D1E3}
+ button:not(.primary),select,textarea,input,.compose{border-color:#d0d1d3}
  #statusPill.status:not(.warn):not(.bad){color:#22C55E}
  .project{padding:2px 0 4px;display:block}.project .flex{margin-top:4px;display:grid;grid-template-columns:auto 1fr auto;gap:6px}
  #runSelect{max-width:100%;width:100%;text-overflow:ellipsis}
@@ -204,22 +205,22 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  .stack{display:contents}
  #boardPane{padding-top:6px;padding-bottom:10px;overflow:visible;max-height:none}
  .board-foot{padding:0 12px 12px}
- #historyBtn{font-size:14px;min-height:40px;color:#d6ccff;background:#1b1f2d}
+ #historyBtn{font-size:14px;min-height:40px;color:#d5d6d8;background:#1f2022}
  .capbar .chip{font-family:inherit;font-size:15px;padding:4px 8px}
- .sub,small,.round-title,.tool p,.judge .sub,#fileCount,#toolStat,#arsenalStat,#backendPill{font-size:15px;color:#f7f8ff;font-weight:600}
+ .sub,small,.round-title,.tool p,.judge .sub,#fileCount,#toolStat,#arsenalStat,#backendPill{font-size:15px;color:#f8f9fb;font-weight:600}
  #workspace{order:2}
  #quick{display:flex;gap:8px;margin-bottom:4px}
- #quick a{flex:1;color:#f7f8ff;text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:15px}
+ #quick a{flex:1;color:#f8f9fb;text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:15px}
  #quick b{float:right}
  button,select{font-size:15px;min-height:40px;padding:0 10px}
  textarea,input{font-size:16px}#humanInput{min-height:40px}
  .compose{padding:6px;margin:6px 10px 0}.compose .flex{gap:5px}
  #pauseBtn,#accountsBtn{margin:0;min-height:36px}
- #backendPill{border:none;padding:0;font-size:15px;color:#f7f8ff}
+ #backendPill{border:none;padding:0;font-size:15px;color:#f8f9fb}
  .status{font-size:15px}
  .msg{gap:10px;margin:6px 0 10px}
  .msg:last-child{margin-bottom:16px}
- .round-title{margin:6px 0;font-size:15px;color:#f7f8ff}.msg p{font-size:16px;line-height:1.5;color:#f4f6ff}
+ .round-title{margin:6px 0;font-size:15px;color:#f8f9fb}.msg p{font-size:16px;line-height:1.5;color:#f6f7f9}
  .msg b{font-size:16px}
 }
 @media(max-width:460px){
@@ -241,14 +242,14 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  .msg{font-size:16px}.avatar{width:28px;height:28px}
  .msg b{font-size:16px}
  .score{width:76px}.score strong{font-size:20px}
- #backendPill{font-size:15px;color:#f7f8ff}
+ #backendPill{font-size:15px;color:#f8f9fb}
 }
 
 #preview{color:var(--mint);text-decoration:none;font-weight:650;border:1px solid #428875;padding:6px 12px;border-radius:7px}
 #preview:after{content:" ↗"}
 #pipeline,.brief,#agents{display:grid;gap:10px;margin-bottom:14px}
 #pipeline{grid-template-columns:repeat(4,1fr)}
-#pipeline div{background:#1e2231;padding:10px 14px;border-radius:6px;border-top:3px solid #525971;font-weight:600}
+#pipeline div{background:#222325;padding:10px 14px;border-radius:6px;border-top:3px solid #595a5c;font-weight:600}
 #pipeline .active{border-color:var(--mint);color:var(--mint);background:#19312e}
 #agents{grid-template-columns:repeat(auto-fit,minmax(175px,1fr))}
 #agents div{padding:9px 12px;background:var(--panel);border:1px solid var(--line);border-radius:9px;font-size:13px}
@@ -283,19 +284,163 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  .capbar{display:none}
 }
 [hidden]{display:none!important}
+/* Cast surfaces and instrument markings */
+body{font-family:"Aptos","Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums;background-image:linear-gradient(#ffffff03 1px,transparent 1px),linear-gradient(90deg,#ffffff03 1px,transparent 1px);background-size:28px 28px}
+header{background:#111215;border-bottom:1px solid #3c3c3d}
+header .wrap{min-height:70px}
+.brand{font-size:19px}
+button,select,input,textarea,#preview,#accountsBtn,#historyBtn{border-radius:6px;border-color:#707177}
+button,select,#accountsBtn{background:#1c1f26;box-shadow:inset 0 1px #ffffff0c}
+button,#preview,section,.status{transition:background .18s,border-color .18s,transform .18s,box-shadow .18s,color .18s}
+button:hover:not(:disabled),#preview:hover{transform:translateY(-1px);border-color:var(--accent);background:#303035;box-shadow:0 4px 12px #0004}
+button:active:not(:disabled){transform:translateY(1px)}
+button.primary,button.primary:hover:not(:disabled){color:#191006;background:linear-gradient(#ffba51,#f59e0b);border-color:#ffc16b;box-shadow:inset 0 1px #ffe7a5}
+button.primary:hover:not(:disabled){background:#ffc167}
+button:disabled,select:disabled{opacity:1;color:#afb0b5;background:#18191d}
+textarea::placeholder,input::placeholder{color:#acadb1}
+#mcpBtn,#newBtn{border-color:#ae7430;background:#2a2015;color:#ffc06a}
+#lang{display:flex;border-radius:6px;border:1px solid #66686b;padding:2px;background:var(--sink)}
+#lang button{font:700 12px var(--mono);padding:0 8px;min-height:27px;border:0;border-radius:4px;background:none;color:var(--muted)}
+#lang button[aria-pressed=true],button[aria-pressed=true]{background:var(--amber);color:#15100a}
+.project{position:relative;isolation:isolate;padding:22px 0}
+#forge{position:absolute;left:24%;height:100%;width:42%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 23%,#000 76%,transparent);pointer-events:none}
+.kicker{display:flex;align-items:center;gap:9px;font:700 11px var(--mono);letter-spacing:1.8px;color:var(--accent);text-transform:uppercase;margin-bottom:5px}
+.hatch{width:27px;height:10px;background:repeating-linear-gradient(118deg,var(--amber) 0 3px,transparent 3px 6px)}
+h1{font-size:34px;letter-spacing:-1.2px;text-shadow:0 2px 6px #000}
+h2{font-size:17px;letter-spacing:-.35px}
+section,dialog{border-radius:10px;box-shadow:inset 0 1px #ffffff08,0 6px 15px #0002}
+section:hover{border-color:#55565b}
+.head{background:linear-gradient(100deg,#1c1f26,transparent);border-radius:10px 10px 0 0}
+#pipeline{gap:0;border:1px solid #47484a;border-radius:8px;background:#181a1e;margin-bottom:10px}
+#pipeline div{display:flex;gap:12px;align-items:center;position:relative;border:0;background:transparent;padding:13px 24px}
+#pipeline span{font:700 13px var(--mono);color:var(--accent);border:1px solid #8a5d2c;background:#302317;border-radius:5px;padding:4px 6px}
+#pipeline div:not(:last-child):after{content:"";position:absolute;right:0;width:15px;height:15px;transform:rotate(45deg);border:solid #737477;border-width:1px 1px 0 0}
+#pipeline div.active{background:linear-gradient(105deg,#452c16,#221c15);color:#ffcb85}
+#pipeline div.active span{background:var(--amber);color:#15110b}
+#pipeline div.active:before{content:"";position:absolute;bottom:0;left:0;width:100%;height:3px;background:linear-gradient(90deg,var(--copper),#ffe099,var(--amber),var(--copper));background-size:220%;animation:flow 1.6s linear infinite}
+#pipeline .done span{color:var(--mint);background:#122f26;border-color:#287d61}
+#agents{margin-bottom:18px;gap:8px}
+#agents div{border-radius:6px;background:#131417;padding:10px 12px}
+#agents b{color:var(--text)}
+#agents em{font:12px var(--mono);color:#b8b9bd;float:right}
+#agents small{color:#c1c1c3;font:12px/1.45 var(--mono)}
+.running #statusPill:before{animation:live 1.5s infinite}
+#pilot{border-top:2px solid var(--copper)}
+.reports{color:var(--muted);font-size:13px}
+#reports{min-height:28px;padding:0 3px;margin-left:4px;font:12px var(--mono)}
+#unbound p,#guidance,#mcpModal p{margin:10px 0;color:#d6d6d8}
+#unbound button{min-height:32px}
+#unbound small{display:block;font-size:12px;margin-top:7px;color:#bfbfc2}
+#answer:empty{display:none}
+#actions{padding:12px 16px;margin-bottom:14px;border:1px solid #945931;border-left:4px solid var(--copper);border-radius:6px;background:#281d14;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#actions b{color:#ffc06a}
+#actionList{white-space:pre-line}
+#galleryBox img{border:1px solid #46484d;width:220px}
+#galleryBox a{font:13px var(--mono);color:var(--accent);max-width:100%}
+#councilPill{font:700 13px var(--mono);letter-spacing:1px}
+#councilPill.good{background:#12352b;border:1px solid #25684e}
+#councilPill.bad{box-shadow:inset 0 -2px var(--fail)}
+.points,.round-title,.score strong{font-family:var(--mono)}
+.score svg{filter:drop-shadow(0 0 6px #10b9811c)}
+.judge .sub{display:block;margin:2px 0 0;color:#c5c6c9}
+dialog{border-color:#545559;box-shadow:0 25px 80px #000b}
+dialog::backdrop{background:#060606bd;backdrop-filter:blur(5px)}
+#mcpModal,#toolModal{width:min(560px,94vw)}
+#mcpToken{flex:1 1 140px}
+#toolForm label{margin:10px 0 6px}
+#toolForm input,#toolForm textarea{margin-top:4px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+summary{cursor:pointer;color:var(--accent)}
+.tool{flex-wrap:wrap}
+.tool>div{flex:1 1 150px}
+.tool .status{margin-left:auto}
+@keyframes flow{to{background-position:220% 0}}
+@keyframes live{0%,100%{box-shadow:0 0 0 0 #10b98180}70%{box-shadow:0 0 0 7px #10b98100}}
+@keyframes enter{from{opacity:0;transform:translateY(6px)}}
+@keyframes flash{from{background-color:#f59e0b24}}
+section,dialog[open],.status{animation:enter .26s ease-out backwards}
+#shots{animation-delay:45ms}
+#review,.grid .stack:first-child section{animation-delay:85ms}
+.changed{animation:flash .55s ease-out}
+@media(max-width:1100px){#forge{width:32%;left:20%}header .wrap{padding-block:10px}}
+@media(max-width:820px){
+ #forge{left:auto;right:0;top:0;width:48%;height:66px}
+ .project{padding:12px 0}
+ h1{font-size:26px}
+ .project .flex{margin-top:10px}
+ #pipeline div{padding:8px 10px;gap:8px}
+ #pipeline div:nth-child(2):after{display:none}
+ #pipeline span{font-size:12px;padding:2px 4px}
+ #galleryBox img{width:100%}
+ #quick{margin-bottom:8px}
+ #quick a{font-size:14px}
+ #unbound small{font-size:13px}
+ #pilot button,#actions button{font-size:13px;padding:0 8px}
+ #agents div{padding:8px}
+ .controls{gap:6px}
+}
+@media(max-width:460px){
+ header .wrap{display:flex;gap:7px}
+ header .brand{font-size:16px;flex:1 1 100%;gap:6px}
+ #backendPill{font-size:12px}
+ #accountPill{margin-left:auto}
+ header .controls{display:flex;flex:1 1 100%}
+ header .controls>*{order:1}
+ header #lang,header #accountsBtn,header #mcpBtn{order:0}
+ header #mcpBtn i,#backendPill{display:none}
+ header #mcpBtn,header #accountsBtn,#pauseBtn,#preview{padding:0 7px;min-height:34px;font-size:13px}
+ #preview{line-height:32px}
+ #lang button{padding:0 6px}
+ #statusPill{font-size:13px}
+ #accountsModal .acc-foot .spread{grid-template-columns:1fr}
+ #accountsModal .acc-foot .spread>div:last-child{justify-self:stretch;justify-content:space-between}
+ #accountsModal .acc-foot button{white-space:normal}
+ #accountsModal .acc-foot .spread>div:first-child{display:flex;flex-wrap:wrap}
+ #accountsModal label{white-space:normal}
+ #accountsSummary{font-size:12px}
+ .compose button{font-size:14px}
+ .reports{font-size:12px}
+ #unbound .flex{gap:5px}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+@media(min-width:821px){
+ #galleryBox a{flex-wrap:wrap}
+ #galleryBox img{width:310px;max-width:100%}
+}
+#pipeline div:not(:last-child):after{right:4px}
+#pipeline div:last-child:after{display:none}
+#agents small{font-size:12px}
+#pilotLabel{font-size:12px}
+#unbound small{font-weight:400}
+@media(max-width:460px){
+ #pilotLabel{margin:3px 0 0}
+ header .wrap{padding-block:5px}
+ .project{padding:8px 0}
+ .project .flex{margin-top:6px}
+ #humanInput{height:42px;margin-bottom:5px}
+ #pilot{margin-bottom:8px}
+ #unbound p{margin:6px 0}
+ #unbound small{font-size:12px}
+ #pilot form{margin-top:7px}
+ .project .flex{grid-template-columns:1fr 1fr}
+}
 </style>
 </head>
 <body>
 <header><div class="wrap spread">
  <div class="brand">
- <svg width="30" height="32" viewBox="0 0 30 32" aria-hidden="true"><path fill="#d2c6ff" d="M15 0 29 8 15 16 1 8Z"/><path fill="#a68afa" d="m1 10 13 7.5V32L1 24.5Z"/><path fill="#7556db" d="m16 17.5 13-7.5v14.5L16 32Z"/><path fill="#171523" d="M15 5 20 8 15 11 10 8Z"/></svg>
+ <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><path fill="#ff6b2c" d="M2 5h32l-5 7H7zM8 15h20l-5 7h-2v9h-6v-9h-2z"/><path fill="#ffc152" d="M2 5h32l-2 3H4zM8 15h20l-2 3H10z"/></svg>
  DarkBox Foundry <span id="backendPill"></span><span id="accountPill" title=""></span></div>
- <div class="flex"><a id="preview" hidden target="_blank" rel="noopener noreferrer">Open Live App</a><button id="accountsBtn" type="button">Accounts &amp; Roles</button><span class="status" id="statusPill">Connecting</span><button id="pauseBtn">Pause</button></div>
+ <div class="flex controls"><div id="lang"><button id="en" lang="en" aria-pressed="true">EN</button><button lang="vi" id="vi" aria-pressed="false">VI</button></div>
+ <button id="mcpBtn"><i data-icon="plug"></i>Connect AI (MCP)</button><a id="preview" hidden target="_blank" rel="noopener noreferrer">Open Live App</a><button id="accountsBtn" type="button">Accounts &amp; Roles</button><span class="status" id="statusPill">Connecting</span><button id="pauseBtn">Pause</button></div>
 </div></header>
 <div class="capbar" id="capStrip" aria-label="Capabilities and tools"><b>Capabilities</b></div>
 <main class="wrap">
  <div class="project spread">
-  <h1 id="foundryName">Workspace</h1>
+  <div><div class="kicker"><span class="hatch"></span> Active project</div><h1 id="foundryName">Workspace</h1></div>
+  <svg id="forge" viewBox="0 0 560 110" aria-hidden="true" fill="none" stroke="#ff903c"></svg>
   <div class="flex">
    <select id="runSelect" aria-label="Archived projects"></select>
    <button id="switchBtn">Switch Project</button><button id="newBtn">+ New Project</button>
@@ -307,19 +452,25 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  </nav>
  <div id="pipeline" aria-label="Live pipeline"></div>
  <div id="agents"></div>
+ <aside id="actions" hidden role="status"><div><b>Action Needed</b><div id="actionList"></div></div>
+  <div class="flex"><button data-open="accountsBtn">Accounts &amp; Roles</button><button data-open="attachBtn">+ Attach Tool</button><button data-open="mcpBtn">Connect MCP</button></div></aside>
  <div class="brief">
   <section id="pilot">
-   <div class="spread"><h2><i data-icon="team"></i>Operator Co-Pilot</h2><span class="good">Read-only</span></div>
+   <div class="spread"><h2><i data-icon="team"></i>Command Advisor</h2><label class="reports">AI reports <select id="reports"><option value="en">EN</option><option value="vi">VI</option></select></label></div>
    <p id="pilotLabel"></p>
-   <form id="ask"><input id="question" aria-label="Ask Co-Pilot" required maxlength="3000" placeholder="What should we check next?"><button class="primary" id="askBtn">Ask</button></form>
+   <div id="unbound" hidden><p>No advisor account is bound yet. Assign a CLI or AGY slot for web chat, or connect your own AI.</p>
+    <div class="flex"><button data-open="accountsBtn">Accounts &amp; Roles</button><button data-open="mcpBtn">Connect AI (MCP)</button></div>
+    <small>Antigravity · Claude Code · Codex CLI · Cursor · Grok CLI · ChatGPT / Claude / Gemini with MCP</small>
+   </div>
+   <form id="ask"><input id="question" aria-label="Ask Advisor" required maxlength="3000" placeholder="What should we check next?"><button class="primary" id="askBtn">Ask</button></form>
    <p id="answer" role="status"></p><button id="plan" hidden>Send Plan → Team Board</button>
   </section>
-  <section id="shots"><h2><i data-icon="files"></i>Screenshots Gallery</h2><div id="galleryBox" class="chips"></div></section>
+  <section id="shots"><h2><i data-icon="files"></i>Product Preview</h2><div id="galleryBox" class="chips"></div></section>
  </div>
  <div class="grid">
  <div class="stack">
   <section>
-   <div class="head spread"><h2><i data-icon="board"></i>Live board</h2><button class="ghost" id="orderBtn">Newest first</button></div>
+   <div class="head spread"><h2><i data-icon="board"></i>Live Board</h2><button class="ghost" id="orderBtn">Newest first</button></div>
    <form id="compose" class="compose">
     <textarea id="humanInput" aria-label="Instruction for the team" rows="2" required placeholder="What should the team work on next?"></textarea>
     <div class="spread">
@@ -335,12 +486,15 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
   </section>
  </div>
  <div class="stack" id="insights">
-  <section id="review"><div class="head spread"><h2><i data-icon="shield"></i>Judge Council</h2><span id="councilPill"></span></div>
+  <section id="review"><div class="head spread"><h2><i data-icon="shield"></i>Zone 2 Council</h2><span id="councilPill"></span></div>
    <div class="pad" id="councilBox"></div>
    <div class="pad" id="slotState" hidden></div>
   </section>
   <section id="capabilities"><div class="head spread"><h2><i data-icon="box"></i>Capabilities &amp; Tools</h2><span class="sub" id="toolStat"></span></div>
-   <div class="pad"><p class="sub" id="capLegend">Declared [[tools]], host PATH toolchains, and $EVO_ARSENAL bin/ are three separate counts. Online means that tool's check passed.</p><div id="toolsBox"></div><p id="chainStat" class="sub"></p><div id="chainBox" class="chips"></div></div>
+   <div class="pad"><div class="flex"><button class="primary" id="attachBtn">+ Attach Tool / Device</button><button id="probeBtn">Refresh Capabilities</button></div>
+   <label id="remoteAuth" hidden>Bearer token<input type="password" id="operatorToken" autocomplete="off" placeholder="Paste token"></label>
+   <p id="guidance">Plug in your device or local service, then ask Command Advisor or connect your own AI (Antigravity / Claude Code / Codex / Cursor / Grok / Web MCP) via MCP to wire and verify it in DarkBox.</p>
+   <p class="sub" id="capLegend">Declared [[tools]], host PATH toolchains, and $EVO_ARSENAL bin/ are three separate counts. Online means that tool's check passed.</p><div id="toolsBox"></div><p id="chainStat" class="sub"></p><div id="chainBox" class="chips"></div></div>
   </section>
   <section><div class="head spread"><h2><i data-icon="team"></i>Team &amp; Arsenal</h2><span class="sub" id="arsenalStat"></span></div>
    <div class="pad"><div id="rosterBox"></div><div class="sub" id="arsenalDetail"></div></div>
@@ -348,6 +502,35 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  </div>
  </div>
 </main>
+<dialog id="mcpModal" aria-labelledby="mcpTitle">
+ <div class="spread"><h2 id="mcpTitle"><i data-icon="plug"></i>Connect AI (MCP)</h2><button data-close>Close</button></div>
+ <p>Only connect trusted clients. They can control projects, start runs and inspect screenshots.</p>
+ <div class="flex"><button id="localMode" aria-pressed="true">Local stdio</button><button id="remoteMode" aria-pressed="false">Remote HTTP</button></div>
+ <p id="localHint">Run from the project directory in Antigravity, Claude Code, Cursor, Codex CLI or Grok CLI.</p>
+ <div id="remoteHint" hidden>
+  <p>Use a trusted HTTPS endpoint for Web AI. Replace localhost with your reachable server address.</p>
+  <label for="mcpToken">Bearer token</label>
+  <div class="flex"><input id="mcpToken" type="password" autocomplete="off" placeholder="Paste token"><button id="reveal">Reveal</button><button id="copyToken">Copy token</button></div>
+ </div>
+ <pre id="mcpCode"></pre>
+ <div class="flex"><button class="primary" id="copyConfig">Copy MCP Config</button><span role="status" id="copyStatus"></span></div>
+</dialog>
+<dialog id="toolModal" aria-labelledby="toolTitle"><form id="toolForm">
+ <div class="spread"><h2 id="toolTitle">+ Attach Tool / Device</h2><button type="button" data-close>Close</button></div>
+ <div class="pair"><label>Name<input name="name" required maxlength="80"></label><label>Kind<input name="kind" value="service" required></label></div>
+ <label>Endpoint<input name="endpoint" placeholder="URL or device path"></label>
+ <label>Description<input name="description"></label>
+ <label>Check command<input name="check_cmd" placeholder="Executable and arguments"></label>
+ <label>Usage hint<textarea name="usage_hint" rows="2" placeholder="How should builders use this tool?"></textarea></label>
+ <details><summary>Environment overrides</summary>
+ <p>Use one entry per line. Only grant access to trusted devices and paths.</p>
+ <label>GPU<select name="gpu"><option value="">Default</option><option value="true">On</option><option value="false">Off</option></select></label>
+ <div class="pair"><label>Ports<textarea name="extra_ports"></textarea></label><label>Hosts<textarea name="extra_hosts"></textarea></label>
+ <label>Mounts<textarea name="extra_mounts"></textarea></label><label>Devices<textarea name="extra_devices"></textarea></label></div>
+ </details>
+ <p class="bad" id="toolError" role="alert"></p>
+ <div class="flex"><button class="primary">Attach tool</button></div>
+</form></dialog>
 <dialog id="projectModal"><form id="projectForm">
  <h2>New project</h2><p class="sub">Your current workspace will be archived. Switch back at any time.</p>
  <label for="title">Project name</label><input id="title" required maxlength="96" autofocus>
@@ -360,7 +543,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
   <div class="acc-head spread">
    <div>
     <h2 id="accountsModalTitle"><i data-icon="team"></i>Accounts &amp; Roles</h2>
-    <p class="sub" id="accountsSubtitle">Connect CLI accounts, assign Builder / Judge / Co-Pilot roles, and save straight to foundry.toml.</p>
+    <p class="sub" id="accountsSubtitle">Connect CLI accounts, assign Builder / Judge / Advisor roles, and save straight to foundry.toml.</p>
    </div>
    <div class="flex">
     <span class="acc-badge" id="accountsModeBadge">Loading…</span>
@@ -387,7 +570,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
    <p class="sub" id="saveHint">Writes foundry.toml and reloads the roster.</p>
    <div class="spread">
     <div class="flex">
-     <label><input type="radio" name="copilotVendor" value="" id="copilotNoneRadio" aria-label="No Co-Pilot"> No Co-Pilot</label>
+     <label><input type="radio" name="copilotVendor" value="" id="copilotNoneRadio" aria-label="No Advisor"> No Advisor</label>
      <span class="sub" id="accountsSummary" aria-live="polite"></span>
     </div>
     <div class="flex">
@@ -402,6 +585,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
 <script>
 const $ = id => document.getElementById(id);
 const icons = {
+  plug:'M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4',
   board:'M3 4h18v13H9l-6 4z M7 9h10m-10 4h6',
   shield:'M12 2l9 4v5q-1 8-9 11Q4 19 3 11V6z M8 12l3 3 5-6',
   box:'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5m-9 5v10M8 4l9 5',
@@ -490,7 +674,7 @@ function council(v){
     <div class="summary">
       <div style="text-align:center;flex:none"><div class="score ${tone}">
         <svg viewBox="0 0 100 100" fill="none" stroke-width="7" aria-label="Score out of 100">
-          <circle cx="50" cy="50" r="44" stroke="#303544"/>
+          <circle cx="50" cy="50" r="44" stroke="#353638"/>
           <circle cx="50" cy="50" r="44" stroke="currentColor" stroke-linecap="round" pathLength="100" stroke-dasharray="${score} 100" transform="rotate(-90 50 50)"/>
         </svg><strong>${score}</strong>
       </div><b>Final Score</b></div>
@@ -510,7 +694,7 @@ $('ask').onsubmit=async e=>{
   $('plan').hidden=true;
   $('askBtn').disabled=true;
   $('answer').textContent='Reading the board…';
-  const result=await post('copilot',{message:$('question').value});
+  const result=await post('/api/advisor',{message:$('question').value});
   $('askBtn').disabled=false;
   if(epoch!==projectEpoch)return;
   $('answer').textContent=result?.reply||'No reply received.';
@@ -532,18 +716,30 @@ function render(d){
     $('question').value='';
     $('plan').hidden=true;
   }
-  $('pilotLabel').textContent=d.copilot||'Configure [copilot] in foundry.toml for live CLI';
-  $('question').disabled=!d.copilot;
-  $('askBtn').hidden=!d.copilot;
+  const advisor=d.backend==='demo'?d.copilot||'Demo':d.advisor??d.copilot;
+  $('pilotLabel').textContent=d.backend==='demo'?'Demo chat · simulated replies':advisor||'';
+  $('unbound').hidden=!!(d.advisor??d.copilot);
+  $('ask').hidden=!advisor;
+  $('question').disabled=!advisor;
+  $('askBtn').hidden=!advisor;
+  applyLanguage(d.ui_language||'en');
+  $('reports').value=d.report_language||'en';
+  renderAlerts(d);
+  $('remoteAuth').hidden=d.backend==='demo'||!d.mcp_token_required||['localhost','127.0.0.1','[::1]'].includes(location.hostname);
   $('preview').hidden=!d.preview_url;
   $('preview').href=d.preview_url||'';
-  $('pipeline').innerHTML=['Builders','Merge & Git','Layer 1 Gate','Zone 2 Council'].map((label,i)=>
-    `<div class="${status.phase===['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'][i]?'active':''}">${i+1}. ${label}</div>`).join('');
+  const phase=['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'].indexOf(status.phase);
+  document.body.classList.toggle('running',!!d.running&&!d.paused);
+  if($('pipeline').dataset.phase!==String(phase)){
+    $('pipeline').dataset.phase=phase;
+    $('pipeline').innerHTML=['Builders','Merge & Git','Layer 1 Gate','Zone 2 Council'].map((label,i)=>
+      `<div class="${phase===i?'active':phase>i?'done':''}"><span>0${i+1}</span><b>${label}</b></div>`).join('');
+  }
   $('agents').innerHTML=['builders','judges'].map(k=>d[k].map(a=>{
     const rows=Array.isArray(status[k])?status[k]:[];
     const r=rows.find(b=>b.id===a.id)||a;
     const mode=k==='judges'?'Read-only'+(r.vision?' · Vision':''):'Builder';
-    return `<div><b>${esc(a.id)}</b> · ${esc(r.status||'idle')}<small>${esc(a.model||a.adapter)} · ${mode}</small><small>Slot ${r.active_slot}/${r.slot_count} · ${r.elapsed_sec||0}s · ${r.failovers} failovers</small></div>`;
+    return `<div><b>${esc(a.id)}</b> <em>${esc(r.status||'idle')}</em><small>${esc(a.model||a.adapter)} · ${mode}</small><small>Slot ${r.active_slot}/${r.slot_count} · ${r.elapsed_sec||0}s${r.failovers?' · '+r.failovers+' failovers':''}</small></div>`;
   }).join('')).join('');
   const name=d.runs.active_workspace.title.replace(/^Shared Message Board\s*[-—:]?\s*/,'');
   $('foundryName').textContent=name||d.name;
@@ -576,8 +772,12 @@ function render(d){
   if(latest.board_md!==d.board_md){
     if(latest.runs?.active_workspace.title!==d.runs.active_workspace.title)expanded=false;
     board(d.board_md);
+    flash($('boardPane'));
   }
-  council(d.latest_verdict);
+  if(JSON.stringify(latest.latest_verdict)!==JSON.stringify(d.latest_verdict)){
+    council(d.latest_verdict);
+    flash($('councilBox'));
+  }
   const pools=[...d.builders,...d.judges].filter(a=>a.slot_count>1);
   $('slotState').hidden=!pools.length;
   $('slotState').innerHTML=pools.map(a=>`<div class="sub">${esc(a.id)} · ${a.active_slot?'Slot '+a.active_slot+'/'+a.slot_count:'Cooling down'} · ${a.failovers} failover${a.failovers===1?'':'s'}</div>`).join('');
@@ -594,7 +794,7 @@ function render(d){
   $('chainStat').textContent=`${chains.length} toolchains found on the host PATH`;
   $('toolsBox').innerHTML=tools.map(t=>
     `<div class="tool"><div><b>${esc(t.name)}</b><p>${esc(t.description||t.kind)}</p></div>
-    <span class="status ${t.status==='online'?'':'warn'}">${esc(t.status)}</span></div>`).join('')||'<small>No custom tools configured.</small>';
+    <span class="status ${t.status==='online'?'':'warn'}">${esc(t.status)}</span><button class="acc-mini" data-remove="${esc(t.name)}">Remove</button></div>`).join('')||'<small>No custom tools configured.</small>';
   $('chainBox').innerHTML=chains.map(c=>`<span class="chip">${esc(c.name)}</span>`).join('');
   $('rosterBox').innerHTML=['builders','judges'].map((k,i)=>
     `<div><b>${i?'Judges':'Builders'} (${d[k].length})</b>`+d[k].map(a=>`<p>${esc(a.id)} <small>${esc(a.model||a.adapter)}</small></p>`).join('')+'</div>').join('');
@@ -634,7 +834,9 @@ async function refresh(){
 async function post(path,data={}){
   try{
     const url=path.startsWith('/')?path:'/api/'+path;
-    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const headers={'Content-Type':'application/json'};
+    if(url.startsWith('/api/tools/')&&$('operatorToken').value)headers.Authorization='Bearer '+$('operatorToken').value;
+    const r=await fetch(url,{method:'POST',headers,body:JSON.stringify(data)});
     const result=await r.json();
     if(!result.ok)throw Error(result.error||r.statusText);
     await refresh();
@@ -643,7 +845,8 @@ async function post(path,data={}){
     if($('accountsModal').open){
       showAccBanner(e.message,'warn');
       $('accountsBanner').scrollIntoView({block:'nearest'});
-    }else tell(e.message);
+    }else if($('toolModal').open)$('toolError').textContent=e.message;
+    else tell(e.message);
   }
 }
 async function openFile(path){
@@ -707,14 +910,18 @@ function showAccBanner(msg,tone=''){
 }
 async function copyText(text,label='Copied'){
   try{
-    if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);}
-    else{
+    let copied=false;
+    if(navigator.clipboard?.writeText){
+      try{await navigator.clipboard.writeText(text);copied=true;}catch{}
+    }
+    if(!copied){
       const ta=document.createElement('textarea');
       ta.value=text;ta.style.position='fixed';ta.style.opacity='0';
-      document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();
+      (document.querySelector('dialog[open]')||document.body).appendChild(ta);
+      try{ta.select();if(!document.execCommand('copy'))throw Error();}finally{ta.remove();}
     }
-    tell(label+': '+text);
-  }catch(e){tell('Copy manually: '+text);}
+    tell(label);return true;
+  }catch(e){tell('Copy manually');return false;}
 }
 function renderDeviceBox(sess){
   const box=$('codexDeviceBox');
@@ -748,7 +955,7 @@ function updateAccountsSummary(){
   const login=$('profileStatus');
   login.textContent=selected.length ? (accountsDraft.demo?'Demo · ':'')+loggedIn+'/'+selected.length+' selected profiles with login' : 'No profiles selected';
   login.className=loggedIn<selected.length?'warn':'';
-  $('accountsSummary').textContent=`Selected: ${bs} builder${bs===1?'':'s'} · ${js} judge${js===1?'':'s'} · Co-Pilot: ${cp}`;
+  $('accountsSummary').textContent=`Selected: ${bs} builder${bs===1?'':'s'} · ${js} judge${js===1?'':'s'} · Advisor: ${cp}`;
   $('copilotNoneRadio').checked=!accountsDraft.copilot_adapter;
   if(bs<2){
     showAccBanner(MIN_SLOTS_WARN,'warn');
@@ -793,14 +1000,14 @@ function renderAccountsModal(){
     if(!srcBits.length) srcBits.push(v.connected?'Profile ready':'0 isolated profiles');
     const activeRoles=Object.keys(v.role_profiles).filter(role=>v.roles[role]);
     const target=activeRoles.length>1?`<select class="acc-mini" aria-label="Failover role for ${esc(v.adapter)}" data-backup-role="${idx}">
-      ${activeRoles.map(role=>`<option value="${role}">${role==='copilot'?'Co-Pilot':role==='judge'?'Judge':'Builder'}</option>`).join('')}</select>`:'';
+      ${activeRoles.map(role=>`<option value="${role}">${role==='copilot'?'Advisor':role==='judge'?'Judge':'Builder'}</option>`).join('')}</select>`:'';
     const slotsHtml=v.profile_dirs.map((p,si)=>{
       const detail=(v.slots||[]).find(s=>s.path===p);
       const mark=detail?.authenticated?'✓':'○';
       const rm=si>0?`<button type="button" title="Remove failover slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
       const pill=`<span class="slot-pill"><span class="${detail?.authenticated?'good':''}">${mark}</span>${esc(p)}${rm}</span>`;
       if(v.profile_dirs.length===1)return pill;
-      const choices=Object.entries({builder:'Builder',judge:'Judge',copilot:'Co-Pilot'})
+      const choices=Object.entries({builder:'Builder',judge:'Judge',copilot:'Advisor'})
         .filter(([role])=>v.roles[role])
         .map(([role,label])=>`<label><input type="checkbox" data-slot-role="${role}" data-slot="${idx}:${si}"
           aria-label="${label} for ${esc(p)}" ${v.role_profiles[role].includes(p)?'checked':''}> ${label}</label>`).join('');
@@ -818,7 +1025,7 @@ function renderAccountsModal(){
       <div class="acc-roles">
         <label><input type="checkbox" data-role="builder" data-idx="${idx}" ${v.roles.builder?'checked':''} aria-label="Zone 1 Builder Team"> <span><span class="long-role">Zone 1 </span>Builder<span class="long-role"> Team</span></span></label>
         <label class="${v.supports_judge?'':'disabled'}"><input type="checkbox" data-role="judge" data-idx="${idx}" ${v.roles.judge?'checked':''} ${v.supports_judge?'':'disabled'} aria-label="Zone 2 Judge"> <span><span class="long-role">Zone 2 </span>Judge</span></label>
-        <label class="${v.supports_copilot?'':'disabled'}"><input type="radio" name="copilotVendor" value="${esc(v.adapter)}" data-role="copilot" data-idx="${idx}" ${d.copilot_adapter===v.adapter?'checked':''} ${v.supports_copilot?'':'disabled'} aria-label="Operator Co-Pilot"> <span><span class="long-role">Operator </span>Co-Pilot</span></label>
+        <label class="${v.supports_copilot?'':'disabled'}"><input type="radio" name="copilotVendor" value="${esc(v.adapter)}" data-role="copilot" data-idx="${idx}" ${d.copilot_adapter===v.adapter?'checked':''} ${v.supports_copilot?'':'disabled'} aria-label="Command Advisor"> <span><span class="long-role">Command </span>Advisor</span></label>
       </div>
       ${v.judge_warning?`<div class="acc-warn">⚠ ${esc(v.judge_warning)}</div>`:''}
       <div class="acc-slots">
@@ -1036,6 +1243,216 @@ $('saveAccountsBtn').onclick=async()=>{
     tell(res.message||'Saved Accounts & Roles to foundry.toml.');
   }
 };
+// Axonometric drawing of the stacked dies, rendered entirely offline.
+const forge=$('forge');
+for(let i=-9;i<=9;i++){
+  const y=55+i*9;
+  forge.innerHTML+=`<path d="M0 ${y}l560 145M0 ${y}l560 -145" opacity=".12" stroke-width=".75"/>`;
+}
+for(const x of [120,200,280,360,440]){
+  const layers=x===280?5:Math.abs(x-280)===80?3:1;
+  for(let i=0;i<layers;i++){
+    const y=55+5*(layers-1)-10*i;
+    forge.innerHTML+=`<g transform="translate(${x} ${y})" opacity="${layers===5?1:.55}" stroke-width=".85">
+      <path d="M-48 0v6L0 25l48-19V0" fill="#54250d"/><path d="M0 19v6M0 19l48-19V6L0 25" fill="#913708"/>
+      <path d="M-48 0 0-19 48 0 0 19Z M-22 0 0-9 22 0 0 9Z" fill-rule="evenodd" fill="${i===4?'#ff9d27':'#291d17'}"/>
+      <path d="M-22 0 0-9 22 0 0 9Z" fill="#151413"/></g>`;
+  }
+}
+function flash(node){
+  node.classList.remove('changed');
+  requestAnimationFrame(()=>requestAnimationFrame(()=>node.classList.add('changed')));
+}
+function renderAlerts(d){
+  const items=d.action_needed||[];
+  $('actions').hidden=!items.length;
+  $('actionList').textContent=items.join('\n');
+}
+for(const button of document.querySelectorAll('[data-open]'))button.onclick=()=>$(button.dataset.open).click();
+for(const button of document.querySelectorAll('[data-close]'))button.onclick=()=>button.closest('dialog').close();
+$('attachBtn').onclick=()=>{
+  $('toolError').textContent='';
+  $('toolModal').showModal();
+};
+$('toolForm').onsubmit=async event=>{
+  event.preventDefault();
+  const form=event.target;
+  const tool=Object.fromEntries(new FormData(form));
+  const environment={};
+  for(const key of ['extra_ports','extra_mounts','extra_hosts','extra_devices']){
+    if(tool[key].trim())environment[key]=tool[key].split('\n').map(x=>x.trim()).filter(Boolean);
+    delete tool[key];
+  }
+  if(tool.gpu)environment.gpu=tool.gpu==='true';
+  delete tool.gpu;
+  if(await post('/api/tools/add',{...tool,environment})){
+    form.reset();
+    $('toolModal').close();
+    tell('Tool attached');
+  }
+};
+$('toolsBox').onclick=async event=>{
+  const name=event.target.dataset.remove;
+  if(name&&confirm(tr('Remove')+' '+name+'?'))await post('/api/tools/remove',{name});
+};
+$('probeBtn').onclick=async()=>{
+  $('probeBtn').disabled=true;
+  if(await post('/api/capabilities/refresh'))tell('Capabilities refreshed');
+  $('probeBtn').disabled=false;
+};
+let remote=false;
+function configText(mask=true){
+  const token=$('mcpToken').value;
+  const spec=remote?{type:'http',url:location.origin+'/mcp'}:{command:'foundry',args:['mcp','--config','foundry.toml']};
+  if(remote&&(token||latest.mcp_token_required))spec.headers={Authorization:'Bearer '+(token?(mask?'••••••••':token):'<TOKEN>')};
+  return JSON.stringify({mcpServers:{darkbox:spec}},null,2);
+}
+function drawConfig(){
+  $('mcpCode').textContent=configText();
+  $('copyStatus').textContent='';
+  $('copyToken').disabled=!$('mcpToken').value;
+}
+function setMode(http){
+  remote=http;
+  $('localMode').setAttribute('aria-pressed',String(!http));
+  $('remoteMode').setAttribute('aria-pressed',String(http));
+  $('remoteHint').hidden=!http;
+  $('localHint').hidden=http;
+  drawConfig();
+}
+$('mcpBtn').onclick=()=>{
+  setMode(false);
+  $('mcpModal').showModal();
+};
+$('mcpModal').onclose=()=>{
+  $('mcpToken').value='';
+  $('mcpToken').type='password';
+  $('reveal').textContent='Reveal';
+};
+$('localMode').onclick=()=>setMode(false);
+$('remoteMode').onclick=async()=>{
+  setMode(true);
+  if(latest.mcp_token_required&&!$('mcpToken').value&&['localhost','127.0.0.1','[::1]'].includes(location.hostname)){
+    const result=await post('/api/mcp/token');
+    if(result&&$('mcpModal').open&&!$('mcpToken').value){
+      $('mcpToken').value=result.token;
+      drawConfig();
+    }
+  }
+};
+$('mcpToken').oninput=drawConfig;
+$('reveal').onclick=()=>{
+  const show=$('mcpToken').type==='password';
+  $('mcpToken').type=show?'text':'password';
+  $('reveal').textContent=show?'Hide':'Reveal';
+};
+async function copyMcp(text){
+  $('copyStatus').textContent=await copyText(text)?'Copied':'Copy manually';
+}
+$('copyConfig').onclick=()=>copyMcp(configText(false));
+$('copyToken').onclick=()=>copyMcp($('mcpToken').value);
+$('en').onclick=()=>post('/api/settings/language',{ui_language:'en',report_language:'en'});
+$('vi').onclick=()=>post('/api/settings/language',{ui_language:'vi',report_language:'vi'});
+$('reports').onchange=()=>post('/api/settings/language',{ui_language:document.documentElement.lang,report_language:$('reports').value});
+const vi={
+ 'Sign in before starting a round.':'Đăng nhập trước khi chạy.',
+ 'Project overview':'Tổng quan dự án','Live pipeline':'Quy trình trực tiếp','Round limit':'Số vòng tối đa','Messages':'Tin nhắn','CLI accounts':'Tài khoản CLI',
+ 'Zone 1 Builder Team':'Nhóm xây dựng vùng 1','Zone 2 Judge':'Giám khảo vùng 2','Remove failover slot':'Xóa hồ sơ dự phòng',
+ 'Select at least two builders. Failover profiles back up a builder and do not count as peers.':'Chọn ít nhất hai thành viên xây dựng. Hồ sơ dự phòng không được tính là thành viên riêng.',
+ 'Each profile can serve one role. Add a failover slot or free this profile first.':'Mỗi hồ sơ chỉ đảm nhiệm một vai trò. Hãy thêm hồ sơ dự phòng hoặc bỏ vai trò hiện tại.',
+ 'Keep one profile for each selected role, or turn off the role above.':'Giữ một hồ sơ cho mỗi vai trò đã chọn hoặc bỏ chọn vai trò ở trên.',
+ 'Assign another profile or turn off its role before removing this slot.':'Chọn hồ sơ khác hoặc bỏ chọn vai trò trước khi xóa hồ sơ này.',
+ 'Shared profiles were separated in this draft. Import your home login for the main profile and sign in separately for each new slot.':'Các hồ sơ dùng chung đã được tách trong bản nháp. Nhập phiên đăng nhập chính rồi đăng nhập riêng từng hồ sơ mới.',
+ '1. Open':'1. Mở','2. Enter one-time code:':'2. Nhập mã dùng một lần:','Importing $HOME OAuth session(s)…':'Đang nhập phiên OAuth từ $HOME…',
+ 'Starting Codex Device Login…':'Đang đăng nhập Codex bằng thiết bị…','Complete sign-in in your browser using the verification link and one-time code below.':'Hoàn tất đăng nhập trong trình duyệt bằng liên kết và mã dùng một lần bên dưới.',
+ 'Applies the roster in memory. No config file is attached.':'Áp dụng danh sách trong bộ nhớ. Chưa liên kết tệp cấu hình.',
+ 'CLI not on PATH':'Không tìm thấy CLI trên PATH','Profile ready':'Hồ sơ sẵn sàng','Demo round started. No AI connected.':'Đã bắt đầu vòng mô phỏng. Chưa kết nối AI.',
+ 'Instruction sent.':'Đã gửi chỉ dẫn.','Note saved. No builders started.':'Đã lưu ghi chú. Nhóm chưa bắt đầu chạy.',
+ 'Score out of 100':'Điểm trên thang 100','Send a note to start the board.':'Gửi ghi chú đầu tiên lên bảng tin.',
+ 'File':'Tệp','Capabilities and tools':'Khả năng và công cụ','Capabilities':'Khả năng','Declared tools':'Công cụ đã khai báo','none declared':'Chưa khai báo','None':'Không có',
+
+ 'Demo chat · simulated replies':'Trò chuyện mô phỏng','idle':'nghỉ','Demo':'Mẫu',
+ 'Active project':'Dự án hiện tại','Connect AI (MCP)':'Kết nối AI (MCP)','Accounts & Roles':'Tài khoản & Vai trò',
+ 'Open Live App':'Mở ứng dụng','Demo only':'Chỉ mô phỏng','HUD idle':'Đang nghỉ','Ready to run':'Sẵn sàng','Sign in':'Đăng nhập','Accounts OK':'Đã đăng nhập',
+ 'Pause':'Tạm dừng','Resume':'Tiếp tục','Paused':'Đã tạm dừng','Running':'Đang chạy','Connecting':'Đang kết nối','Offline':'Mất kết nối',
+ 'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','No archived projects':'Chưa có dự án lưu','Archived projects':'Dự án đã lưu',
+ 'Final Score':'Điểm tổng','Tools':'Công cụ','Builders':'Nhóm xây dựng','Merge & Git':'Hợp nhất & Git','Layer 1 Gate':'Kiểm tra tầng 1','Zone 2 Council':'Hội đồng vùng 2',
+ 'Action Needed':'Cần Bạn Hỗ Trợ','+ Attach Tool':'+ Gắn công cụ','Connect MCP':'Kết nối MCP',
+ 'Command Advisor':'Cố Vấn Điều Hành','AI reports':'Báo cáo AI','Read-only':'Chỉ đọc','Ask Advisor':'Hỏi cố vấn',
+ 'No advisor account is bound yet. Assign a CLI or AGY slot for web chat, or connect your own AI.':'Chưa gán tài khoản cho cố vấn. Chọn tài khoản CLI hoặc AGY để trò chuyện trên web, hoặc kết nối AI của bạn.',
+ 'Antigravity · Claude Code · Codex CLI · Cursor · Grok CLI · ChatGPT / Claude / Gemini with MCP':'Antigravity · Claude Code · Codex CLI · Cursor · Grok CLI · ChatGPT / Claude / Gemini qua MCP',
+ 'What should we check next?':'Tiếp theo nên kiểm tra gì?','Ask':'Hỏi','Send Plan → Team Board':'Gửi kế hoạch lên bảng nhóm','Product Preview':'Xem trước sản phẩm','No screenshots yet.':'Chưa có ảnh chụp.',
+ 'Live Board':'Bảng tin trực tiếp','Newest first':'Mới nhất trước','Oldest first':'Cũ nhất trước','Instruction for the team':'Chỉ dẫn cho nhóm','What should the team work on next?':'Tiếp theo nhóm nên làm gì?',
+ 'Note only':'Ghi chú','Send & Run':'Gửi và chạy','Workspace files':'Tệp dự án','No review yet. Run a round to see the verdict.':'Chưa có đánh giá. Hãy chạy một vòng để xem kết quả.',
+ 'Sample verdict':'Kết quả mẫu','PASS':'ĐẠT','FAIL':'KHÔNG ĐẠT','REVIEW':'XEM LẠI','Pending':'Đang chờ','Review skipped':'Đã bỏ qua đánh giá','Unavailable':'Không khả dụng',
+ 'Capabilities & Tools':'Khả năng & Công cụ','+ Attach Tool / Device':'+ Gắn công cụ / thiết bị','Refresh Capabilities':'Kiểm tra lại khả năng',
+ 'Plug in your device or local service, then ask Command Advisor or connect your own AI (Antigravity / Claude Code / Codex / Cursor / Grok / Web MCP) via MCP to wire and verify it in DarkBox.':'Cắm thiết bị hoặc khởi động dịch vụ cục bộ, rồi nhờ Cố Vấn Điều Hành hoặc kết nối AI của bạn (Antigravity / Claude Code / Codex / Cursor / Grok / Web MCP) qua MCP để thiết lập và kiểm tra trong DarkBox.',
+ 'Declared [[tools]], host PATH toolchains, and $EVO_ARSENAL bin/ are three separate counts. Online means that tool\'s check passed.':'Công cụ đã khai báo, bộ công cụ trên PATH và $EVO_ARSENAL bin/ được đếm riêng. Trực tuyến nghĩa là kiểm tra thành công.',
+ 'Team & Arsenal':'Nhóm & Kho công cụ','Remove':'Gỡ','online':'trực tuyến','offline':'ngoại tuyến','No custom tools configured.':'Chưa cấu hình công cụ riêng.',
+ 'New project':'Dự án mới','Your current workspace will be archived. Switch back at any time.':'Dự án hiện tại sẽ được lưu. Bạn có thể quay lại bất cứ lúc nào.','Project name':'Tên dự án','Initial goal (optional, starts a run)':'Mục tiêu ban đầu (nếu nhập sẽ bắt đầu chạy)','Cancel':'Hủy','Create project':'Tạo dự án','Close':'Đóng',
+ 'Only connect trusted clients. They can control projects, start runs and inspect screenshots.':'Chỉ kết nối ứng dụng đáng tin cậy. Ứng dụng có thể điều khiển dự án, chạy tác vụ và xem ảnh chụp.',
+ 'Local stdio':'stdio cục bộ','Remote HTTP':'HTTP từ xa','Run from the project directory in Antigravity, Claude Code, Cursor, Codex CLI or Grok CLI.':'Chạy từ thư mục dự án trong Antigravity, Claude Code, Cursor, Codex CLI hoặc Grok CLI.',
+ 'Use a trusted HTTPS endpoint for Web AI. Replace localhost with your reachable server address.':'Dùng HTTPS đáng tin cậy cho AI trên web. Thay localhost bằng địa chỉ máy chủ có thể truy cập.',
+ 'Bearer token':'Mã Bearer','Paste token':'Dán mã','Reveal':'Hiện','Hide':'Ẩn','Copy token':'Sao chép mã','Copy MCP Config':'Sao chép cấu hình MCP','Copied':'Đã sao chép','Copy manually':'Sao chép thủ công',
+ 'Name':'Tên','Kind':'Loại','Endpoint':'Địa chỉ kết nối','URL or device path':'URL hoặc đường dẫn thiết bị','Description':'Mô tả','Check command':'Lệnh kiểm tra','Executable and arguments':'Tên chương trình và tham số','Usage hint':'Hướng dẫn sử dụng','How should builders use this tool?':'Nhóm nên dùng công cụ này thế nào?',
+ 'Environment overrides':'Tùy chỉnh môi trường','Use one entry per line. Only grant access to trusted devices and paths.':'Mỗi dòng một mục. Chỉ cấp quyền cho thiết bị và đường dẫn đáng tin cậy.','Ports':'Cổng','Hosts':'Máy chủ','Mounts':'Thư mục gắn kết','Devices':'Thiết bị','Default':'Mặc định','On':'Bật','Off':'Tắt','Attach tool':'Gắn công cụ',
+ 'No Advisor':'Không dùng cố vấn','Advisor':'Cố vấn','Judge':'Giám khảo','Builder':'Xây dựng','Zone 1':'Vùng 1','Zone 2':'Vùng 2','Team':'','Command':'','Loading…':'Đang tải…','1-Click $HOME OAuth Import':'Nhập OAuth từ $HOME',
+ 'Copies only vendor OAuth files into':'Chỉ sao chép tệp OAuth của nhà cung cấp vào','— never touches':'— không đụng đến','or':'hoặc','Import $HOME Login':'Nhập đăng nhập $HOME','Refresh Status':'Cập nhật trạng thái','Demo · nothing written':'Mô phỏng · không ghi tệp','Live config':'Cấu hình thật','Memory only':'Trong bộ nhớ',
+ 'Preview only':'Xem thử','Save Roles to foundry.toml':'Lưu vai trò vào foundry.toml','Apply in Memory':'Áp dụng trong bộ nhớ','Demo only. foundry.toml is not written.':'Chế độ mô phỏng. Không ghi vào foundry.toml.',
+ 'Interactive preview: test role assignments and connect actions safely without touching host files.':'Thử gán vai trò và kết nối mà không thay đổi tệp trên máy chủ.',
+ 'Connected':'Đã kết nối','Not logged in':'Chưa đăng nhập','Slots:':'Hồ sơ:','+ Add Failover Slot':'+ Thêm hồ sơ dự phòng','Import $HOME':'Nhập $HOME','Terminal login:':'Đăng nhập ở terminal:','Device Login':'Đăng nhập thiết bị','Copy':'Sao chép','Logged in':'Đã đăng nhập','Failed':'Thất bại','Waiting for browser login…':'Chờ đăng nhập trên trình duyệt…','Copy Code':'Sao chép mã','No profiles selected':'Chưa chọn hồ sơ',
+ 'Tool attached':'Đã gắn công cụ','Capabilities refreshed':'Đã kiểm tra lại','Note saved.':'Đã lưu ghi chú.','Plan added to the team board.':'Đã gửi kế hoạch lên bảng nhóm.','Reading the board…':'Đang đọc bảng tin…','No reply received.':'Chưa nhận được phản hồi.'
+};
+function tr(s){
+  if(document.documentElement.lang!=='vi')return s;
+  return vi[s]??s.replace(/^Manage all 5 CLIs \((.+) builders · (.+) judges\) without hand-editing foundry.toml\.$/,'Quản lý 5 CLI (xây dựng trên $1 · đánh giá trên $2) mà không cần sửa tay foundry.toml.')
+    .replace(/^Writes (.+) and reloads the roster\.$/,'Ghi $1 và tải lại danh sách.')
+    .replace(/^Codex Device Login/,'Đăng nhập thiết bị Codex')
+    .replace(/^Slot (\d+\/\d+) · /,'Hồ sơ $1 · ').replace(/ failovers?$/,' lần chuyển')
+    .replace(/^(\d+) rounds$/,'$1 vòng').replace(/^(\d+) of (\d+) approved$/,'$1/$2 đồng ý')
+    .replace(/^Layer 1 · (.*)Council · /,'Tầng 1 · $1Hội đồng · ').replace(/^Pass /,'Đạt ').replace(/^Fail /,'Không đạt ')
+    .replace(/^Declared tools · /,'Đã khai báo · ').replace(/ online$/,' trực tuyến').replace(/ toolchains found on the host PATH$/,' bộ công cụ trên PATH của máy chủ')
+    .replace(/^(\d+) listed$/,'$1 tệp').replace(/^Show all (\d+) messages \((\d+) older\)$/,'Xem cả $1 tin ($2 tin cũ)').replace(/^Show latest (\d+) messages$/,'Xem $1 tin mới nhất')
+    .replace(/^CLI (\d+) of /,'CLI $1 / ').replace(/^Selected: (\d+) builders? · (\d+) judges? · Advisor: /,'Đã chọn $1 xây dựng · $2 giám khảo · Cố vấn: ').replace(/Cố vấn: None$/,'Cố vấn: Không có').replace(/ selected profiles with login$/,' hồ sơ đã đăng nhập')
+    .replace(/ isolated profiles?/g,' hồ sơ riêng').replace(/^Judges \(/,'Giám khảo (').replace(/^Builders \(/,'Nhóm xây dựng (')
+    .replace(/^Slot (.*) failovers?$/,'Hồ sơ $1 lần chuyển').replace(/ · Read-only/,' · Chỉ đọc').replace(/ · Builder$/,' · Xây dựng').replace(/ · Vision$/,' · Thị giác');
+}
+// Preserve source strings for switching back, without replacing nodes or losing form state.
+const originals=new WeakMap();
+function translateNode(node){
+  const el=node.nodeType===3?node.parentElement:node;
+  if(!el||!el.closest||el.closest('script,style,code,pre,#foundryName,#runSelect,#boardPane,#answer,#filesBox,#galleryBox a,.judge .sub,.slot-pill,#mcpCode'))return;
+  const saved=originals.get(node)||{};
+  for(const key of node.nodeType===3?['text']:['placeholder','aria-label','data-position']){
+    const value=key==='text'?node.nodeValue:el.getAttribute(key);
+    if(!value)continue;
+    const source=saved[key]?.last===value?saved[key].source:value;
+    const last=source.replace(/\S(?:[\s\S]*\S)?/,tr);
+    saved[key]={source,last};
+    if(last!==value){
+      if(key==='text')node.nodeValue=last;
+      else el.setAttribute(key,last);
+    }
+  }
+  originals.set(node,saved);
+}
+function translateTree(root){
+  translateNode(root);
+  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT);
+  while(walker.nextNode())translateNode(walker.currentNode);
+}
+function applyLanguage(lang){
+  if(document.documentElement.lang===lang)return;
+  document.documentElement.lang=lang;
+  for(const code of ['en','vi'])$(code).setAttribute('aria-pressed',String(lang===code));
+  translateTree(document.body);
+  flash(document.querySelector('main'));
+}
+new MutationObserver(records=>{
+  if(document.documentElement.lang==='vi')for(const record of records){
+    for(const node of record.addedNodes)translateTree(node);
+  }
+}).observe(document.body,{subtree:true,childList:true});
 refresh();
 setInterval(refresh,2000);
 </script>
