@@ -153,13 +153,29 @@ def validate_patch(patch):
 
 
 class MCPServer:
-    def __init__(self, workspace, ops, config, address, token, apply_settings=None, defaults=None):
+    def __init__(self, workspace, ops, config, address, token, apply_settings=None, defaults=None, *,
+                 loopback_open=False):
         self.root, self.ops = Path(workspace).resolve(), Path(ops)
         self.config, self.address, self.token = config, address, token
         self.apply_settings = apply_settings
         self.lock = threading.Lock()
         self.defaults = dict(defaults or {})
         self.overrides = {}
+        # Auto tokens exist so off-box clients fail closed. The local TCP peer stays open.
+        self.loopback_open = bool(loopback_open)
+
+    def authorized(self, handler):
+        if not self.token:
+            return True
+        auth = handler.headers.get("Authorization", "").encode()
+        if secrets.compare_digest(auth, ("Bearer " + self.token).encode()):
+            return True
+        if auth or not self.loopback_open:
+            return False
+        try:
+            return ipaddress.ip_address(handler.client_address[0]).is_loopback
+        except ValueError:
+            return False
 
     def api(self, route, payload=None):
         host, port = self.address()[:2]
@@ -501,8 +517,7 @@ class MCPServer:
             data = b"" if payload is None else json.dumps(payload).encode()
             handler._send(code, data, "application/json")
 
-        auth = handler.headers.get("Authorization", "").encode()
-        if self.token and not secrets.compare_digest(auth, ("Bearer " + self.token).encode()):
+        if not self.authorized(handler):
             return send(401, {"error": "Bearer token required"})
         origin = handler.headers.get("Origin")
         if not self.token:

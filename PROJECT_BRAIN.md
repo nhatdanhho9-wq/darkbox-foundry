@@ -2,7 +2,7 @@
 
 ## Current release
 
-Round 013 pins localhost names to loopback and supports IPv6 HUD addresses. Redirected demo logs omit automatically discovered LAN addresses. Run `scan_secret_hygiene(check_private_ips=True)` from the checkout to scan the current directory, or pass an explicit path. Codex reset-only records retain their countdown and clear older percentages.
+Round 013 pins localhost names to loopback and supports IPv6 HUD addresses. A wildcard listener still auto-creates `mcp.token` for off-box clients (HTTP 401 without it). A loopback TCP peer can call `/mcp` without that auto token. An operator-set `FOUNDRY_MCP_TOKEN` or `--mcp-token` is required for every peer, including loopback. Redirected demo logs omit automatically discovered LAN addresses. Run `scan_secret_hygiene(check_private_ips=True)` from the checkout to scan the current directory, or pass an explicit path. Codex reset-only records retain their countdown and clear older percentages.
 
 Round 012 introduces local quota telemetry in `quota.py`. HTTP and MCP expose the active builder and judge profiles plus Command Advisor. The HUD preserves the existing `advisor` string on `/api/live` and adds `advisor_agent.quota`. The demo motion preview is local to each browser tab.
 

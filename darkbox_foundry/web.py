@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import json
 import mimetypes
+import os
 import pathlib
 import re
 import shutil
@@ -278,12 +279,14 @@ def create_hud_server(
             for key in tuning.keys() & patch.keys():
                 tuning[key] = int(patch[key])
 
+    explicit_mcp = bool((mcp_token or os.environ.get("FOUNDRY_MCP_TOKEN", "")).strip())
+    mcp_secret = resolve_token(host, ops_room_dir, mcp_token)
     mcp = MCPServer(
         workspace_dir,
         ops_room_dir,
         config_path,
         lambda: server.server_address,
-        resolve_token(host, ops_room_dir, mcp_token),
+        mcp_secret,
         apply_settings,
         defaults={
             **tuning,
@@ -292,6 +295,7 @@ def create_hud_server(
             "judge_backend": judge_backend,
             "docker_network": docker_network,
         },
+        loopback_open=bool(mcp_secret) and not explicit_mcp,
     )
     preview = Preview(workspace_dir, preview_cmd if backend == "local" else None)
     box_manager = SeparateBoxManager()
@@ -416,8 +420,7 @@ def create_hud_server(
             self.wfile.write(body)
 
         def _mcp_method_not_allowed(self) -> None:
-            auth = self.headers.get("Authorization", "").encode()
-            if mcp.token and not hmac.compare_digest(auth, ("Bearer " + mcp.token).encode()):
+            if not mcp.authorized(self):
                 self._send(401, b'{"error":"Bearer token required"}', "application/json")
                 return
             negotiated = self.headers.get("MCP-Protocol-Version")

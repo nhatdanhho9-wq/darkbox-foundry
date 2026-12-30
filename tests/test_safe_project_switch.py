@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import pathlib
+import socket
 import tempfile
 import threading
 import time
 import unittest
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from darkbox_foundry.adapters import AgentSpec, ExecResult
@@ -21,6 +24,18 @@ from darkbox_foundry.workspace import (
     prepare_separate_box,
     resolve_archived_run,
 )
+
+
+def _routed_peer() -> str:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("192.0.2.1", 9))
+        host = sock.getsockname()[0]
+    finally:
+        sock.close()
+    if ipaddress.ip_address(host).is_loopback:
+        raise AssertionError("need a non-loopback route to prove remote MCP auth")
+    return host
 
 
 def _workspace_fingerprint(root: pathlib.Path) -> dict[str, str]:
@@ -317,12 +332,19 @@ class TestSafeProjectSwitch(unittest.TestCase):
                 )
                 self.assertEqual(code, 200, spawned)
                 sep_url = spawned["url"]
-                # Non-loopback child must fail-closed with 401 on /mcp without Bearer token
+                # Off-box clients of the child still fail closed. Loopback stays open.
+                remote = f"http://{_routed_peer()}:{urlsplit(sep_url).port}/mcp"
                 mcp_code, _ = _http_json(
-                    f"{sep_url}/mcp",
+                    remote,
                     {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}},
                 )
                 self.assertEqual(mcp_code, 401)
+                local_code, local_body = _http_json(
+                    f"{sep_url}/mcp",
+                    {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}},
+                )
+                self.assertEqual(local_code, 200, local_body)
+                self.assertEqual(local_body.get("result"), {})
             finally:
                 srv.shutdown()
                 srv.server_close()

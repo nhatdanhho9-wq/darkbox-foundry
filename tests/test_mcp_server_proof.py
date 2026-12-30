@@ -1,9 +1,11 @@
 """Capture actual MCP exchanges, omitting the HTTP authorization header."""
 import base64
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -28,6 +30,19 @@ def call(tool, **args):
 
 def content(response):
     return response["result"]["content"][0]
+
+
+def routed_peer():
+    """Source address a remote client would present. Not written into the repo."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("192.0.2.1", 9))
+        host = sock.getsockname()[0]
+    finally:
+        sock.close()
+    if ipaddress.ip_address(host).is_loopback:
+        raise AssertionError("need a non-loopback route to prove remote MCP auth")
+    return host
 
 
 class MCPTests(unittest.TestCase):
@@ -65,8 +80,8 @@ class MCPTests(unittest.TestCase):
         self.log = []
         self.proof[self._testMethodName] = {"binding": list(server.server_address), "exchanges": self.log}
 
-    def post(self, request, token="", expected=200):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+    def post(self, request, token="", expected=200, host="127.0.0.1"):
+        conn = http.client.HTTPConnection(host, self.port, timeout=20)
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = "Bearer " + token
@@ -148,9 +163,11 @@ class MCPTests(unittest.TestCase):
             self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
         token = token_file.read_text().strip()
         self.assertEqual(resolve_token("0.0.0.0", self.ops), token)
-        self.post(rpc("initialize"), expected=401)
+        peer = routed_peer()
+        self.post(rpc("initialize"), expected=401, host=peer)
         self.post(rpc("initialize"), "wrong", 401)
-        self.post(rpc("initialize"), token)
+        self.assertIn("serverInfo", self.post(rpc("initialize"))["result"])
+        self.post(rpc("initialize"), token, host=peer)
         self.assertGreaterEqual(len(self.post(rpc("tools/list"), token)["result"]["tools"]), 12)
         marker = "dummy-value-for-mcp"
         (self.ws / "auth.json").write_text(marker)
