@@ -1,0 +1,185 @@
+"""Zone 1 — Self-Organizing Peer Multi-Agent Sandbox Orchestrator.
+
+Runs configured multi-vendor CLI builders (`codex`, `grok`, `claude`, `agy`, `opencode`)
+in parallel rounds over a shared `BOARD.md`, syncs new Arsenal skills after every round,
+invokes Zone 2 Hybrid Judge feedback, and auto-stops cleanly on:
+  1. Hybrid Judge PASS (Layer 1 + AI Council quorum >= pass_threshold)
+  2. Consensus `STATUS: MISSION_COMPLETE` (when no Judge blocks it)
+  3. Stagnation (N consecutive rounds with 0 substantive code changes)
+  4. Max Rounds safety cap
+"""
+from __future__ import annotations
+
+import concurrent.futures
+import json
+import pathlib
+import time
+from typing import Any, Callable, Dict, List, Optional, Sequence
+
+from .adapters import AgentSpec, ExecResult, run_agent_local
+from .judge import run_hybrid_judge
+from .skill_sync import sync_all_profiles
+from .workspace import init_workspace, inject_board_note, merge_inbox_and_commit
+
+
+def build_peer_prompt(
+    agent_id: str,
+    round_num: int,
+    agent_count: int,
+    board_tail: str,
+    *,
+    mission_text: str = "",
+    arsenal_dir: pathlib.Path,
+    timeout_sec: int = 900,
+) -> str:
+    inbox_rel = f"inbox/r{round_num:03d}_{agent_id.lower()}.md"
+    mission_block = (
+        f"MISSION BRIEF:\n{mission_text.strip()}\n\n"
+        if mission_text.strip()
+        else "OPEN WORKSPACE (ZERO-SCRIPTING MODE):\nNo fixed persona or role is scripted. Self-organize freely on `BOARD.md` with your peers.\n\n"
+    )
+    return (
+        f"=== DARKBOX FOUNDRY ({agent_count} PEER AGENTS) | Round {round_num:03d} | You are {agent_id} ===\n"
+        f"You share this workspace, `BOARD.md`, and the persistent Shared Arsenal (`{arsenal_dir}`).\n\n"
+        f"{mission_block}"
+        f"SHARED PERSISTENT ARSENAL (`$EVO_ARSENAL`, survives across ALL runs):\n"
+        f"- `$EVO_ARSENAL/bin/` (in `$PATH`): compiled C/C++/Rust/CLI tools\n"
+        f"- `$EVO_ARSENAL/lib/` (in `$PYTHONPATH`): reusable libraries\n"
+        f"- `$EVO_ARSENAL/skills/<name>/SKILL.md`: reusable skills (auto-synced to all agents after every round)\n\n"
+        f"COORDINATION & ANTI-TUNNEL-VISION:\n"
+        f"- Write your concise round update (8-18 lines) to `{inbox_rel}`. Do NOT edit `BOARD.md` directly.\n"
+        f"- Do NOT stay locked on one narrow sub-module for >2 consecutive rounds once tests pass; rotate to cross-audit peer code or fix any failing `[HOST GATE VERDICT]` item.\n"
+        f"- Emit `STATUS: MISSION_COMPLETE` ONLY when all deliverables are built and verified with real tests (zero stubs).\n"
+        f"- Keep each turn scoped within {timeout_sec}s.\n\n"
+        f"--- RECENT BOARD.MD ---\n{board_tail}\n"
+    )
+
+
+def run_foundry_loop(
+    *,
+    workspace_dir: pathlib.Path,
+    runs_archive_dir: pathlib.Path,
+    arsenal_dir: pathlib.Path,
+    ops_room_dir: pathlib.Path,
+    builders: Sequence[AgentSpec],
+    judges: Sequence[AgentSpec] = (),
+    rules_file: Optional[pathlib.Path] = None,
+    skills_dir: Optional[pathlib.Path] = None,
+    mission_text: str = "",
+    verify_cmd: Optional[Sequence[str]] = None,
+    new_run: bool = False,
+    archive_label: str = "prev_run",
+    run_title: str = "DarkBox Foundry Run",
+    max_rounds: int = 8,
+    stagnation_limit: int = 2,
+    consensus_quorum: int = 2,
+    pass_threshold: int = 85,
+    round_timeout_sec: int = 900,
+    stagger_sec: float = 2.0,
+    backend: str = "local",
+    docker_image: str = "darkbox-foundry-sandbox:latest",
+    docker_network: str = "bridge",
+    executor: Callable[..., ExecResult] = run_agent_local,
+) -> Dict[str, Any]:
+    """Execute the full Dual-Zone build + judge loop and return structured run telemetry."""
+    init_res = init_workspace(
+        workspace_dir,
+        runs_archive_dir,
+        arsenal_dir,
+        new_run=new_run,
+        archive_label=archive_label,
+        run_title=run_title,
+        agent_count=len(builders),
+    )
+
+    skill_roots = [p for p in (skills_dir, arsenal_dir / "skills") if p is not None]
+    sync_all_profiles([*builders, *judges], rules_file=rules_file, skill_roots=skill_roots)
+
+    stagnant = 0
+    rounds_log: List[Dict[str, Any]] = []
+    stop_reason = f"MAX_ROUNDS_REACHED({max_rounds}/{max_rounds})"
+
+    for rnd in range(1, max_rounds + 1):
+        if (ops_room_dir / "PAUSE_FOUNDRY").exists():
+            stop_reason = f"PAUSED_BY_OPERATOR(round={rnd})"
+            break
+        board_text = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore")
+        board_tail = board_text[-9000:]
+
+        def _invoke(idx: int, spec: AgentSpec) -> Dict[str, Any]:
+            if stagger_sec > 0 and idx > 0:
+                time.sleep(idx * stagger_sec)
+            prompt = build_peer_prompt(
+                spec.id, rnd, len(builders), board_tail,
+                mission_text=mission_text, arsenal_dir=arsenal_dir, timeout_sec=round_timeout_sec,
+            )
+            exec_kwargs: Dict[str, Any] = {"read_only": False, "arsenal_dir": arsenal_dir, "timeout_sec": round_timeout_sec}
+            if executor is run_agent_local:
+                exec_kwargs.update({"backend": backend, "docker_image": docker_image, "docker_network": docker_network})
+            res = executor(spec, prompt, workspace_dir, **exec_kwargs)
+            inbox_path = workspace_dir / "inbox" / f"r{rnd:03d}_{spec.id.lower()}.md"
+            if res.ok and res.stdout.strip() and not inbox_path.is_file():
+                inbox_path.write_text(res.stdout.strip()[-2400:] + "\n", encoding="utf-8")
+            return {"agent": spec.id, "adapter": spec.adapter, "ok": res.ok, "rc": res.rc, "elapsed_sec": res.elapsed_sec, "rate_limited": res.rate_limited}
+
+        turn_results: List[Dict[str, Any]] = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(builders))) as ex:
+            futs = [ex.submit(_invoke, i, spec) for i, spec in enumerate(builders)]
+            for fut in concurrent.futures.as_completed(futs):
+                turn_results.append(fut.result())
+
+        merge_res = merge_inbox_and_commit(workspace_dir, rnd)
+        # Re-sync any newly created Arsenal skills across all vendors immediately
+        sync_all_profiles([*builders, *judges], rules_file=rules_file, skill_roots=skill_roots)
+
+        votes = merge_res["complete_votes"]
+        code_changes = int(merge_res["code_changes"])
+        stagnant = 0 if code_changes > 0 else (stagnant + 1)
+
+        jmode = "council" if (len(votes) >= consensus_quorum or rnd >= max_rounds) else "fast"
+        judge_res = run_hybrid_judge(
+            workspace_dir,
+            ops_room_dir,
+            judges,
+            verify_cmd=verify_cmd,
+            pass_threshold=pass_threshold,
+            mode=jmode,
+            arsenal_dir=arsenal_dir,
+            executor=executor,
+        )
+        verdict_msg = (
+            f"PASS={judge_res['final_pass']} | Score={judge_res['final_score']}/100 | mode={jmode}\n"
+            f"Layer1={json.dumps(judge_res['layer1']['checks'], ensure_ascii=False)}"
+        )
+        blockers = (judge_res.get("layer2") or {}).get("blockers") or []
+        if blockers:
+            verdict_msg += "\nBlockers: " + " ; ".join(blockers[:5])
+        inject_board_note(workspace_dir, f"HOST GATE VERDICT — Round {rnd:03d}", verdict_msg)
+
+        rounds_log.append({
+            "round": rnd,
+            "ok_agents": sum(1 for t in turn_results if t["ok"]),
+            "total_agents": len(builders),
+            "code_changes": code_changes,
+            "complete_votes": votes,
+            "judge_pass": judge_res["final_pass"],
+            "judge_score": judge_res["final_score"],
+        })
+
+        if judge_res["final_pass"]:
+            stop_reason = f"HYBRID_JUDGE_PASSED(score={judge_res['final_score']},round={rnd})"
+            break
+        if len(votes) >= consensus_quorum and not judges and judge_res["layer1"]["pass"]:
+            stop_reason = f"CONSENSUS_MISSION_COMPLETE({len(votes)}/{len(builders)},round={rnd})"
+            break
+        if stagnation_limit > 0 and rnd >= 2 and stagnant >= stagnation_limit:
+            stop_reason = f"STAGNATION_AUTO_STOP({stagnant}_empty_rounds,round={rnd})"
+            break
+
+    return {
+        "ok": True,
+        "init": init_res,
+        "stop_reason": stop_reason,
+        "rounds_completed": len(rounds_log),
+        "rounds": rounds_log,
+    }

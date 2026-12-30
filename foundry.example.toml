@@ -1,0 +1,73 @@
+# DarkBox Foundry — Example Multi-CLI Configuration
+# Bring Your Own OAuth Subscriptions (Codex, Grok, Claude Code, Antigravity, OpenCode, or Custom CLI).
+# Zero API keys required when using flat-rate CLI OAuth profiles.
+
+[foundry]
+name = "my-darkbox-foundry"
+backend = "docker"  # "docker" (real Zone 1 isolation via Dockerfile.sandbox) or "local"
+docker_image = "darkbox-foundry-sandbox:latest"
+docker_network = "bridge"  # set "none" for strict offline/air-gapped builds
+workspace_dir = "./workspace"
+runs_archive_dir = "./darkbox-runs"
+arsenal_dir = "./evo-arsenal"
+ops_room_dir = "./release-ops"
+rules_file = "./rules/AGENTS.example.md"
+skills_dir = "./skills"
+max_rounds = 8
+stagnation_limit = 2
+consensus_quorum = 2
+round_timeout_sec = 900
+pass_threshold = 85
+
+# Zone 1: Dirty Build Sandbox peer agents (zero production credentials inside!)
+# Agents launch in listed order (put your strongest architect/auditor first so they claim core scope).
+
+[[builders]]
+id = "Agent-Codex"
+adapter = "codex"
+profile_dir = "~/.darkbox-profiles/codex-main"
+model = "gpt-6.3-astra"
+reasoning_effort = "high"
+
+[[builders]]
+id = "Agent-Grok"
+adapter = "grok"
+profile_dir = "~/.darkbox-profiles/grok-main"
+model = "grok-4.7"
+
+[[builders]]
+id = "Agent-Claude"
+adapter = "claude"
+profile_dir = "~/.darkbox-profiles/claude-main"
+model = "claude-opus-4-6"
+
+[[builders]]
+id = "Agent-AGY"
+adapter = "agy"
+profile_dir = "~/.darkbox-profiles/agy-worker-1"
+model = "gemini-4-neon-xhigh"
+
+# Zone 2: Clean Judge & Release Enclave (runs OUTSIDE the build sandbox, read-only into workspace)
+# Supports Vision (-i screenshots) + Adversarial Red-Team + Product/Comms Review.
+
+[[judges]]
+id = "Judge-Codex"
+adapter = "codex"
+profile_dir = "~/.darkbox-profiles/codex-main"
+model = "gpt-6.3-astra"
+reasoning_effort = "high"
+focus = "code_and_vision"
+
+[[judges]]
+id = "Judge-Grok"
+adapter = "grok"
+profile_dir = "~/.darkbox-profiles/grok-main"
+model = "grok-4.7"
+focus = "redteam_and_benchmarks"
+
+[[judges]]
+id = "Judge-Claude"
+adapter = "claude"
+profile_dir = "~/.darkbox-profiles/claude-main"
+model = "claude-opus-4-6"
+focus = "product_and_comms"

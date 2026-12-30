@@ -1,0 +1,192 @@
+"""Archive-First Workspace Manager & Persistent Shared Arsenal.
+
+Design guarantees:
+  1. ZERO `rm -rf` on prior runs: starting a new run atomically moves `/workspace`
+     into `<runs_archive_dir>/<YYYYMMDD_HHMMSS>_<label>/` so every prior project,
+     git history, and `BOARD.md` remains switchable in <0.1s.
+  2. Persistent Shared Arsenal (`<arsenal_dir>/{bin,lib,skills}` + `CATALOG.md`):
+     survives across ALL runs so compiled tools, libraries, and skills created by
+     agents in Run N are automatically inherited by all agents in Run N+1.
+  3. Structured `BOARD.md` inbox merge + per-round Git commit snapshot +
+     substantive code-delta & `STATUS: MISSION_COMPLETE` vote counting.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import pathlib
+import re
+import shutil
+import subprocess
+from typing import Any, Dict, List
+
+
+def _safe_slug(raw: str, default: str = "prev_run") -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(raw or "")).strip("_")
+    return cleaned or default
+
+
+def ensure_arsenal(arsenal_dir: pathlib.Path) -> Dict[str, Any]:
+    for sub in ("bin", "lib", "skills"):
+        (arsenal_dir / sub).mkdir(parents=True, exist_ok=True)
+    cat = arsenal_dir / "CATALOG.md"
+    if not cat.is_file():
+        cat.write_text(
+            "# Persistent Shared Arsenal\n"
+            "Survives across ALL DarkBox Foundry runs (never wiped on new run).\n"
+            "- `bin/` (injected into `$PATH`): verified compiled C/C++/Rust/CLI tools\n"
+            "- `lib/` (injected into `$PYTHONPATH`): reusable libraries\n"
+            "- `skills/<name>/SKILL.md` (auto-synced to all vendor CLIs): reusable playbooks\n\n"
+            "## Registered Artifacts\n",
+            encoding="utf-8",
+        )
+    bins = sorted(p.name for p in (arsenal_dir / "bin").iterdir() if p.is_file())
+    libs = sorted(p.name for p in (arsenal_dir / "lib").iterdir() if not p.name.startswith("__"))
+    skills = sorted(p.name for p in (arsenal_dir / "skills").iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
+    return {"arsenal_dir": str(arsenal_dir), "bin": bins, "lib": libs, "skills": skills}
+
+
+def init_workspace(
+    workspace_dir: pathlib.Path,
+    runs_archive_dir: pathlib.Path,
+    arsenal_dir: pathlib.Path,
+    *,
+    new_run: bool = False,
+    archive_label: str = "prev_run",
+    run_title: str = "DarkBox Foundry Run",
+    agent_count: int = 4,
+) -> Dict[str, Any]:
+    """Initialize workspace with strict Archive-First protection (never deletes prior runs)."""
+    arsenal_info = ensure_arsenal(arsenal_dir)
+    runs_archive_dir.mkdir(parents=True, exist_ok=True)
+    archived_to = ""
+
+    if new_run and workspace_dir.exists() and any(workspace_dir.iterdir()):
+        ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+        slug = _safe_slug(archive_label)
+        dst = runs_archive_dir / f"{ts}_{slug}"
+        suffix = 1
+        while dst.exists():
+            dst = runs_archive_dir / f"{ts}_{slug}_{suffix}"
+            suffix += 1
+        shutil.move(str(workspace_dir), str(dst))
+        archived_to = str(dst)
+
+    workspace_dir.mkdir(parents=True, exist_ok=True)
+    (workspace_dir / "inbox").mkdir(exist_ok=True)
+    (workspace_dir / "outbox").mkdir(exist_ok=True)
+
+    board = workspace_dir / "BOARD.md"
+    if not board.is_file():
+        now_s = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        board.write_text(
+            f"# Shared Message Board — {run_title}\n"
+            f"- Initialized: `{now_s}`\n\n"
+            f"## [Round 000]\n"
+            f"Workspace is online. All {agent_count} peer agents share this workspace, `BOARD.md`, and `$EVO_ARSENAL`.\n"
+            f"Write your round update to `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` after each round).\n\n",
+            encoding="utf-8",
+        )
+
+    if not (workspace_dir / ".git").is_dir():
+        subprocess.run(["git", "init", "-q"], cwd=str(workspace_dir), check=False)
+        subprocess.run(["git", "config", "user.email", "foundry@darkbox.local"], cwd=str(workspace_dir), check=False)
+        subprocess.run(["git", "config", "user.name", "darkbox-foundry"], cwd=str(workspace_dir), check=False)
+        subprocess.run(["git", "add", "-A"], cwd=str(workspace_dir), check=False)
+        subprocess.run(["git", "commit", "-q", "-m", "init workspace"], cwd=str(workspace_dir), check=False)
+
+    return {"ok": True, "archived_to": archived_to, "workspace": str(workspace_dir), "arsenal": arsenal_info}
+
+
+def list_runs(workspace_dir: pathlib.Path, runs_archive_dir: pathlib.Path, arsenal_dir: pathlib.Path) -> Dict[str, Any]:
+    archived: List[Dict[str, str]] = []
+    if runs_archive_dir.is_dir():
+        for d in sorted(runs_archive_dir.iterdir()):
+            if d.is_dir():
+                archived.append({"name": d.name, "path": str(d)})
+    title = ""
+    if (workspace_dir / "BOARD.md").is_file():
+        lines = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore").splitlines()
+        title = lines[0].lstrip("# ").strip() if lines else ""
+    return {
+        "ok": True,
+        "active_workspace": {"path": str(workspace_dir), "title": title},
+        "archived_runs": archived,
+        "arsenal": ensure_arsenal(arsenal_dir),
+    }
+
+
+def switch_run(
+    workspace_dir: pathlib.Path,
+    runs_archive_dir: pathlib.Path,
+    run_name: str,
+    save_current_as: str = "paused_run",
+) -> Dict[str, Any]:
+    target = (runs_archive_dir / run_name).resolve()
+    root = runs_archive_dir.resolve()
+    if not run_name or not str(target).startswith(str(root)) or not target.is_dir():
+        return {"ok": False, "error": f"Archived run not found: {run_name}"}
+    saved_to = ""
+    if workspace_dir.exists() and any(workspace_dir.iterdir()):
+        ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+        dst = runs_archive_dir / f"{ts}_{_safe_slug(save_current_as)}"
+        shutil.move(str(workspace_dir), str(dst))
+        saved_to = str(dst)
+    elif workspace_dir.exists():
+        shutil.rmtree(workspace_dir)
+    shutil.move(str(target), str(workspace_dir))
+    return {"ok": True, "activated": run_name, "previous_saved_to": saved_to}
+
+
+def inject_board_note(workspace_dir: pathlib.Path, heading: str, message: str) -> None:
+    board = workspace_dir / "BOARD.md"
+    now_s = dt.datetime.now().strftime("%H:%M:%S %d/%m")
+    with board.open("a", encoding="utf-8") as fh:
+        fh.write(f"\n## [{heading} — {now_s}]\n{message.strip()}\n\n")
+
+
+def merge_inbox_and_commit(workspace_dir: pathlib.Path, round_num: int) -> Dict[str, Any]:
+    """Merge `inbox/*.md` into `BOARD.md`, count `STATUS: MISSION_COMPLETE` votes and substantive file changes, then git commit."""
+    inbox = workspace_dir / "inbox"
+    merged_dir = inbox / "_merged"
+    merged_dir.mkdir(parents=True, exist_ok=True)
+    board = workspace_dir / "BOARD.md"
+
+    files = sorted(f for f in inbox.glob("*.md") if f.is_file()) if inbox.is_dir() else []
+    merged: List[str] = []
+    complete_votes: List[str] = []
+
+    if files:
+        now_s = dt.datetime.now().strftime("%H:%M:%S %d/%m")
+        parts = [f"\n## [Round {round_num:03d} — {now_s}]\n"]
+        for fp in files:
+            txt = fp.read_text(encoding="utf-8", errors="ignore").strip()
+            if not txt:
+                shutil.move(str(fp), str(merged_dir / fp.name))
+                continue
+            stem = re.sub(r"^r\d+_", "", fp.stem)
+            label = stem.replace("_", "-")
+            if re.search(r"STATUS\s*:\s*MISSION_COMPLETE\b", txt, re.IGNORECASE):
+                complete_votes.append(label)
+            parts.append(f"### {label}\n{txt[:3500]}\n")
+            merged.append(fp.name)
+            shutil.move(str(fp), str(merged_dir / fp.name))
+        if len(parts) > 1:
+            with board.open("a", encoding="utf-8") as fh:
+                fh.write("\n".join(parts) + "\n")
+
+    st = subprocess.run(["git", "status", "--porcelain"], cwd=str(workspace_dir), capture_output=True, text=True).stdout
+    code_changes = 0
+    for ln in st.splitlines():
+        rel = ln[3:].strip().strip('"')
+        if rel and rel != "BOARD.md" and not rel.startswith("inbox/"):
+            code_changes += 1
+
+    subprocess.run(["git", "add", "-A"], cwd=str(workspace_dir), check=False)
+    subprocess.run(["git", "commit", "-q", "-m", f"round {round_num:03d}"], cwd=str(workspace_dir), check=False)
+    return {
+        "ok": True,
+        "merged_count": len(merged),
+        "files": merged,
+        "code_changes": code_changes,
+        "complete_votes": complete_votes,
+    }

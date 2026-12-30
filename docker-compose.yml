@@ -1,0 +1,29 @@
+services:
+  # Optional Zone 1 persistent build container (zero host ~/.ssh, ~/.aws, or push tokens mounted)
+  sandbox-zone1:
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    image: darkbox-foundry-sandbox:latest
+    container_name: darkbox-zone1-sandbox
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - ./workspace:/workspace
+      - ./evo-arsenal:/arsenal
+    working_dir: /workspace
+    command: ["sleep", "infinity"]
+
+  # Built-in Zone 2 Live Web HUD (read-only view into workspace + Council verdicts + Human Inject)
+  foundry-hud:
+    image: python:3.12-slim
+    container_name: darkbox-foundry-hud
+    working_dir: /app
+    volumes:
+      - .:/app
+    ports:
+      - "127.0.0.1:8787:8787"
+    command: ["python3", "-m", "darkbox_foundry.cli", "-c", "foundry.toml", "serve", "--host", "0.0.0.0", "--port", "8787"]

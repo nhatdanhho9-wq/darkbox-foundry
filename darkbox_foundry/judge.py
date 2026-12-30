@@ -1,0 +1,254 @@
+"""Zone 2 — Clean Judge & Release Enclave (Hybrid 2-Layer Verification).
+
+Runs OUTSIDE the Zone 1 Build Sandbox with read-only inspection:
+  - Layer 1 (Deterministic, 0 tokens):
+      * Secret & private-key leak scanner (blocks PEM keys, GitHub tokens, API keys)
+      * Optional custom verification command (`verify_cmd`) returning exit code 0
+  - Layer 2 (Independent Multi-Vendor AI Judge Council):
+      * Runs configured Judges in `read_only=True` mode with full synced Rules + Skills
+      * Passes discovered UI screenshots directly via `-i` for multimodal Judges (e.g. Codex)
+      * Computes weighted score (`30% Layer 1 + 70% Council Average`) + Quorum PASS/FAIL
+      * Logs structured verdicts to `<ops_room_dir>/verdicts/` and `<ops_room_dir>/RELEASE_BOARD.md`
+"""
+from __future__ import annotations
+
+import concurrent.futures
+import datetime as dt
+import json
+import pathlib
+import re
+import subprocess
+import time
+from typing import Any, Callable, Dict, List, Optional, Sequence
+
+from .adapters import AgentSpec, ExecResult, run_agent_local
+
+SECRET_PATTERNS = (
+    ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
+    ("github_token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
+    ("openai_key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b")),
+    ("aws_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+)
+SKIP_DIRS = {".git", "node_modules", "target", ".venvs", "venv", "__pycache__", ".pytest_cache"}
+
+
+def scan_secret_hygiene(workspace_dir: pathlib.Path, max_file_bytes: int = 250_000) -> Dict[str, Any]:
+    """Scan workspace text files for accidental private keys or API tokens before public release."""
+    hits: List[str] = []
+    if workspace_dir.is_dir():
+        for fp in workspace_dir.rglob("*"):
+            if not fp.is_file() or any(part in SKIP_DIRS for part in fp.parts):
+                continue
+            try:
+                if fp.stat().st_size > max_file_bytes:
+                    continue
+                txt = fp.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for label, rx in SECRET_PATTERNS:
+                if rx.search(txt):
+                    hits.append(f"{label}:{fp.relative_to(workspace_dir).as_posix()}")
+                    if len(hits) >= 20:
+                        return {"clean": False, "hits": hits}
+    return {"clean": len(hits) == 0, "hits": hits}
+
+
+def run_layer1_checks(workspace_dir: pathlib.Path, verify_cmd: Optional[Sequence[str]] = None, timeout_sec: int = 120) -> Dict[str, Any]:
+    """Run deterministic 0-token checks: secret hygiene + optional verification command."""
+    hygiene = scan_secret_hygiene(workspace_dir)
+    score = 50 if hygiene["clean"] else 0
+    verify_ok = True
+    verify_tail = "not configured"
+
+    if verify_cmd:
+        proc = subprocess.run(
+            list(verify_cmd),
+            cwd=str(workspace_dir),
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+        )
+        verify_ok = (proc.returncode == 0)
+        verify_tail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-400:]
+    if verify_ok:
+        score += 50
+
+    return {
+        "ok": True,
+        "pass": bool(hygiene["clean"] and verify_ok),
+        "score": score,
+        "checks": {
+            "secret_hygiene_clean": hygiene["clean"],
+            "secret_hits": hygiene["hits"],
+            "verify_cmd_pass": verify_ok,
+        },
+        "verify_tail": verify_tail,
+    }
+
+
+def parse_judge_json(raw: str) -> Dict[str, Any]:
+    """Balanced-brace JSON extractor (immune to prose or multiple `{...}` blocks)."""
+    txt = (raw or "").strip()
+    decoder = json.JSONDecoder()
+    starts = [i for i, ch in enumerate(txt) if ch == "{"]
+    for pos in reversed(starts):
+        try:
+            obj, _ = decoder.raw_decode(txt, pos)
+            if isinstance(obj, dict):
+                for wrap_key in ("structured_output", "result", "response", "text", "output"):
+                    inner = obj.get(wrap_key)
+                    if isinstance(inner, dict) and ("score" in inner or "pass" in inner):
+                        obj = inner
+                        break
+                    if isinstance(inner, str) and ("score" in inner or "pass" in inner):
+                        sub = parse_judge_json(inner)
+                        if "UNPARSEABLE_JUDGE_JSON" not in sub.get("blockers", []):
+                            return sub
+            if isinstance(obj, dict) and ("score" in obj or "pass" in obj):
+                return {
+                    "pass": bool(obj.get("pass", False)),
+                    "score": max(0, min(100, int(obj.get("score", 0)))),
+                    "blockers": [str(x) for x in (obj.get("blockers") or [])],
+                    "strengths": [str(x) for x in (obj.get("strengths") or [])],
+                    "summary": str(obj.get("summary") or ""),
+                }
+        except Exception:
+            continue
+    return {"pass": False, "score": 0, "blockers": ["UNPARSEABLE_JUDGE_JSON"], "strengths": [], "summary": txt[-200:]}
+
+
+def _collect_screenshots(workspace_dir: pathlib.Path, limit: int = 2) -> List[str]:
+    shots = sorted(
+        (p for p in workspace_dir.rglob("*.png") if not any(s in SKIP_DIRS for s in p.parts)),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if limit >= 2 and len(shots) >= 2:
+        desktop = next((p for p in shots if "mobile" not in p.name.lower()), None)
+        mobile = next((p for p in shots if "mobile" in p.name.lower()), None)
+        picked = [p for p in (desktop, mobile) if p is not None]
+        for p in shots:
+            if len(picked) >= limit:
+                break
+            if p not in picked:
+                picked.append(p)
+        return [str(p) for p in picked[:limit]]
+    return [str(p) for p in shots[:limit]]
+
+
+def run_hybrid_judge(
+    workspace_dir: pathlib.Path,
+    ops_room_dir: pathlib.Path,
+    judges: Sequence[AgentSpec],
+    *,
+    verify_cmd: Optional[Sequence[str]] = None,
+    pass_threshold: int = 85,
+    mode: str = "council",
+    arsenal_dir: Optional[pathlib.Path] = None,
+    executor: Callable[..., ExecResult] = run_agent_local,
+) -> Dict[str, Any]:
+    """Run Layer 1 deterministic checks followed by Layer 2 independent AI Judges."""
+    t0 = time.time()
+    ops_room_dir.mkdir(parents=True, exist_ok=True)
+    verdicts_dir = ops_room_dir / "verdicts"
+    verdicts_dir.mkdir(parents=True, exist_ok=True)
+    rboard = ops_room_dir / "RELEASE_BOARD.md"
+    if not rboard.is_file():
+        rboard.write_text("# Zone 2 — Judge & Release Enclave Board\n\n", encoding="utf-8")
+
+    l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd)
+    if not l1["pass"] or not judges:
+        return {
+            "ok": True,
+            "mode": mode,
+            "layer1": l1,
+            "layer2": {"skipped": True, "reason": "layer1_failed" if not l1["pass"] else "no_judges_configured"},
+            "final_pass": bool(l1["pass"] and not judges),
+            "final_score": float(l1["score"]),
+            "elapsed_sec": round(time.time() - t0, 2),
+        }
+
+    selected = list(judges[:1]) if mode == "fast" else list(judges)
+    board_tail = ""
+    if (workspace_dir / "BOARD.md").is_file():
+        board_tail = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore")[-8000:]
+    shots = _collect_screenshots(workspace_dir, limit=2)
+
+    schema_hint = (
+        'Return ONLY one valid JSON object: '
+        '{"pass": true/false, "score": 0-100, "blockers": ["..."], "strengths": ["..."], "summary": "concise verdict"}'
+    )
+
+    def _run_one(spec: AgentSpec) -> Dict[str, Any]:
+        focus = spec.focus or "adversarial code, security, and product quality audit"
+        prompt = (
+            f"You are an INDEPENDENT ZONE-2 JUDGE (`{spec.id}`, focus: `{focus}`).\n"
+            f"Inspect the workspace read-only (`{workspace_dir}`). Do not inflate scores; flag real blockers.\n\n"
+            f"LAYER 1 RESULT: {json.dumps(l1, ensure_ascii=False)}\n\n"
+            f"RECENT BOARD.MD:\n{board_tail}\n\n{schema_hint}"
+        )
+        imgs = shots if spec.adapter.lower() == "codex" else []
+        res = executor(spec, prompt, ops_room_dir, read_only=True, images=imgs, arsenal_dir=arsenal_dir, timeout_sec=240)
+        verdict = parse_judge_json(res.stdout)
+        parsed_ok = "UNPARSEABLE_JUDGE_JSON" not in verdict.get("blockers", [])
+        return {
+            "judge": spec.id,
+            "adapter": spec.adapter,
+            "model": spec.model,
+            "ok": bool(res.ok and parsed_ok),
+            "rc": res.rc,
+            "elapsed_sec": res.elapsed_sec,
+            "verdict": verdict,
+        }
+
+    judge_results: List[Dict[str, Any]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(selected)) as ex:
+        for fut in concurrent.futures.as_completed([ex.submit(_run_one, s) for s in selected]):
+            judge_results.append(fut.result())
+    judge_results.sort(key=lambda r: r["judge"])
+
+    valid = [r for r in judge_results if r["ok"]]
+    scores = [int(r["verdict"].get("score") or 0) for r in valid]
+    passes = [bool(r["verdict"].get("pass")) for r in valid]
+    avg_ai = round(sum(scores) / len(scores), 1) if scores else 0.0
+    quorum = 1 if len(selected) == 1 else (len(selected) // 2 + 1)
+    blockers = [
+        f"[{r['judge']}] {str(b).strip()}"
+        for r in valid
+        for b in (r["verdict"].get("blockers") or [])
+        if str(b).strip()
+    ]
+
+    final_score = round(0.30 * float(l1["score"]) + 0.70 * avg_ai, 1)
+    final_pass = bool(l1["pass"] and sum(passes) >= quorum and avg_ai >= pass_threshold)
+
+    out = {
+        "ok": True,
+        "ts": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "mode": mode,
+        "layer1": l1,
+        "layer2": {
+            "judges_ok": len(valid),
+            "judges_total": len(selected),
+            "pass_votes": sum(passes),
+            "quorum_needed": quorum,
+            "avg_score": avg_ai,
+            "screenshots_inspected": [pathlib.Path(s).name for s in shots],
+            "blockers": blockers,
+            "judges": judge_results,
+        },
+        "final_pass": final_pass,
+        "final_score": final_score,
+        "elapsed_sec": round(time.time() - t0, 2),
+    }
+
+    slug = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    (verdicts_dir / f"verdict_{slug}_{mode}.json").write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
+    with rboard.open("a", encoding="utf-8") as fh:
+        fh.write(
+            f"\n## [HYBRID JUDGE — {out['ts']} — mode={mode}]\n"
+            f"- Final: `PASS={final_pass}` | Score: `{final_score}/100` (L1=`{l1['score']}`, Council=`{avg_ai}`, Votes=`{sum(passes)}/{len(selected)}`)\n"
+        )
+        if blockers:
+            fh.write("- Blockers: " + " ; ".join(blockers[:6]) + "\n")
+    return out
