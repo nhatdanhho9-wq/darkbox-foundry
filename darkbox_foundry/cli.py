@@ -214,7 +214,11 @@ def _up(args: argparse.Namespace) -> int:
             return result
     launch = "serve" if slots >= 2 else "demo"
     if launch == "demo":
-        print("Starting the disposable demo. Sign in to two CLI slots, then check foundry.toml and rerun foundry up.")
+        if not args.no_serve:
+            print("Starting the disposable demo. Changes here are previews only. Press Ctrl+C to exit.")
+        command = ["foundry", "--config", str(config), "serve", "--port", str(args.port)]
+        launch_hint = subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
+        print(f"To connect real accounts, run {launch_hint} and open Accounts & Roles. Select two builders.")
         print("Use codex login --device-auth or claude login. Check readiness with foundry doctor.")
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         print(f"Open an SSH tunnel from your workstation: ssh -L {args.port}:127.0.0.1:{args.port} user@host")

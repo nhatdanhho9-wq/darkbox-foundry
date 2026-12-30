@@ -121,6 +121,9 @@ class TestInstallersAndFoundryUp(unittest.TestCase):
             self.assertTrue((root / "workspace" / "BOARD.md").is_file())
             self.assertTrue((root / "workspace" / "CAPABILITY_MAP.md").is_file())
             self.assertIn("codex login --device-auth", out)
+            self.assertIn("Accounts & Roles", out)
+            self.assertIn("serve --port", out)
+            self.assertNotIn("Starting the disposable demo", out)
 
     def test_foundry_up_triggers_docker_build_when_daemon_ready_and_image_missing(self) -> None:
         with tempfile.TemporaryDirectory(prefix="foundry-up-docker-") as td:
