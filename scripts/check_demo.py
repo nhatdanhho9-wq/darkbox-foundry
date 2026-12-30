@@ -57,6 +57,10 @@ def check(browser, base, out, device, width, height):
         expect(loc("#councilBox")).to_contain_text("Sample verdict")
         expect(loc("#quick a[href='#review']")).to_have_text("Final Score Pass 95.8")
         expect(loc("#councilBox")).to_contain_text("Council · 94/100")
+        expect(loc("#councilBox")).to_contain_text("Final Score")
+        report["board_input"] = loc("#humanInput").bounding_box()
+        if report["board_input"]["y"] + report["board_input"]["height"] > height:
+            raise RuntimeError("Board input below the fold")
         expect(loc("#toolStat")).to_contain_text("Declared tools")
         expect(loc("#toolStat")).to_contain_text("2/2 online")
         expect(loc("#quickTools")).to_have_text("2/2 online")

@@ -181,12 +181,15 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  #pipeline div{padding:7px 9px;font-size:13px}
  #agents{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
  #agents div{padding:7px}
- .brief{grid-template-columns:100%;gap:10px}
+ .brief,.grid{display:contents}
  #pilot,#shots{padding:10px 12px}
- #galleryBox img{width:140px}
- #agents{order:1}
- main.wrap{display:flex;flex-direction:column}
- .grid{order:2}
+ #galleryBox a{width:100%;flex-direction:column;gap:6px;align-items:start}
+ #galleryBox img{width:100%}
+ main.wrap{display:flex;flex-direction:column;padding-bottom:16px}
+ main section{margin-bottom:12px}
+ #shots{order:1}
+ #agents,#review{order:2}
+ #workspace,#capabilities,#arsenal,#insights section:not(#review){order:3}
  .project{padding:8px 0}
  header .flex{flex:1 1 100%;justify-content:space-between}
  .capbar{display:none}
@@ -354,12 +357,12 @@ function council(v){
   const detail=l.provisional?'Council pending':l.reason||v.mode;
   $('councilBox').innerHTML=`
     <div class="summary">
-      <div class="score ${tone}">
+      <div style="text-align:center;flex:none"><div class="score ${tone}">
         <svg viewBox="0 0 100 100" fill="none" stroke-width="7" aria-label="Score out of 100">
           <circle cx="50" cy="50" r="44" stroke="#303544"/>
           <circle cx="50" cy="50" r="44" stroke="currentColor" stroke-linecap="round" pathLength="100" stroke-dasharray="${score} 100" transform="rotate(-90 50 50)"/>
         </svg><strong>${score}</strong>
-      </div>
+      </div><b>Final Score</b></div>
       <div><div class="vote">${label}</div><div class="sub">Layer 1 · ${esc(v.layer1.score)}/100 &nbsp; Council · ${esc(l.avg_score??'—')}/100</div>
       <small>${v.demo?'Sample verdict':esc([detail,evidence].filter(Boolean).join(' · '))}</small></div>
     </div>`+
