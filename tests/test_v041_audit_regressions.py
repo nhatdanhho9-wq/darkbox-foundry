@@ -133,6 +133,21 @@ class TestV041AuditRegressions(unittest.TestCase):
             self.assertTrue(blocked["layer1"]["checks"]["profile_staging_refused"])
             self.assertEqual(blocked["layer2"]["reason"], "layer1_failed")
 
+    def test_mcp_and_bridge_pack_merges_and_installers_match_v041(self) -> None:
+        from darkbox_foundry.cli import load_config
+
+        merged = load_config(REPO_ROOT / "foundry.example.toml", extra_packs=["packs/mcp-and-bridge.toml"])
+        env = merged["environment"]
+        self.assertIn("host.docker.internal:host-gateway", env["extra_hosts"])
+        for key in ("MCP_SERVER_URL", "HOST_BRIDGE_URL", "CHROME_CDP_URL"):
+            self.assertIn("host.docker.internal", env["extra_env"][key])
+        tool_names = {t["name"] for t in merged["tools"]}
+        self.assertTrue({"local-mcp-server", "host-http-bridge", "chrome-cdp-browser"}.issubset(tool_names))
+
+        for fname in ("install.sh", "install.ps1", "Dockerfile.sandbox"):
+            txt = (REPO_ROOT / fname).read_text(encoding="utf-8")
+            self.assertIn("v0.4.1", txt, f"{fname} should carry v0.4.1 release header")
+
 
 if __name__ == "__main__":
     unittest.main()

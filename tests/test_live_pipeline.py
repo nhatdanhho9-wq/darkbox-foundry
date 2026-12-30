@@ -200,6 +200,7 @@ class LivePipeline(unittest.TestCase):
         import os
 
         pipeline = live.Pipeline(self.ops)
+        self.assertIsInstance(pipeline._publish_lock, type(threading.Lock()))
         errors = []
         specs = [
             AgentSpec(f"Agent-{i}", "codex", profile_dir=str(self.root / f"p{i}"))

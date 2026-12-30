@@ -15,10 +15,11 @@ class Pipeline:
     def __init__(self, ops):
         self.path = Path(ops) / "live_status.json"
         self.lock = threading.RLock()
+        self._publish_lock = threading.Lock()
         self.data = {"phase": "IDLE", "builders": [], "judges": []}
 
     def publish(self):
-        with self.lock:
+        with self.lock, self._publish_lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.data["updated_at"] = time.time()
             tmp_path = None
