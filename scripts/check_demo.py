@@ -96,7 +96,33 @@ def check(browser, base, out, device, width, height):
         if page.evaluate("document.documentElement.scrollWidth-innerWidth"):
             raise RuntimeError("Vietnamese HUD overflow")
         page.screenshot(path=out / f"vi-{device}.png", animations="disabled")
+        expect(loc("#boardPane .round-title").first).to_contain_text("Kết quả kiểm tra")
+        expect(loc("#boardPane .msg").first).to_contain_text("All three judges approved")
+        loc("#accountsBtn").click()
+        expect(loc("#accountsModalTitle")).to_have_text("Tài khoản & Vai trò")
+        expect(loc(".acc-warn").first).to_contain_text("không hỗ trợ chế độ chỉ đọc")
+        expect(loc("[data-backup-role]").first).to_have_attribute("aria-label", "Vai trò dự phòng cho codex")
+        # This draft is discarded. The minimum warning must clear in either language.
+        for vendor in ("claude", "grok"):
+            loc(f'[data-vendor="{vendor}"] [data-role=builder]').uncheck()
+        expect(loc("#accountsBanner")).to_contain_text("Chọn ít nhất hai")
+        loc('[data-vendor="claude"] [data-role=builder]').check()
+        expect(loc("#accountsBanner")).to_be_hidden()
+        loc("#closeAccountsBtn").click()
+        loc("#attachBtn").click()
+        expect(loc("#toolForm [name=usage_hint]")).to_have_attribute("placeholder", "Nhóm nên dùng công cụ này thế nào?")
+        loc("#toolForm summary").click()
+        expect(loc("#toolForm details")).to_contain_text("Thiết bị")
+        loc("#toolForm summary").click()
+        loc("#toolModal [data-close]").click()
+        loc("#mcpBtn").click()
+        expect(loc("#copyConfig")).to_have_text("Sao chép cấu hình MCP")
+        loc("#remoteMode").click()
+        expect(loc("#mcpToken")).to_have_attribute("placeholder", "Dán mã")
+        loc("#mcpModal [data-close]").click()
+        report["vi_dialogs"] = ["accounts", "tools", "mcp"]
         click("EN", "settings/language")
+        expect(loc("#boardPane .round-title").first).to_contain_text("Gate verdict")
         expect(loc("#pilot h2")).to_have_text("Command Advisor")
         if not page.evaluate("window.sameDocument"):
             raise RuntimeError("Language change reloaded the HUD")
@@ -111,6 +137,9 @@ def check(browser, base, out, device, width, height):
         button("Remote HTTP").click()
         expect(loc("#mcpCode")).to_contain_text("/mcp")
         expect(loc("#mcpToken")).to_have_attribute("type", "password")
+        local_client = urlsplit(page.url).hostname in {"127.0.0.1", "localhost", "::1"}
+        if local_client and data.get("mcp_token_required"):
+            expect(loc("#mcpCode")).to_contain_text("Bearer ••••••••")
         page.screenshot(path=out / f"mcp-{device}.png", animations="disabled")
         button("Copy MCP Config").click()
         expect(loc("#copyStatus")).to_have_text("Copied")
@@ -118,6 +147,18 @@ def check(browser, base, out, device, width, height):
             copied = json.loads(page.evaluate("navigator.clipboard.readText()"))
             if not copied["mcpServers"]["darkbox"]["url"].endswith("/mcp"):
                 raise RuntimeError("Unexpected HTTP MCP config")
+            if local_client:
+                # Use the disposable demo's copied settings in-place. Keep credentials out of the report.
+                report["clipboard_ping"] = page.evaluate("""async () => {
+                  const {url, headers} = JSON.parse(await navigator.clipboard.readText()).mcpServers.darkbox;
+                  if (url !== location.origin + '/mcp') throw Error("Expected the current demo");
+                  const res = await fetch(url, {method:'POST', headers:{...headers,'Content-Type':'application/json'},
+                    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'ping'})});
+                  const data = await res.json();
+                  return res.ok && data.id === 1 && 'result' in data;
+                }""")
+                if not report["clipboard_ping"]:
+                    raise RuntimeError("Copied MCP connection failed")
         loc("#mcpModal [data-close]").click()
         button("+ Attach Tool / Device").click()
         loc("#toolForm [name=name]").fill("BrowserProbe")

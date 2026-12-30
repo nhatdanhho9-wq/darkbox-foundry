@@ -301,7 +301,7 @@ textarea::placeholder,input::placeholder{color:#acadb1}
 #mcpBtn,#newBtn{border-color:#ae7430;background:#2a2015;color:#ffc06a}
 #lang{display:flex;border-radius:6px;border:1px solid #66686b;padding:2px;background:var(--sink)}
 #lang button{font:700 12px var(--mono);padding:0 8px;min-height:27px;border:0;border-radius:4px;background:none;color:var(--muted)}
-#lang button[aria-pressed=true],button[aria-pressed=true]{background:var(--amber);color:#15100a}
+#lang button[aria-pressed=true],button[aria-pressed=true],button[aria-pressed=true]:hover:not(:disabled){background:var(--amber);color:#15100a}
 .project{position:relative;isolation:isolate;padding:22px 0}
 #forge{position:absolute;left:24%;height:100%;width:42%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 23%,#000 76%,transparent);pointer-events:none}
 .kicker{display:flex;align-items:center;gap:9px;font:700 11px var(--mono);letter-spacing:1.8px;color:var(--accent);text-transform:uppercase;margin-bottom:5px}
@@ -693,11 +693,11 @@ $('ask').onsubmit=async e=>{
   const epoch=projectEpoch;
   $('plan').hidden=true;
   $('askBtn').disabled=true;
-  $('answer').textContent='Reading the board…';
+  $('answer').textContent=tr('Reading the board…');
   const result=await post('/api/advisor',{message:$('question').value});
   $('askBtn').disabled=false;
   if(epoch!==projectEpoch)return;
-  $('answer').textContent=result?.reply||'No reply received.';
+  $('answer').textContent=result?.reply||tr('No reply received.');
   $('plan').hidden=!result;
 };
 $('plan').onclick=async()=>{
@@ -753,11 +753,11 @@ function render(d){
   else if(!gate.demo && gate.ready===false){engine='HUD idle';engineCls='status warn';}
   $('statusPill').textContent=engine;
   $('statusPill').className=engineCls;
-  $('statusPill').title=gate.detail||'The foundry loop is idle. This is not an account login.';
+  $('statusPill').title=tr(gate.detail||'The foundry loop is idle. This is not an account login.');
   const accountPill=$('accountPill');
   accountPill.textContent=gate.label||'';
   accountPill.className='status '+(gate.ready?'good':'warn');
-  accountPill.title=gate.detail||'';
+  accountPill.title=tr(gate.detail||'');
   $('pauseBtn').textContent=d.paused?'Resume':'Pause';
   const runs=d.runs.archived_runs, select=$('runSelect');
   const archives=JSON.stringify(runs.map(r=>r.name));
@@ -851,7 +851,7 @@ async function post(path,data={}){
 }
 async function openFile(path){
   $('modalTitle').textContent=path;
-  $('modalContent').textContent='Loading…';
+  $('modalContent').textContent=tr('Loading…');
   $('fileModal').showModal();
   try{
     const r=await fetch('/api/file?path='+encodeURIComponent(path));
@@ -906,6 +906,7 @@ function showAccBanner(msg,tone=''){
   const el=$('accountsBanner');
   el.hidden=!msg;
   el.className='acc-banner'+(tone?' '+tone:'');
+  el.dataset.minimumWarning=String(msg===MIN_SLOTS_WARN);
   el.textContent=msg||'';
 }
 async function copyText(text,label='Copied'){
@@ -959,7 +960,7 @@ function updateAccountsSummary(){
   $('copilotNoneRadio').checked=!accountsDraft.copilot_adapter;
   if(bs<2){
     showAccBanner(MIN_SLOTS_WARN,'warn');
-  }else if($('accountsBanner').textContent===MIN_SLOTS_WARN){
+  }else if($('accountsBanner').dataset.minimumWarning==='true'){
     showAccBanner('');
   }
 }
@@ -1300,7 +1301,7 @@ $('probeBtn').onclick=async()=>{
   if(await post('/api/capabilities/refresh'))tell('Capabilities refreshed');
   $('probeBtn').disabled=false;
 };
-let remote=false;
+let remote=false, tokenRequest=0;
 function configText(mask=true){
   const token=$('mcpToken').value;
   const spec=remote?{type:'http',url:location.origin+'/mcp'}:{command:'foundry',args:['mcp','--config','foundry.toml']};
@@ -1313,6 +1314,8 @@ function drawConfig(){
   $('copyToken').disabled=!$('mcpToken').value;
 }
 function setMode(http){
+  tokenRequest++;
+  $('copyConfig').disabled=false;
   remote=http;
   $('localMode').setAttribute('aria-pressed',String(!http));
   $('remoteMode').setAttribute('aria-pressed',String(http));
@@ -1333,7 +1336,11 @@ $('localMode').onclick=()=>setMode(false);
 $('remoteMode').onclick=async()=>{
   setMode(true);
   if(latest.mcp_token_required&&!$('mcpToken').value&&['localhost','127.0.0.1','[::1]'].includes(location.hostname)){
+    const request=tokenRequest;
+    $('copyConfig').disabled=true;
     const result=await post('/api/mcp/token');
+    if(request!==tokenRequest)return;
+    $('copyConfig').disabled=false;
     if(result&&$('mcpModal').open&&!$('mcpToken').value){
       $('mcpToken').value=result.token;
       drawConfig();
@@ -1355,6 +1362,26 @@ $('en').onclick=()=>post('/api/settings/language',{ui_language:'en',report_langu
 $('vi').onclick=()=>post('/api/settings/language',{ui_language:'vi',report_language:'vi'});
 $('reports').onchange=()=>post('/api/settings/language',{ui_language:document.documentElement.lang,report_language:$('reports').value});
 const vi={
+ 'HUD is up. Demo preview does not use host CLI logins.':'Bảng điều khiển đang hoạt động. Bản mô phỏng không dùng tài khoản CLI trên máy chủ.',
+ 'The foundry loop is idle. This is not an account login.':'Hệ thống đang nghỉ. Trạng thái này không cho biết bạn đã đăng nhập hay chưa.',
+ '⚠ OpenCode lacks a native read-only CLI flag and is disabled for Host Zone 2 Judges (switch judge_backend to docker or pick another vendor).':'⚠ OpenCode không hỗ trợ chế độ chỉ đọc nên không thể làm giám khảo vùng 2 trên máy chủ. Hãy đặt judge_backend thành docker hoặc chọn nhà cung cấp khác.',
+ 'Copied login command':'Đã sao chép lệnh đăng nhập','Copied Codex device code':'Đã sao chép mã thiết bị Codex',
+ 'Demo preview: simulated $HOME OAuth import (host files untouched).':'Mô phỏng nhập phiên OAuth từ $HOME. Không thay đổi tệp trên máy chủ.',
+ 'Demo preview: roles applied in memory (host files untouched).':'Đã áp dụng vai trò trong bộ nhớ mô phỏng. Không thay đổi tệp trên máy chủ.',
+ 'Demo preview: real mode spawns `codex login --device-auth` with isolated CODEX_HOME.':'Đang mô phỏng. Khi chạy thật, hệ thống dùng `codex login --device-auth` với CODEX_HOME riêng.',
+ 'Demo preview: simulated Codex device authentication complete.':'Đã mô phỏng xong việc xác thực thiết bị Codex.',
+ 'Starting `codex login --device-auth`…':'Đang chạy `codex login --device-auth`…',
+ 'Codex authenticated in isolated profile slot.':'Đã xác thực Codex trong hồ sơ riêng.',
+ 'Open the verification link and enter the one-time code.':'Mở liên kết xác thực và nhập mã dùng một lần.',
+ 'Device login timed out before authorization completed.':'Đã hết thời gian đăng nhập thiết bị trước khi cấp quyền xong.',
+ 'No new $HOME OAuth sessions were copied (already imported or not logged in on $HOME).':'Không có phiên OAuth mới để sao chép. Phiên đã được nhập hoặc bạn chưa đăng nhập trong $HOME.',
+ 'Reloaded live roster in memory (no config file path attached).':'Đã cập nhật danh sách trong bộ nhớ. Chưa liên kết tệp cấu hình.',
+ 'Open this HUD locally to reveal the token.':'Mở bảng điều khiển trên máy chủ để xem mã.',
+ 'Local access or a valid Bearer token required.':'Cần truy cập cục bộ hoặc mã Bearer hợp lệ.',
+ 'Unknown tool.':'Không tìm thấy công cụ.',
+ 'Imported $HOME login.':'Đã nhập phiên đăng nhập từ $HOME.','Codex login updated.':'Đã cập nhật đăng nhập Codex.',
+ 'Saved Accounts & Roles to foundry.toml.':'Đã lưu tài khoản và vai trò vào foundry.toml.',
+ 'Loading BOARD.md…':'Đang tải BOARD.md…','Review':'Xem lại','running':'đang chạy','done':'hoàn tất','failed':'thất bại','pending':'đang chờ',
  'Sign in before starting a round.':'Đăng nhập trước khi chạy.',
  'Project overview':'Tổng quan dự án','Live pipeline':'Quy trình trực tiếp','Round limit':'Số vòng tối đa','Messages':'Tin nhắn','CLI accounts':'Tài khoản CLI',
  'Zone 1 Builder Team':'Nhóm xây dựng vùng 1','Zone 2 Judge':'Giám khảo vùng 2','Remove failover slot':'Xóa hồ sơ dự phòng',
@@ -1406,26 +1433,39 @@ const vi={
 function tr(s){
   if(document.documentElement.lang!=='vi')return s;
   return vi[s]??s.replace(/^Manage all 5 CLIs \((.+) builders · (.+) judges\) without hand-editing foundry.toml\.$/,'Quản lý 5 CLI (xây dựng trên $1 · đánh giá trên $2) mà không cần sửa tay foundry.toml.')
+    .replace(/^HUD is up\. (\d+\/\d+) roster roles are logged in and ready to run\.$/,'Đã đăng nhập $1 vai trò. Sẵn sàng chạy.')
+    .replace(/^HUD is up\. (\d+\/\d+) roster roles are logged in\. Sign in under Accounts & Roles before starting a round\.$/,'Đã đăng nhập $1 vai trò. Mở Tài khoản & Vai trò để đăng nhập trước khi chạy.')
+    .replace(/^Gate verdict\b/,'Kết quả kiểm tra').replace(/^(Kết quả kiểm tra — )?Round (\d+)/,'$1Vòng $2').replace(/^Operator note\b/,'Ghi chú của người điều hành')
+    .replace(/^Review /,'Xem lại ').replace(/^Council pending/,'Đang chờ hội đồng')
+    .replace(/No tests discovered$/,'Không tìm thấy bài kiểm tra').replace(/No verification command$/,'Chưa đặt lệnh kiểm tra').replace(/Verification exit (-?\d+)$/,'Mã thoát kiểm tra $1')
+    .replace(/^Failover role for /,'Vai trò dự phòng cho ').replace(/^Remove slot /,'Xóa hồ sơ ')
+    .replace(/^Builder for /,'Xây dựng với ').replace(/^Judge for /,'Giám khảo với ').replace(/^Advisor for /,'Cố vấn với ')
+    .replace(/^Device login exited with status (.+)\.$/,'Đăng nhập thiết bị kết thúc với mã $1.').replace(/^Device login error /,'Lỗi đăng nhập thiết bị ')
+    .replace(/^Failed to load accounts: /,'Không tải được tài khoản: ').replace(/CLI not on PATH · /,'Không tìm thấy CLI trên PATH · ').replace(/\$HOME session/,'Phiên $HOME')
+    .replace(/^Saved roles to (.+) and reloaded live roster\.$/,'Đã lưu vai trò vào $1 và cập nhật danh sách.')
+    .replace(/^Imported OAuth session\(s\) for (.+) into isolated profiles\.$/,'Đã nhập phiên OAuth của $1 vào hồ sơ riêng.')
     .replace(/^Writes (.+) and reloads the roster\.$/,'Ghi $1 và tải lại danh sách.')
     .replace(/^Codex Device Login/,'Đăng nhập thiết bị Codex')
     .replace(/^Slot (\d+\/\d+) · /,'Hồ sơ $1 · ').replace(/ failovers?$/,' lần chuyển')
     .replace(/^(\d+) rounds$/,'$1 vòng').replace(/^(\d+) of (\d+) approved$/,'$1/$2 đồng ý')
     .replace(/^Layer 1 · (.*)Council · /,'Tầng 1 · $1Hội đồng · ').replace(/^Pass /,'Đạt ').replace(/^Fail /,'Không đạt ')
-    .replace(/^Declared tools · /,'Đã khai báo · ').replace(/ online$/,' trực tuyến').replace(/ toolchains found on the host PATH$/,' bộ công cụ trên PATH của máy chủ')
+    .replace(/^Declared tools · None$/,'Chưa khai báo công cụ').replace(/^Declared tools · /,'Đã khai báo · ').replace(/ online$/,' trực tuyến').replace(/ toolchains found on the host PATH$/,' bộ công cụ trên PATH của máy chủ')
     .replace(/^(\d+) listed$/,'$1 tệp').replace(/^Show all (\d+) messages \((\d+) older\)$/,'Xem cả $1 tin ($2 tin cũ)').replace(/^Show latest (\d+) messages$/,'Xem $1 tin mới nhất')
     .replace(/^CLI (\d+) of /,'CLI $1 / ').replace(/^Selected: (\d+) builders? · (\d+) judges? · Advisor: /,'Đã chọn $1 xây dựng · $2 giám khảo · Cố vấn: ').replace(/Cố vấn: None$/,'Cố vấn: Không có').replace(/ selected profiles with login$/,' hồ sơ đã đăng nhập')
     .replace(/ isolated profiles?/g,' hồ sơ riêng').replace(/^Judges \(/,'Giám khảo (').replace(/^Builders \(/,'Nhóm xây dựng (')
-    .replace(/^Slot (.*) failovers?$/,'Hồ sơ $1 lần chuyển').replace(/ · Read-only/,' · Chỉ đọc').replace(/ · Builder$/,' · Xây dựng').replace(/ · Vision$/,' · Thị giác');
+    .replace(/ · Slot (\d+\/\d+) · /,' · Hồ sơ $1 · ').replace(/ · Cooling down · /,' · Đang chờ · ').replace(/ · Read-only/,' · Chỉ đọc').replace(/ · Builder$/,' · Xây dựng').replace(/ · Vision$/,' · Thị giác');
 }
 // Preserve source strings for switching back, without replacing nodes or losing form state.
 const originals=new WeakMap();
 function translateNode(node){
   const el=node.nodeType===3?node.parentElement:node;
-  if(!el||!el.closest||el.closest('script,style,code,pre,#foundryName,#runSelect,#boardPane,#answer,#filesBox,#galleryBox a,.judge .sub,.slot-pill,#mcpCode'))return;
+  if(!el||!el.closest||el.closest('script,style,code,pre,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub,#mcpCode,#modalTitle,#actionList,.tool b,.tool p,#chainBox,#arsenalDetail'))return;
+  // Preserve profile paths even if they happen to match a translated word.
+  if(node.nodeType===3 && el.closest('.slot-pill'))return;
   const saved=originals.get(node)||{};
-  for(const key of node.nodeType===3?['text']:['placeholder','aria-label','data-position']){
+  for(const key of node.nodeType===3?['text']:['placeholder','aria-label','data-position','title']){
     const value=key==='text'?node.nodeValue:el.getAttribute(key);
-    if(!value)continue;
+    if(!value && !(value==='' && saved[key]?.last===''))continue;
     const source=saved[key]?.last===value?saved[key].source:value;
     const last=source.replace(/\S(?:[\s\S]*\S)?/,tr);
     saved[key]={source,last};
