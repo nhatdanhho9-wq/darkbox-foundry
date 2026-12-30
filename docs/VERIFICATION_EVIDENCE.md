@@ -1,6 +1,6 @@
 # DarkBox Foundry 0.4.1 verification
 
-On Linux with Python 3.12 and Docker, `python3 -m unittest discover -s tests -q` reported `Ran 143 tests in 43.927s` and `OK` with zero skips. A fresh editable installation reported `darkbox-foundry 0.4.1`.
+On Linux with Python 3.12 and Docker, `python3 -m unittest discover -s tests -q` reported `Ran 146 tests in 42.621s` and `OK` with zero skips. A fresh editable installation reported `darkbox-foundry 0.4.1`.
 
 Chromium in a separate container reached the host via its LAN address at 1440×900 and 390×844. Both runs opened Accounts & Roles, assigned a Co-Pilot, added a backup profile, excluded it from judging, waited for the demo login to complete, saved the roles, reopened the wizard, verified each profile’s assignments and restored the roster. Both also opened Pulse, asked the Co-Pilot a question, sent a plan and switched projects. Both measured zero horizontal overflow and zero overlap with board history.
 
