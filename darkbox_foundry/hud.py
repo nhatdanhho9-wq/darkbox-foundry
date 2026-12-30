@@ -428,16 +428,17 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 }
 /* Account instruments & v0.4.3 alive multi-color control deck */
 #agents{grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr));gap:9px;margin-bottom:14px}
-#agents .role-card{--role:#f59e0b;--role-tint:rgba(245,158,11,.14);--role-pill-bg:#2a1d0b;--role-pill-bd:#925810;--role-pill-fg:#fcd34d;position:relative;overflow:hidden;min-width:0;padding:10px 10px 9px;background:linear-gradient(160deg,#161820,#101218);border:1px solid #2d313d;border-radius:10px;box-shadow:inset 0 2px color-mix(in srgb,var(--role) 35%,transparent);transition:border-color .22s,box-shadow .22s,background .22s,opacity .22s}
+#agents .role-card{display:flex;flex-direction:column;--role:#f59e0b;--role-tint:rgba(245,158,11,.14);--role-pill-bg:#2a1d0b;--role-pill-bd:#925810;--role-pill-fg:#fcd34d;position:relative;overflow:hidden;min-width:0;padding:10px 10px 9px;background:linear-gradient(160deg,#161820,#101218);border:1px solid #2d313d;border-radius:10px;box-shadow:inset 0 2px color-mix(in srgb,var(--role) 35%,transparent);transition:border-color .22s,box-shadow .22s,background .22s,opacity .22s}
 #agents .judge-card{--role:#34d399;--role-tint:rgba(16,185,129,.15);--role-pill-bg:#0a2a21;--role-pill-bd:#15785a;--role-pill-fg:#6ee7b7}
 #agents .advisor-card{--role:#fbbf24;--role-tint:rgba(129,140,248,.18);--role-pill-bg:#1e2144;--role-pill-bd:#6366f1;--role-pill-fg:#fde68a;background:linear-gradient(160deg,#181b30,#11131b);border-color:#3a3f66;box-shadow:inset 0 2px rgba(251,191,36,.42)}
 #agents .role-card.idle{background:#0f1116;border-color:#262a34;box-shadow:inset 0 2px color-mix(in srgb,var(--role) 22%,transparent);opacity:.88}
 #agents .role-card.advisor-card.idle{background:linear-gradient(160deg,#131625,#0e1017);border-color:#2f3454}
 #agents .role-top{border:0;background:none;padding:0;display:flex;align-items:center;justify-content:space-between;gap:5px}
 #agents .role-card b{color:var(--role);display:block;font-size:13px;letter-spacing:-.15px;overflow-wrap:anywhere}
+#agents .advisor-card .role-tag{display:none}
 .role-tag{font:700 9.5px/1 var(--mono);letter-spacing:.4px;text-transform:uppercase;padding:2.5px 5px;border-radius:4px;border:1px solid var(--role-pill-bd);background:var(--role-pill-bg);color:var(--role-pill-fg);flex:none}
 #agents .role-card small{overflow-wrap:anywhere;color:#aeb5c4}
-#agents .role-state{display:flex;align-items:center;gap:6px;margin:6px 0 8px;font:700 10.5px/16px var(--mono);letter-spacing:.35px;color:#9aa3b4}
+#agents .role-state{display:flex;align-items:center;gap:6px;margin:auto 0 8px;padding-top:6px;font:700 10.5px/16px var(--mono);letter-spacing:.35px;color:#9aa3b4}
 .role-state .state-pill{padding:1px 5px;border-radius:4px;border:1px solid #2e3444;background:#161922;white-space:nowrap}
 .role-state time{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums;color:#cbd5e1}
 .role-state i{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
