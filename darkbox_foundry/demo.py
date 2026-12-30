@@ -140,10 +140,10 @@ def _advertised_urls(host: str, port: int) -> list[str]:
     return urls
 
 
-def serve_demo(host: str, port: int) -> int:
+def serve_demo(host: str, port: int, mcp_token: str | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="foundry-demo-") as temp:
         options = prepare_demo(Path(temp))
-        with create_hud_server(host=host, port=port, **options) as server:
+        with create_hud_server(host=host, port=port, mcp_token=mcp_token, **options) as server:
             bound = server.server_address[1]
             urls = ", ".join(_advertised_urls(host, bound))
             print(f"Foundry demo (sample reviews, no AI) listening on {host}:{bound}", flush=True)

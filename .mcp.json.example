@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "darkbox": {
+      "command": "foundry",
+      "args": ["mcp", "--config", "/absolute/path/to/foundry.toml"]
+    }
+  }
+}

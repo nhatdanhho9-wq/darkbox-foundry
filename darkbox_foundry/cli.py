@@ -154,7 +154,13 @@ def _build_hud_server(
         "host": host,
         "port": port,
         "copilot": fcfg.get("copilot"),
-        "preview_cmd": fcfg.get("preview_cmd"),
+        "ui_language": fcfg.get("ui_language", "en"),
+        "report_language": fcfg.get("report_language", "en"),
+        "max_rounds": int(fcfg.get("max_rounds", 3)),
+        "consensus_quorum": int(fcfg.get("consensus_quorum", 2)),
+        "round_timeout_sec": int(fcfg.get("round_timeout_sec", 900)),
+        "mcp_token": fcfg.get("_mcp_token"),
+        "preview_cmd": fcfg.get("preview_cmd") or None,
         "preview_url": str(fcfg.get("preview_url") or ""),
         "name": str(fcfg.get("name") or "DarkBox Foundry"),
         "backend": str(fcfg.get("backend") or "local"),
@@ -226,7 +232,7 @@ def _up(args: argparse.Namespace) -> int:
         print("Codex on a server without a browser: codex login --device-auth")
     if args.no_serve:
         return 0
-    return main(prefix + [launch, "--host", args.host, "--port", str(args.port)])
+    return main(prefix + [launch, "--host", args.host, "--port", str(args.port)] + (["--mcp-token", args.mcp_token] if args.mcp_token else []))
 
 
 def main(argv: List[str] | None = None) -> int:
@@ -302,13 +308,26 @@ def main(argv: List[str] | None = None) -> int:
     p_sw.add_argument("run_name")
     p_sw.add_argument("--save-current-as", default="paused_run")
 
+    p_mcp = sub.add_parser("mcp", help="Run the newline-delimited MCP server over stdio")
+    p_mcp.add_argument("-c", "--config", default=argparse.SUPPRESS)
+    p_mcp.add_argument("--print-config", action="store_true", help="Print a client configuration and exit")
+    for subparser in (p_demo, p_run, p_serve, p_up):
+        subparser.add_argument("--mcp-token", help="Bearer token for POST /mcp (prefer FOUNDRY_MCP_TOKEN)")
+
     args = ap.parse_args(argv)
+    if args.cmd == "mcp":
+        if args.print_config:
+            print(json.dumps({"mcpServers": {"darkbox": {"command": sys.executable, "args": [
+                "-m", "darkbox_foundry.cli", "mcp", "--config", str(pathlib.Path(args.config).expanduser().resolve())
+            ]}}}, indent=2))
+            return 0
+        args.host, args.port = "127.0.0.1", 0
     if args.cmd == "up":
         return _up(args)
 
     if args.cmd == "demo":
         from .demo import serve_demo
-        return serve_demo(args.host, args.port)
+        return serve_demo(args.host, args.port, **({"mcp_token": args.mcp_token} if args.mcp_token else {}))
 
     if args.cmd == "doctor":
         seeded: Optional[Dict[str, Any]] = None
@@ -339,7 +358,7 @@ def main(argv: List[str] | None = None) -> int:
         print(json.dumps(rep, indent=2, ensure_ascii=False))
         return 0
 
-    cfg_path = pathlib.Path(args.config).resolve()
+    cfg_path = pathlib.Path(args.config).expanduser().resolve()
     if args.cmd == "init" and args.auto and not cfg_path.is_file():
         rep = run_doctor(probe_versions=False)
         cfg_path.write_text(generate_auto_config(rep), encoding="utf-8")
@@ -355,14 +374,15 @@ def main(argv: List[str] | None = None) -> int:
                 "or run `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` for a zero-AI preview."
             ),
         }
-        print(json.dumps(err_payload, indent=2, ensure_ascii=False))
+        print(json.dumps(err_payload, indent=2, ensure_ascii=False), file=sys.stderr if args.cmd == "mcp" else sys.stdout)
         return 2
 
     extra_packs = list(getattr(args, "pack", None) or [])
     cfg = load_config(cfg_path, extra_packs=extra_packs)
     paths = _resolve_paths(cfg, cfg_path.parent)
     fcfg = dict(cfg.get("foundry") or {})
-    fcfg["copilot"] = cfg.get("copilot")
+    fcfg["copilot"] = cfg.get("advisor", cfg.get("copilot"))
+    fcfg["_mcp_token"] = getattr(args, "mcp_token", None)
     judge_backend = getattr(args, "judge_backend", None) or fcfg.get("judge_backend", "host")
     fcfg["judge_backend"] = judge_backend
     vcmd = getattr(args, "verify_cmd", "") or fcfg.get("verify_cmd")
@@ -377,7 +397,7 @@ def main(argv: List[str] | None = None) -> int:
     tools = parse_tool_specs(cfg)
     ssh_cfg = parse_ssh_config(cfg)
 
-    if args.cmd == "serve":
+    if args.cmd in ("serve", "mcp"):
         srv = _build_hud_server(
             host=args.host,
             port=args.port,
@@ -391,6 +411,17 @@ def main(argv: List[str] | None = None) -> int:
             config_path=cfg_path,
             ssh_cfg=ssh_cfg,
         )
+        if args.cmd == "mcp":
+            # Reuse the same ephemeral loopback HUD state machine and action locks.
+            with srv:
+                worker = threading.Thread(target=srv.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    srv.mcp.stdio()
+                finally:
+                    srv.shutdown()
+                    worker.join()
+            return 0
         print(f"DarkBox Foundry Live HUD listening on http://{args.host}:{srv.server_port}", flush=True)
         # Route service-manager termination through the preview cleanup path.
         previous = None
@@ -458,6 +489,7 @@ def main(argv: List[str] | None = None) -> int:
             docker_network=fcfg.get("docker_network", "none"),
             arsenal_dir=paths["arsenal_dir"],
             profile_dirs=builder_profiles,
+            report_language=fcfg.get("report_language", "en"),
         )
     elif args.cmd == "list-runs":
         res = list_runs(paths["workspace_dir"], paths["runs_archive_dir"], paths["arsenal_dir"])
@@ -522,6 +554,7 @@ def main(argv: List[str] | None = None) -> int:
                 rules_file=paths["rules_file"],
                 skills_dir=paths["skills_dir"],
                 mission_text=mission_text,
+                report_language=fcfg.get("report_language", "en"),
                 verify_cmd=vcmd,
                 new_run=args.new_run,
                 archive_label=args.archive_label,
