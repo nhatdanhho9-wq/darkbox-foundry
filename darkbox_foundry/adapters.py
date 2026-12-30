@@ -17,6 +17,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import signal
@@ -28,18 +29,56 @@ import time
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from .capabilities import EnvironmentConfig, normalize_mount_spec, parse_environment_config
+from .ssh_backend import SSHConfig, build_ssh_command, parse_ssh_config
 
 
 @dataclasses.dataclass
 class AgentSpec:
     id: str
     adapter: str
-    profile_dir: str
+    profile_dir: str = ""
     model: str = ""
     reasoning_effort: str = ""
     binary: str = ""
     custom_args: List[str] = dataclasses.field(default_factory=list)
     focus: str = ""
+    profile_dirs: List[str] = dataclasses.field(default_factory=list)
+    _cooldowns: Dict[str, float] = dataclasses.field(default_factory=dict, init=False, repr=False, compare=False)
+    _active: int = dataclasses.field(default=1, init=False, repr=False, compare=False)
+    _failovers: int = dataclasses.field(default=0, init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        paths = self.profile_dirs or [self.profile_dir]
+        if not isinstance(paths, list) or any(not isinstance(p, str) or not p.strip() for p in paths):
+            raise ValueError("Expected profile_dir or a nonempty profile_dirs array")
+        self.profile_dirs = list(dict.fromkeys(paths))
+        self.profile_dir = self.profile_dirs[0]
+
+    def slots(self):
+        return {"active_slot": self._active, "slot_count": len(self.profile_dirs),
+                "failovers": self._failovers}
+
+
+def run_with_failover(executor, spec, prompt, cwd, *, on_slot=None, **kwargs):
+    """Keep cooldowns on the logical agent across rounds. Never expose profile paths."""
+    elapsed = 0.0
+    result = None
+    for index, path in enumerate(spec.profile_dirs, 1):
+        if spec._cooldowns.get(path, 0) > time.monotonic():
+            continue
+        if result is not None:
+            spec._failovers += 1
+        spec._active = index
+        if on_slot:
+            on_slot(spec)
+        slot = dataclasses.replace(spec, profile_dir=path, profile_dirs=[path])
+        result = executor(slot, prompt, cwd, **kwargs)
+        elapsed += result.elapsed_sec
+        if not (result.rate_limited or detect_rate_limit(result.stdout, result.stderr)):
+            return dataclasses.replace(result, elapsed_sec=round(elapsed, 2))
+        spec._cooldowns[path] = time.monotonic() + 5 * 3600
+    spec._active = 0
+    return ExecResult(False, 75, "", "All profile slots cooling down", elapsed, True, [])
 
 
 @dataclasses.dataclass
@@ -59,13 +98,19 @@ RATE_LIMIT_MARKERS = (
     "too many requests",
     "quota exceeded",
     "resource_exhausted",
-    "usage limit",
+    "usage limit", "out of credits", "insufficient_quota", "try again in",
+    "5-hour limit", "5 hour limit", "credit balance is too low",
 )
+
+
+_HTTP_429_RE = re.compile(r"(?<![a-z0-9])429(?![a-z0-9])")
 
 
 def detect_rate_limit(stdout: str, stderr: str) -> bool:
     low = f"{stdout}\n{stderr}".lower()
-    return any(m in low for m in RATE_LIMIT_MARKERS)
+    if _HTTP_429_RE.search(low):
+        return True
+    return any(m in low for m in RATE_LIMIT_MARKERS if m != "429")
 
 
 def normalize_docker_network(docker_network: Optional[str]) -> str:
@@ -96,6 +141,7 @@ def describe_isolation(
     allow_oauth_egress: bool = False,
     arsenal_writable: bool = False,
     read_only: bool = False,
+    ssh_config: Optional[Union[SSHConfig, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Honest boundary for the HUD and doctor. Local mode shares the host."""
     kind = (backend or "local").strip().lower()
@@ -107,6 +153,24 @@ def describe_isolation(
             "arsenal_mount": "absent",
             "filesystem": "disposable-temp",
             "note": "Demo never starts a vendor CLI and does not read host credentials.",
+        }
+    if kind == "ssh":
+        cfg = parse_ssh_config(ssh_config) if ssh_config else None
+        host_label = f"{cfg.user}@{cfg.host}:{cfg.port}" if cfg else "unconfigured"
+        return {
+            "backend": "ssh",
+            "network": "remote-vm",
+            "oauth_mount": "remote-profile",
+            "arsenal_mount": "remote-shared",
+            "filesystem": "remote-vm",
+            "remote_host": cfg.host if cfg else "",
+            "remote_port": cfg.port if cfg else 22,
+            "remote_workspace": cfg.remote_workspace if cfg else "",
+            "strict_host_key_checking": cfg.strict_host_key_checking if cfg else "",
+            "note": (
+                f"SSH backend executes Zone 1 turns on remote VM/VPS ({host_label}); "
+                "filesystem and network isolation depend on the remote guest OS and host-side L3 firewall."
+            ),
         }
     if kind != "docker":
         return {
@@ -166,26 +230,42 @@ def build_command_and_env(
     arsenal_dir: Optional[pathlib.Path] = None,
     base_env: Optional[Dict[str, str]] = None,
     backend: str = "local",
+    judge_backend: str = "host",
     docker_image: str = "darkbox-foundry-sandbox:latest",
     docker_network: str = "none",
     allow_oauth_egress: bool = False,
     arsenal_writable: bool = False,
     env_config: Optional[Union[EnvironmentConfig, Dict[str, Any]]] = None,
     config_dir: Optional[pathlib.Path] = None,
+    ssh_config: Optional[Union[SSHConfig, Dict[str, Any]]] = None,
+    ssh_binary: Optional[str] = None,
 ) -> tuple[List[str], Dict[str, str]]:
     """Return `(argv, env)` tailored to the chosen vendor CLI without shell quoting.
 
     When `backend == "docker"` and `read_only == False` (Zone 1 build turn), wraps
     execution in an unprivileged container (`--cap-drop=ALL`, `--security-opt=no-new-privileges`).
+    When `backend == "ssh"` and `read_only == False`, wraps execution over OpenSSH targeting
+    the configured remote Linux VM/VPS (`[ssh]` block) with strict POSIX `shlex.quote()` safety.
     Fail-closed defaults: `--network none`, `/profile` NOT mounted (`FOUNDRY_OAUTH_MOUNT=denied`)
     unless `allow_oauth_egress=True`, and `/arsenal` mounted read-only (`:ro`) unless
     `arsenal_writable=True`. Refuses to mount host `$HOME` directly so `~/.ssh`, `~/.aws`,
     and `~/.gnupg` stay off-limits.
-    Zone 2 (`read_only=True`) stays on the host and refuses adapters lacking a native read-only CLI flag.
+    Docker Judges get separate read-only mounts. Host Judges require native read-only flags.
     """
     adapter = spec.adapter.strip().lower()
     prof = pathlib.Path(spec.profile_dir).expanduser().resolve()
-    use_docker = (backend.strip().lower() == "docker" and not read_only)
+    if judge_backend not in ("host", "docker") or backend not in ("docker", "local", "ssh"):
+        raise ValueError("Unknown execution backend")
+    enclave = read_only and judge_backend == "docker"
+    use_ssh = (backend == "ssh" and not read_only)
+    use_docker = enclave or (backend == "docker" and not read_only)
+    parsed_ssh: Optional[SSHConfig] = None
+    if use_ssh:
+        parsed_ssh = parse_ssh_config(ssh_config, require_host=True)
+        if parsed_ssh is None or not parsed_ssh.host:
+            raise ValueError("backend='ssh' requires a valid [ssh] configuration (host, user)")
+    if use_docker and (not docker_image or docker_image.startswith("-")):
+        raise ValueError("Invalid Docker image")
     home_res = pathlib.Path.home().resolve()
     if use_docker and (prof == home_res or home_res.is_relative_to(prof)):
         raise ValueError(
@@ -193,9 +273,17 @@ def build_command_and_env(
             "(would expose ~/.ssh, ~/.aws, and ~/.gnupg). Use an isolated profile_dir "
             "via `foundry doctor --seed-profiles`."
         )
-    eff_cwd = pathlib.Path("/workspace") if use_docker else cwd
-    eff_prof = pathlib.Path("/profile") if use_docker else prof
-    eff_env_cfg = parse_environment_config(env_config)
+    eff_cwd: Any = (
+        pathlib.PurePosixPath(parsed_ssh.remote_workspace)
+        if use_ssh and parsed_ssh is not None
+        else (pathlib.Path("/workspace") if use_docker else cwd)
+    )
+    eff_prof: Any = (
+        pathlib.PurePosixPath(spec.profile_dir)
+        if use_ssh
+        else (pathlib.Path("/profile") if use_docker else prof)
+    )
+    eff_env_cfg = parse_environment_config(None if enclave else env_config)
     env = dict(base_env if base_env is not None else os.environ)
     for k, v in eff_env_cfg.extra_env.items():
         if k != "HOME":
@@ -203,7 +291,7 @@ def build_command_and_env(
     env["HOME"] = str(eff_prof)
     env["PWD"] = str(eff_cwd)
 
-    if arsenal_dir is not None:
+    if arsenal_dir is not None and not use_ssh:
         ars = pathlib.Path("/arsenal") if use_docker else arsenal_dir.resolve()
         env["EVO_ARSENAL"] = str(ars)
         env["PATH"] = f"{ars / 'bin'}{os.pathsep}{env.get('PATH', '')}"
@@ -211,17 +299,28 @@ def build_command_and_env(
         env["PYTHONPATH"] = f"{ars / 'lib'}{os.pathsep}{prev_pp}" if prev_pp else str(ars / "lib")
 
     def _wrap(cmd_inner: List[str]) -> tuple[List[str], Dict[str, str]]:
+        if use_ssh and parsed_ssh is not None:
+            scmd = build_ssh_command(
+                parsed_ssh,
+                cmd_inner,
+                adapter=adapter,
+                profile_dir=spec.profile_dir,
+                extra_env=eff_env_cfg.extra_env,
+                uses_stdin=(adapter == "codex" and bool(cmd_inner) and cmd_inner[-1] == "-"),
+                ssh_binary=ssh_binary,
+            )
+            return scmd, dict(base_env if base_env is not None else os.environ)
         if not use_docker:
             return cmd_inner, env
         network = normalize_docker_network(docker_network)
-        mount_oauth = oauth_mount_mode(network, allow_oauth_egress) == "ro"
+        mount_oauth = enclave or oauth_mount_mode(network, allow_oauth_egress) == "ro"
         dcmd = [
             "docker", "run", "--rm", "--init",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
             "--network", network,
             "-w", "/workspace",
-            "-v", f"{cwd.resolve()}:/workspace",
+            "-v", f"{cwd.resolve()}:/workspace" + (":ro" if enclave else ""),
         ]
         if mount_oauth:
             dcmd.extend(["-v", f"{prof}:/profile:ro", "-e", "HOME=/profile"])
@@ -230,7 +329,9 @@ def build_command_and_env(
         else:
             dcmd.extend(["-e", "HOME=/tmp/foundry-no-oauth", "-e", "FOUNDRY_OAUTH_MOUNT=denied"])
         # Bind mounts retain Linux ownership. Never forward a root UID or group.
-        if sys.platform == "linux" and os.geteuid() and os.getegid():
+        if enclave:
+            dcmd.extend(["--user", "10001:10001"])
+        elif sys.platform == "linux" and os.geteuid() and os.getegid():
             dcmd.extend(["--user", f"{os.geteuid()}:{os.getegid()}"])
         if eff_env_cfg.gpu:
             dcmd.extend(["--gpus", "all"])
@@ -253,7 +354,7 @@ def build_command_and_env(
                 "-e", "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22",
             ])
         if arsenal_dir is not None:
-            ars_mode = "" if arsenal_writable else ":ro"
+            ars_mode = "" if arsenal_writable and not enclave else ":ro"
             dcmd.extend([
                 "-v", f"{arsenal_dir.resolve()}:/arsenal{ars_mode}",
                 "-e", "EVO_ARSENAL=/arsenal",
@@ -262,7 +363,7 @@ def build_command_and_env(
         if cmd_inner and cmd_inner[-1] == "-":
             dcmd.append("-i")
         dcmd.append(docker_image)
-        if mount_oauth and allow_oauth_egress and network != "none" and adapter != "custom":
+        if (enclave or (mount_oauth and allow_oauth_egress and network != "none")) and adapter != "custom":
             # Keep host /profile strictly read-only while giving real vendor CLIs a writable
             # container-ephemeral HOME (/tmp/foundry-home) for session logs & caches.
             ephemeral_boot = (
@@ -338,7 +439,7 @@ def build_command_and_env(
         return _wrap(cmd)
 
     if adapter == "opencode":
-        if read_only:
+        if read_only and not enclave:
             raise ValueError(
                 "Adapter 'opencode' has no verified native read-only CLI flag and is refused for host Zone 2 "
                 "(read_only=True) judging. Use 'codex', 'claude', 'grok', or 'agy' for [[judges]], "
@@ -395,14 +496,17 @@ def run_agent_local(
     arsenal_dir: Optional[pathlib.Path] = None,
     timeout_sec: int = 900,
     backend: str = "local",
+    judge_backend: str = "host",
     docker_image: str = "darkbox-foundry-sandbox:latest",
     docker_network: str = "none",
     allow_oauth_egress: bool = False,
     arsenal_writable: bool = False,
     env_config: Optional[Union[EnvironmentConfig, Dict[str, Any]]] = None,
     config_dir: Optional[pathlib.Path] = None,
+    ssh_config: Optional[Union[SSHConfig, Dict[str, Any]]] = None,
+    ssh_binary: Optional[str] = None,
 ) -> ExecResult:
-    """Execute an agent process (local or Docker Zone 1) with process-group timeout cleanup.
+    """Execute an agent process (local, Docker Zone 1, or remote SSH VM) with process-group timeout cleanup.
 
     When Docker mounts `/profile` (`allow_oauth_egress=True`), the container writes to a
     scratch copy. Profile credential bytes are refused before promote back to the host.
@@ -432,14 +536,20 @@ def run_agent_local(
         images=images,
         arsenal_dir=exec_ars,
         backend=backend,
+        judge_backend=judge_backend,
         docker_image=docker_image,
         docker_network=docker_network,
         allow_oauth_egress=allow_oauth_egress,
         arsenal_writable=arsenal_writable,
         env_config=env_config,
         config_dir=config_dir,
+        ssh_config=ssh_config,
+        ssh_binary=ssh_binary,
     )
-    uses_stdin = (spec.adapter.strip().lower() == "codex" and cmd and cmd[-1] == "-")
+    uses_stdin = (
+        spec.adapter.strip().lower() == "codex"
+        and ((bool(cmd) and cmd[-1] == "-") or (backend.strip().lower() == "ssh" and not read_only))
+    )
     t0 = time.time()
     host_cwd = cwd if cwd.is_dir() else exec_cwd
     popen_kwargs: Dict[str, object] = {

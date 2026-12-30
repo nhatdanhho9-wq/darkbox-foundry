@@ -34,6 +34,16 @@ class DemoHTTP(unittest.TestCase):
         with urlopen(req, timeout=5) as response:
             return json.load(response)
 
+    def test_demo_advice_reads_board_without_writing_it(self):
+        self.api("inject", {"message": "Review empty windows"})
+        before = self.api()
+        data = self.api("copilot", {"message": "Which tests?"})
+        self.assertIn("Demo Co-Pilot", data["label"])
+        for part in ("Review empty windows", "95.8", "None"):
+            self.assertIn(part, data["reply"])
+        self.assertEqual(before["board_md"], self.api()["board_md"])
+        self.assertIn("pulse.png", before["screenshots"])
+
     def test_sample_code_is_executable_and_review_is_identified(self):
         result = subprocess.run([sys.executable, "-m", "unittest", "-v"], capture_output=True,
                                 cwd=self.options["workspace_dir"], text=True, timeout=10)

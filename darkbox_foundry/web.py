@@ -6,6 +6,7 @@ import mimetypes
 import pathlib
 import re
 import shutil
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -16,7 +17,9 @@ from .adapters import AgentSpec, ExecResult, describe_isolation, run_agent_local
 from .capabilities import EnvironmentConfig, ToolSpec, discover_capabilities, write_capability_map
 from .doctor import validate_cli_slots
 from .hud import HUD_HTML
+from . import advisor, live
 from .sandbox import run_foundry_loop
+from .ssh_backend import SSHConfig
 from .workspace import ensure_arsenal, init_workspace, inject_board_note, list_runs, switch_run
 
 SKIP_DIRS = {".git", "node_modules", "target", ".venvs", "venv", "__pycache__"}
@@ -54,14 +57,17 @@ def _collect_workspace_state(
     screenshots: List[str] = []
     files: List[str] = []
     if workspace_dir.is_dir():
-        all_files = sorted(
-            (p for p in workspace_dir.rglob("*") if p.is_file() and not p.is_symlink() and not any(
-                part.startswith(".") or part in SKIP_DIRS for part in p.relative_to(workspace_dir).parts
-            )),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        for fp in all_files:
+        # A merge can move an inbox file between directory enumeration and stat.
+        all_files = []
+        for path in workspace_dir.rglob("*"):
+            if any(part.startswith(".") or part in SKIP_DIRS for part in path.relative_to(workspace_dir).parts):
+                continue
+            try:
+                if path.is_file() and not path.is_symlink():
+                    all_files.append((path.stat().st_mtime, path))
+            except FileNotFoundError:
+                continue
+        for _, fp in sorted(all_files, reverse=True):
             rel = fp.relative_to(workspace_dir).as_posix()
             if rel.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
                 if len(screenshots) < 12:
@@ -98,8 +104,8 @@ def _collect_workspace_state(
         "latest_verdict": latest_verdict,
         "arsenal": ensure_arsenal(arsenal_dir),
         "runs": list_runs(workspace_dir, runs_archive_dir, arsenal_dir),
-        "builders": [{"id": b.id, "adapter": b.adapter, "model": b.model} for b in builders],
-        "judges": [{"id": j.id, "adapter": j.adapter, "model": j.model, "focus": j.focus} for j in judges],
+        "builders": [{**b.slots(), "id": b.id, "adapter": b.adapter, "model": b.model} for b in builders],
+        "judges": [{**j.slots(), "id": j.id, "adapter": j.adapter, "model": j.model, "focus": j.focus} for j in judges],
     }
 
 
@@ -109,6 +115,9 @@ def create_hud_server(
     port: int = 8787,
     name: str = "DarkBox Foundry",
     backend: str = "local",
+    judge_backend: str = "host",
+    verify_cmd: Optional[Sequence[str]] = None,
+    pass_threshold: int = 85,
     workspace_dir: pathlib.Path,
     runs_archive_dir: pathlib.Path,
     arsenal_dir: pathlib.Path,
@@ -124,11 +133,27 @@ def create_hud_server(
     env_config: Optional[EnvironmentConfig | Dict[str, Any]] = None,
     tools: Sequence[ToolSpec | Dict[str, Any]] = (),
     config_dir: Optional[pathlib.Path] = None,
+    ssh_config: Optional[SSHConfig | Dict[str, Any]] = None,
+    preview_url: str = "",
+    copilot: Optional[dict] = None,
     external_running: Optional[threading.Event] = None,
     executor: Callable[..., ExecResult] = run_agent_local,
 ) -> ThreadingHTTPServer:
     ops_room_dir.mkdir(parents=True, exist_ok=True)
     pause_file = ops_room_dir / "PAUSE_FOUNDRY"
+    pilot = advisor.configure(copilot)
+    pilot_lock = threading.Lock()
+
+    def state():
+        data = _collect_workspace_state(
+            name=name, backend=backend, workspace_dir=workspace_dir,
+            runs_archive_dir=runs_archive_dir, arsenal_dir=arsenal_dir,
+            ops_room_dir=ops_room_dir, builders=builders, judges=judges,
+        )
+        data["live_status"] = live.snapshot(ops_room_dir)
+        data["copilot"] = advisor.DEMO_LABEL if backend == "demo" else (pilot.adapter if pilot else "")
+        return data
+
     worker_lock = threading.RLock()
     capability_lock = threading.Lock()
     last_probe = 0.0
@@ -148,6 +173,7 @@ def create_hud_server(
 
     def _move_verdicts(archived_to: str, restore: str = "") -> None:
         # Keep Council results in Zone 2 when switching projects.
+        (ops_room_dir / "live_status.json").unlink(missing_ok=True)
         archive = ops_room_dir / "project_verdicts"
         active = ops_room_dir / "verdicts"
         if archived_to and active.is_dir():
@@ -194,6 +220,7 @@ def create_hud_server(
                     judges=judges,
                     rules_file=rules_file,
                     skills_dir=skills_dir,
+                    judge_backend=judge_backend, verify_cmd=verify_cmd, pass_threshold=pass_threshold,
                     max_rounds=max(1, min(int(extra_rounds or 3), 12)),
                     backend=backend,
                     docker_image=docker_image,
@@ -202,6 +229,7 @@ def create_hud_server(
                     arsenal_writable=arsenal_writable,
                     stagger_sec=0.0 if executor is not run_agent_local else 2.0,
                     env_config=env_config, tools=tools, config_dir=config_dir,
+                    ssh_config=ssh_config,
                     executor=executor,
                 )
                 worker_state["last_result"] = res
@@ -233,17 +261,15 @@ def create_hud_server(
             if parsed.path in ("/", "/index.html"):
                 self._send(200, HUD_HTML.encode("utf-8"))
                 return
+            if parsed.path == "/demo/pulse" and backend == "demo":
+                self._send(200, pathlib.Path(__file__).with_name("pulse.html").read_bytes())
+                return
             if parsed.path == "/api/live":
-                data = _collect_workspace_state(
-                    name=name,
-                    backend=backend,
-                    workspace_dir=workspace_dir,
-                    runs_archive_dir=runs_archive_dir,
-                    arsenal_dir=arsenal_dir,
-                    ops_room_dir=ops_room_dir,
-                    builders=builders,
-                    judges=judges,
-                )
+                data = state()
+                sample = backend == "demo" and "pulse.png" in data["screenshots"]
+                data["preview_url"] = "/demo/pulse" if sample else advisor.preview(
+                    workspace_dir, preview_url, env_config, self.server.server_port)
+                data["judge_backend"] = judge_backend
                 data["running"] = _running()
                 data["worker_error"] = worker_state.get("error", "")
                 data["isolation"] = describe_isolation(
@@ -251,6 +277,7 @@ def create_hud_server(
                     docker_network=docker_network,
                     allow_oauth_egress=allow_oauth_egress,
                     arsenal_writable=arsenal_writable,
+                    ssh_config=ssh_config,
                 )
                 caps = _capabilities()
                 data["capabilities"] = {
@@ -311,6 +338,23 @@ def create_hud_server(
             except (ValueError, TypeError, OverflowError):
                 self._send(400, b'{"ok":false,"error":"invalid_request"}', "application/json")
                 return
+            if parsed.path == "/api/copilot":
+                message = body.get("message") or body.get("question")
+                if not isinstance(message, str) or not 0 < len(message.strip()) <= 3000:
+                    self._send(400, b'{"ok":false,"error":"Enter 1 to 3000 characters."}', "application/json")
+                    return
+                if not pilot and backend != "demo":
+                    self._send(409, b'{"ok":false,"error":"Configure [copilot] first."}', "application/json")
+                    return
+                try:
+                    with pilot_lock:
+                        context = state()
+                        reply = advisor.advise(message.strip(), context, workspace_dir, pilot, docker_image, docker_network)
+                    payload = dict(ok=True, reply=reply, label=context["copilot"])
+                    self._send(200, json.dumps(payload).encode(), "application/json")
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    self._send(502, b'{"ok":false,"error":"Check the Docker image, CLI login and network."}', "application/json")
+                return
             with worker_lock:
                 if parsed.path in ("/api/new-project", "/api/switch-run") and _running():
                     self._send(409, b'{"ok":false,"error":"Wait for the current run to finish."}', "application/json")
@@ -320,7 +364,7 @@ def create_hud_server(
                     or (parsed.path == "/api/new-project" and str(body.get("goal") or "").strip())
                 )
                 if starts_run and not _running():
-                    slots = validate_cli_slots(builders, judges)
+                    slots = validate_cli_slots(builders, judges, judge_backend=judge_backend)
                     if not slots["ok"]:
                         # Reject before archiving a project or writing an instruction.
                         reason = {"ok": False, "code": "MIN_CLI_SLOTS_REQUIRED",

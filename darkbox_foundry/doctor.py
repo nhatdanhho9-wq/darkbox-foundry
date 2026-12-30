@@ -1,6 +1,6 @@
 """Environment diagnostics, OAuth session discovery & auto-config generator (`foundry doctor`).
 
-Core product principle (v0.3.0):
+Core product principle (v0.4.0):
   - DarkBox Foundry is a multi-agent Dual-Zone orchestrator requiring a **minimum
     of `>= 2` CLI slots** for real peer collaboration and independent adversarial
     judging (e.g., `2x agy`, `agy + codex`, `claude + codex`, `codex + grok`).
@@ -19,10 +19,11 @@ import os
 import pathlib
 import shutil
 import subprocess
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 from . import __version__
 from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec
+from .ssh_backend import SSHConfig, parse_ssh_config, probe_ssh_connection
 
 MIN_CLI_SLOTS = 2
 DEFAULT_DOCKER_IMAGE = "darkbox-foundry-sandbox:latest"
@@ -316,6 +317,7 @@ def validate_cli_slots(
     builders: Sequence[AgentSpec],
     judges: Sequence[AgentSpec] = (),
     *,
+    judge_backend: str = "host",
     min_cli_slots: int = MIN_CLI_SLOTS,
 ) -> Dict[str, Any]:
     """Validate whether configured builders satisfy the minimum `>= 2` CLI slots architecture."""
@@ -344,7 +346,7 @@ def validate_cli_slots(
             "Multiple builder slots point to the same adapter+profile_dir. Give each peer its own profile_dir "
             "or mix vendors (e.g. agy + codex, claude + codex) to avoid auth lock contention and enable true cross-vendor judging."
         )
-    unsafe_judges = [j.id for j in judges if j.adapter.strip().lower() in UNSAFE_ZONE2_ADAPTERS]
+    unsafe_judges = [j.id for j in judges if judge_backend == "host" and j.adapter.strip().lower() in UNSAFE_ZONE2_ADAPTERS]
     if not judges:
         warnings.append("No [[judges]] configured; Zone 2 will run Layer 1 deterministic checks only.")
     elif unsafe_judges:
@@ -377,6 +379,10 @@ def run_doctor(
     docker_image: str = DEFAULT_DOCKER_IMAGE,
     probe_docker_image: bool = True,
     docker_probe_fn: Optional[Callable[[str, str], Dict[str, Any]]] = None,
+    judge_backend: str = "host",
+    ssh_config: Optional[Union[SSHConfig, Mapping[str, Any]]] = None,
+    probe_ssh: bool = False,
+    ssh_probe_fn: Optional[Callable[[SSHConfig], Dict[str, Any]]] = None,
     min_cli_slots: int = MIN_CLI_SLOTS,
 ) -> Dict[str, Any]:
     """Inspect installed multi-vendor CLIs, `$HOME` OAuth sessions, Docker sandbox image, and `>= 2` CLI slot readiness."""
@@ -433,8 +439,39 @@ def run_doctor(
 
     docker_path = which_fn("docker")
     git_path = which_fn("git")
+    ssh_path = which_fn("ssh")
     foundry_path = which_fn("foundry")
     cli_cmd = "foundry" if foundry_path else "python3 -m darkbox_foundry.cli"
+
+    ssh_status: Dict[str, Any] = {
+        "ssh_installed": bool(ssh_path),
+        "configured": False,
+        "reachable": False,
+        "host": "",
+        "port": 22,
+        "user": "",
+        "remote_workspace": "",
+        "error": "",
+    }
+    parsed_ssh: Optional[SSHConfig] = None
+    if ssh_config is not None:
+        try:
+            parsed_ssh = parse_ssh_config(ssh_config)
+        except ValueError as exc:
+            ssh_status["error"] = str(exc)
+    if parsed_ssh is not None:
+        ssh_status.update({
+            "configured": True,
+            "host": parsed_ssh.host,
+            "port": parsed_ssh.port,
+            "user": parsed_ssh.user,
+            "remote_workspace": parsed_ssh.remote_workspace,
+        })
+        if probe_ssh and ssh_path:
+            if ssh_probe_fn is not None:
+                ssh_status.update(ssh_probe_fn(parsed_ssh))
+            else:
+                ssh_status.update(probe_ssh_connection(parsed_ssh, ssh_binary=ssh_path))
 
     docker_status: Dict[str, Any] = {
         "docker_daemon_running": False,
@@ -553,6 +590,36 @@ def run_doctor(
                 ),
             })
 
+    if parsed_ssh is not None:
+        if not ssh_path:
+            diagnostics.append({
+                "level": "error",
+                "code": "SSH_CLIENT_MISSING",
+                "message": "SSH backend configured in [ssh], but `ssh` client binary was not found in $PATH.",
+                "action": "Install OpenSSH client (`apt install openssh-client` / macOS / Windows OpenSSH).",
+            })
+        elif probe_ssh and ssh_status.get("reachable"):
+            diagnostics.append({
+                "level": "ok",
+                "code": "SSH_TARGET_READY",
+                "message": f"Remote SSH VM `{parsed_ssh.user}@{parsed_ssh.host}:{parsed_ssh.port}` is reachable.",
+                "action": f"Run `{cli_cmd} run --backend ssh --serve 8787` to execute Zone 1 remotely.",
+            })
+        elif probe_ssh:
+            diagnostics.append({
+                "level": "warn",
+                "code": "SSH_TARGET_UNREACHABLE",
+                "message": f"Remote SSH VM `{parsed_ssh.user}@{parsed_ssh.host}:{parsed_ssh.port}` probe failed ({ssh_status.get('error') or 'unreachable'}).",
+                "action": "Verify VM network, key_path permissions (`chmod 600`), and sshd status on the target VM/VPS.",
+            })
+    elif ssh_status.get("error"):
+        diagnostics.append({
+            "level": "error",
+            "code": "SSH_CONFIG_INVALID",
+            "message": f"Invalid [ssh] configuration: {ssh_status['error']}",
+            "action": "Fix host, user, port, remote_workspace, or strict_host_key_checking under [ssh] in foundry.toml.",
+        })
+
     return {
         "ok": True,
         "version": __version__,
@@ -560,6 +627,8 @@ def run_doctor(
         "cli_command": cli_cmd,
         "min_cli_slots": min_cli_slots,
         "git_installed": bool(git_path),
+        "ssh_installed": bool(ssh_path),
+        "ssh": ssh_status,
         "docker_installed": bool(docker_path),
         "docker_daemon_running": bool(docker_status["docker_daemon_running"]),
         "docker_version": docker_status["docker_version"],
@@ -601,11 +670,15 @@ def generate_auto_config(
     *,
     project_name: str = "my-darkbox-foundry",
     backend: Optional[str] = None,
+    judge_backend: str = "host",
     min_cli_slots: int = MIN_CLI_SLOTS,
 ) -> str:
-    """Render a runnable v0.3.0 `foundry.toml` enforcing the `>= 2` CLI slots architecture."""
+    """Render a runnable v0.4.0 `foundry.toml` enforcing the `>= 2` CLI slots architecture."""
     eff_backend = backend or str(doctor_report.get("recommended_backend") or "local")
     all_vendors = list(doctor_report.get("vendors") or [])
+    if not all_vendors:
+        all_vendors = [dict(v, profile_dir=f"~/.darkbox-profiles/{v['adapter']}-main")
+                       for v in VENDOR_CATALOG]
     installed = [v for v in all_vendors if v.get("installed")]
     fallback_mode = False
     if not installed:
@@ -635,8 +708,11 @@ def generate_auto_config(
             note2 = f"# 2nd CLI slot (required >= {min_cli_slots} slots): sign in here or add another vendor CLI"
         builder_entries.append((f"Agent-{ad.capitalize()}-2", only_v, pdir2, note2))
 
-    # Build judge entries (prefer distinct read-only-capable vendors; never assign opencode to host Zone 2)
-    ro_installed = [v for v in installed if str(v["adapter"]).strip().lower() not in UNSAFE_ZONE2_ADAPTERS]
+    # Build judge entries (prefer distinct read-only-capable vendors; opencode allowed only in Docker Zone 2)
+    ro_installed = [
+        v for v in installed
+        if judge_backend == "docker" or str(v["adapter"]).strip().lower() not in UNSAFE_ZONE2_ADAPTERS
+    ]
     judge_entries: List[Tuple[str, Dict[str, Any], str, str]] = []
     if len(ro_installed) >= 2:
         for v in ro_installed[:3]:
@@ -666,7 +742,8 @@ def generate_auto_config(
         slot_banner,
         "[foundry]",
         f'name = "{project_name}"',
-        f'backend = "{eff_backend}"  # "docker" for hardened Zone 1 container isolation, or "local"',
+        f'backend = "{eff_backend}"  # "docker" (recommended), "local", or "ssh" (remote Linux VM/VPS)',
+        f'judge_backend = "{judge_backend}"  # "docker" (read-only Judge enclave) or "host"',
         f'docker_image = "{docker_image}"',
         'docker_network = "none"  # default: no egress. Set "bridge" together with allow_oauth_egress = true for cloud CLIs',
         "allow_oauth_egress = false  # false omits /profile entirely (fail-closed); true mounts /profile:ro",
@@ -694,8 +771,24 @@ def generate_auto_config(
         "[environment.extra_env]",
         'FOUNDRY_ENV = "dev"',
         "",
-        "# Zone 1: Peer Build Agents (minimum >= 2 CLI slots for real peer collaboration)",
     ]
+
+    if eff_backend == "ssh":
+        lines.extend([
+            "# Universal Remote VM/VPS Backend (KVM, Proxmox, Hyper-V, or cloud VPS)",
+            "# Uses RFC 5737 documentation host placeholder — replace with your VM IP or DNS hostname.",
+            "[ssh]",
+            'host = "198.51.100.20"',
+            'user = "foundry"',
+            "port = 22",
+            'key_path = "~/.ssh/darkbox_foundry_ed25519"',
+            'remote_workspace = "/workspace"',
+            'remote_arsenal = "/opt/evo-arsenal"',
+            'strict_host_key_checking = "accept-new"',
+            "",
+        ])
+
+    lines.append("# Zone 1: Peer Build Agents (minimum >= 2 CLI slots for real peer collaboration)")
 
     for agent_id, v, pdir, note in builder_entries:
         ad = str(v["adapter"])

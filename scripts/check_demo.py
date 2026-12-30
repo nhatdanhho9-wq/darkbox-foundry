@@ -61,11 +61,23 @@ def check(browser, base, out, device, width, height):
         expect(loc("#chainStat")).to_contain_text("host PATH")
         expect(loc("#arsenalStat")).to_contain_text("$EVO_ARSENAL")
         report["labels"] = loc("#toolStat,#quickTools,#chainStat,#arsenalStat").all_inner_texts()
+        expect(loc("#pipeline > div")).to_have_count(4)
+        expect(loc("#agents > div")).to_have_count(6)
+        expect(loc("#galleryBox img")).to_be_visible()
+        if not loc("#galleryBox img").first.evaluate("img => img.naturalWidth >= 600"):
+            raise RuntimeError("Sample PNG did not load")
+        page.screenshot(path=out / f"foundry-hud-{device}-{width}x{height}.png")
+        with page.expect_popup() as popup:
+            loc("#preview").click()
+        expect(popup.value.locator("main")).to_contain_text("75%")
+        popup.value.close()
+        loc("#historyBtn").scroll_into_view_if_needed()
         metrics = page.evaluate("""() => {
           const box = s => document.querySelector(s).getBoundingClientRect()
           const lastMsg = box('#boardPane .msg:last-child')
           const hist = box('#historyBtn')
-          return {overflow:document.documentElement.scrollWidth-innerWidth,
+          return {dot:getComputedStyle(document.querySelector('#statusPill'),'::before').backgroundColor,
+            overflow:document.documentElement.scrollWidth-innerWidth,
             historyTop:hist.top,
             historyBottom:hist.bottom,
             lastMsgBottom:lastMsg.bottom,
@@ -75,10 +87,9 @@ def check(browser, base, out, device, width, height):
               .filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>e.innerText)}
         }""")
         report["geometry"] = metrics
-        if (metrics["overflow"] or metrics["clipped"] or metrics["historyBottom"] > height
+        if (metrics["dot"] != "rgb(34, 197, 94)" or metrics["overflow"] or metrics["clipped"] or metrics["historyBottom"] > height
                 or metrics["clearance"] < 0 or metrics["historyOverlap"] > 0):
             raise RuntimeError(metrics)
-        page.screenshot(path=out / f"foundry-hud-{device}-{width}x{height}.png")
         loc("#historyBtn").click()
         expect(loc(".msg")).to_have_count(8)
         loc(".msg").last.scroll_into_view_if_needed()
@@ -122,12 +133,14 @@ def check(browser, base, out, device, width, height):
         expect(loc("#projectModal")).to_be_visible()
         report["steps"].append({"button": "+ New Project", "dom": loc("#projectModal h2").inner_text()})
         title = "Browser check " + device
-        loc("#title").press_sequentially(title, delay=20)
+        loc("#title").click()
+        page.keyboard.type(title, delay=20)
         saved = click("Create project", "new-project")
         expect(loc("#foundryName")).to_have_text(title)
         report["steps"][-1]["dom"] = loc("#foundryName").inner_text()
         message = "Check redirects and empty windows"
-        loc("#humanInput").press_sequentially(message, delay=15)
+        loc("#humanInput").click()
+        page.keyboard.type(message, delay=15)
         if not click("Send & Run", "inject")["engine_started"]:
             raise RuntimeError("The demo loop did not start")
         expect(loc("#statusPill")).to_have_text("Ready", timeout=18000)
@@ -137,6 +150,13 @@ def check(browser, base, out, device, width, height):
         expect(loc("#boardPane")).to_contain_text(message)
         expect(loc("#councilBox")).to_contain_text("Sample verdict")
         report["steps"][-1]["dom"] = loc("#boardPane").inner_text()
+        loc("#question").click()
+        page.keyboard.type("What should we check next?")
+        click("Ask", "copilot")
+        expect(loc("#answer")).to_contain_text("Next:")
+        plan = loc("#answer").inner_text()
+        click("Send Plan → Team Board", "inject")
+        expect(loc("#boardPane")).to_contain_text(plan.splitlines()[-1])
         loc("#runSelect").select_option(value=Path(saved["archived_to"]).name)
         click("Switch Project", "switch-run")
         expect(loc("#foundryName")).to_have_text("Pulse Monitor")
@@ -153,15 +173,56 @@ def check(browser, base, out, device, width, height):
     print(device, report["http"], f"non_loopback={report.get('non_loopback')}", metrics, [step["button"] for step in report["steps"]], "errors", errors)
 
 
+def check_live(browser, host, out):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.live_fixture import live_fixture
+
+    with live_fixture(host) as (url, ws):
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        try:
+            response = page.goto(url, wait_until="networkidle")
+            expect(page.locator("#councilBox")).to_contain_text("No review yet")
+            page.locator("#humanInput").click()
+            page.keyboard.type("Check both peers", delay=20)
+            with page.expect_response(lambda r: r.url.endswith("/api/inject") and
+                                      r.request.method == "POST") as post:
+                page.get_by_role("button", name="Send & Run", exact=True).click()
+            if not post.value.ok or not post.value.json()["engine_started"]:
+                raise RuntimeError("Run did not start")
+            expect(page.locator("#councilBox")).to_contain_text("Verified both peer files", timeout=30000)
+            expect(page.locator("#councilPill")).to_have_text("PASS")
+            expect(page.locator("#slotState")).to_contain_text("Alpha · Slot 2/2 · 1 failover")
+            expect(page.locator("#statusPill")).to_have_text("Ready")
+            if page.locator("#historyBtn").is_visible():
+                page.locator("#historyBtn").click()
+            for text in ("Check both peers", "Alpha completed", "Beta completed", "HOST GATE VERDICT"):
+                if text not in (ws / "BOARD.md").read_text():
+                    raise RuntimeError(text)
+            report = {"url": url, "server": response.server_addr(), "http": post.value.status,
+                      "slots": page.locator("#slotState").inner_text(),
+                      "board": page.locator("#boardPane").inner_text(),
+                      "verdict": page.locator("#councilBox").inner_text()}
+            (out / "two-peers.json").write_text(json.dumps(report, indent=2))
+            expect(page.locator("#notice")).to_be_hidden(timeout=8000)
+            page.screenshot(path=out / "two-peers.png")
+            print(report)
+        finally:
+            page.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", help="URL of a fresh demo, reachable from this client")
     parser.add_argument("output", type=Path, help="Private directory for traces and HTTP bodies")
+    parser.add_argument("--live-host", help="Bind a separate disposable two-peer HUD to this trusted interface")
     args = parser.parse_args()
     args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     with sync_playwright() as pw:
         chromium = pw.chromium.launch()
         try:
+            if args.live_host:
+                check_live(chromium, args.live_host, args.output)
             check(chromium, args.url, args.output, "desktop", 1440, 900)
             check(chromium, args.url, args.output, "mobile", 390, 844)
         finally:

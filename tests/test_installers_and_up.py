@@ -1,0 +1,205 @@
+"""Tests for v0.4.0 blank-machine installers, `foundry up`, docs contracts, and demo gallery."""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from darkbox_foundry import cli
+from darkbox_foundry.judge import scan_secret_hygiene
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+class TestInstallersAndFoundryUp(unittest.TestCase):
+    def test_install_sh_and_start_sh_syntax_check_dry_run_and_headless_guidance(self) -> None:
+        install_sh = REPO_ROOT / "install.sh"
+        start_sh = REPO_ROOT / "start.sh"
+        self.assertTrue(install_sh.is_file(), "install.sh missing")
+        self.assertTrue(start_sh.is_file(), "start.sh missing")
+
+        if os.name != "nt":
+            for script in (install_sh, start_sh):
+                syn = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, timeout=10)
+                self.assertEqual(syn.returncode, 0, f"{script.name} bash -n failed: {syn.stderr}")
+
+            headless_env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+            chk = subprocess.run(
+                ["bash", str(install_sh), "--check"],
+                cwd=str(REPO_ROOT),
+                env=headless_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(chk.returncode, 0, chk.stderr)
+            self.assertIn("ssh -L 8787:127.0.0.1:8787", chk.stdout)
+            self.assertIn("codex login --device-auth", chk.stdout)
+
+            dry = subprocess.run(
+                ["bash", str(install_sh), "--dry-run", "--no-docker-build"],
+                cwd=str(REPO_ROOT),
+                env=headless_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertIn("[dry-run]", dry.stdout)
+            self.assertIn("darkbox_foundry.cli up", dry.stdout)
+
+    def test_install_ps1_and_start_bat_contract(self) -> None:
+        ps1 = (REPO_ROOT / "install.ps1").read_text(encoding="utf-8")
+        bat = (REPO_ROOT / "start.bat").read_text(encoding="utf-8")
+        for marker in (
+            "winget",
+            "Git.Git",
+            "Python.Python.3.12",
+            "OpenJS.NodeJS.LTS",
+            "Docker.DockerDesktop",
+            "$DryRun",
+            "$Check",
+            "foundry",
+        ):
+            self.assertIn(marker, ps1, f"install.ps1 missing {marker}")
+        self.assertIn("foundry up", bat)
+        self.assertIn("darkbox_foundry.cli up", bat)
+
+    def test_foundry_up_no_serve_writes_config_initializes_and_prints_demo_login_guide(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="foundry-up-test-") as td:
+            root = pathlib.Path(td)
+            cfg_path = root / "foundry.toml"
+            fake_report = {
+                "ok": True,
+                "version": "0.4.0",
+                "detected_slots": 0,
+                "meets_min_slots": False,
+                "docker_daemon_running": False,
+                "docker_image_built": False,
+                "docker_image": "darkbox-foundry-sandbox:latest",
+                "recommended_backend": "local",
+                "vendors": [
+                    {
+                        "adapter": "codex",
+                        "binary": "codex",
+                        "installed": False,
+                        "default_model": "gpt-6.3-astra",
+                        "focus": "code_and_vision",
+                        "profile_dir": str(root / "profiles" / "codex-main"),
+                        "recommended_profile_dir": str(root / "profiles" / "codex-main"),
+                        "auth_source": "none",
+                        "login_cmd": "codex login",
+                    },
+                    {
+                        "adapter": "claude",
+                        "binary": "claude",
+                        "installed": False,
+                        "default_model": "claude-opus-4-6",
+                        "focus": "architecture_and_code",
+                        "profile_dir": str(root / "profiles" / "claude-main"),
+                        "recommended_profile_dir": str(root / "profiles" / "claude-main"),
+                        "auth_source": "none",
+                        "login_cmd": "claude login",
+                    },
+                ],
+            }
+            import io
+            import contextlib
+
+            buf = io.StringIO()
+            with mock.patch.object(cli, "run_doctor", return_value=fake_report):
+                with contextlib.redirect_stdout(buf):
+                    rc = cli.main(["--config", str(cfg_path), "up", "--no-docker-build", "--no-serve"])
+            self.assertEqual(rc, 0)
+            out = buf.getvalue()
+            self.assertTrue(cfg_path.is_file(), "foundry up must generate foundry.toml when missing")
+            self.assertTrue((root / "workspace" / "BOARD.md").is_file())
+            self.assertTrue((root / "workspace" / "CAPABILITY_MAP.md").is_file())
+            self.assertIn("codex login --device-auth", out)
+
+    def test_foundry_up_triggers_docker_build_when_daemon_ready_and_image_missing(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="foundry-up-docker-") as td:
+            root = pathlib.Path(td)
+            cfg_path = root / "foundry.toml"
+            fake_report = {
+                "ok": True,
+                "version": "0.4.0",
+                "detected_slots": 2,
+                "meets_min_slots": True,
+                "docker_daemon_running": True,
+                "docker_image_built": False,
+                "docker_image": "darkbox-foundry-sandbox:latest",
+                "recommended_backend": "local",
+                "vendors": [
+                    {
+                        "adapter": "codex",
+                        "binary": "codex",
+                        "installed": True,
+                        "default_model": "gpt-6.3-astra",
+                        "focus": "code_and_vision",
+                        "profile_dir": str(root / "profiles" / "codex-main"),
+                        "recommended_profile_dir": str(root / "profiles" / "codex-main"),
+                        "auth_source": "profile",
+                        "login_cmd": "codex login",
+                    },
+                    {
+                        "adapter": "claude",
+                        "binary": "claude",
+                        "installed": True,
+                        "default_model": "claude-opus-4-6",
+                        "focus": "architecture_and_code",
+                        "profile_dir": str(root / "profiles" / "claude-main"),
+                        "recommended_profile_dir": str(root / "profiles" / "claude-main"),
+                        "auth_source": "profile",
+                        "login_cmd": "claude login",
+                    },
+                ],
+            }
+            calls = []
+
+            def fake_subproc_run(cmd, *args, **kwargs):
+                calls.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with mock.patch.object(cli, "run_doctor", return_value=fake_report):
+                with mock.patch.object(cli.subprocess, "run", side_effect=fake_subproc_run):
+                    rc = cli.main(["--config", str(cfg_path), "up", "--no-serve"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(any(c[:2] == ["docker", "build"] for c in calls), f"Expected docker build call, got: {calls}")
+
+    def test_v040_docs_field_notes_security_rows_and_no_brittle_ms_locks(self) -> None:
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        field_notes = (REPO_ROOT / "docs" / "FIELD_NOTES.md").read_text(encoding="utf-8")
+        security = (REPO_ROOT / "docs" / "SECURITY_MODEL.md").read_text(encoding="utf-8")
+
+        self.assertIn("docs/FIELD_NOTES.md", readme)
+        self.assertIn("profile_dirs", readme)
+        self.assertIn("[ssh]", readme)
+        self.assertIn("[copilot]", readme)
+        self.assertIn("install.sh", readme)
+        self.assertIn("install.ps1", readme)
+        self.assertIn("foundry up", readme)
+        self.assertIn("Peer-Flat", readme)
+        self.assertIn("Single-Vendor", readme)
+        self.assertNotIn("27.444s", readme)
+
+        self.assertIn("Peer-Flat", field_notes)
+        self.assertIn("Leader", field_notes)
+        self.assertIn("Single-Vendor", field_notes)
+
+        self.assertIn("Web HUD Control Plane", security)
+        self.assertIn("Operator Co-Pilot", security)
+        self.assertIn("127.0.0.1", security)
+        self.assertIn("read-only", security.lower())
+
+        hygiene = scan_secret_hygiene(REPO_ROOT, check_private_ips=True)
+        self.assertTrue(hygiene["clean"], f"Repo secret/private-IP hygiene failed: {hygiene}")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -94,6 +94,7 @@ def prepare_demo(root: Path) -> dict:
         board.write(BOARD)
     (ws / "pulse.py").write_text(SAMPLE, encoding="utf-8")
     (ws / "test_pulse.py").write_text(SAMPLE_TEST, encoding="utf-8")
+    (ws / "pulse.png").write_bytes(Path(__file__).with_name("pulse.png").read_bytes())
     tools = [
         ToolSpec("Python", check_cmd="python3 -I --version", description="Run the availability tests"),
         ToolSpec("Git", check_cmd="git --version", description="Track workspace changes"),

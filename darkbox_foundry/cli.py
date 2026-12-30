@@ -1,7 +1,12 @@
-"""DarkBox Foundry CLI (`foundry doctor | demo | init | sync-skills | capabilities | run | serve | judge | list-runs | switch-run`)."""
+"""DarkBox Foundry CLI (`foundry up | doctor | demo | init | sync-skills | capabilities | run | serve | judge | list-runs | switch-run`)."""
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
+import sysconfig
+import os
+import subprocess
 import json
 import pathlib
 import shlex
@@ -36,6 +41,7 @@ from .doctor import (
 from .judge import run_hybrid_judge
 from .sandbox import run_foundry_loop
 from .skill_sync import sync_all_profiles
+from .ssh_backend import SSHConfig, parse_ssh_config
 from .web import create_hud_server
 from .workspace import init_workspace, list_runs, switch_run
 
@@ -88,7 +94,8 @@ def _parse_specs(items: List[Dict[str, Any]]) -> List[AgentSpec]:
         AgentSpec(
             id=str(it["id"]),
             adapter=str(it["adapter"]),
-            profile_dir=str(it["profile_dir"]),
+            profile_dir=str(it.get("profile_dir") or ""),
+            profile_dirs=it.get("profile_dirs", []),
             model=str(it.get("model") or ""),
             reasoning_effort=str(it.get("reasoning_effort") or ""),
             binary=str(it.get("binary") or ""),
@@ -137,14 +144,20 @@ def _build_hud_server(
     env_cfg: EnvironmentConfig,
     tools: Sequence[ToolSpec],
     config_dir: pathlib.Path,
+    ssh_cfg: Optional[SSHConfig] = None,
     external_running: Optional[threading.Event] = None,
 ):
     """Use the same environment and tools for standalone and co-hosted HUDs."""
     kwargs: Dict[str, Any] = {
         "host": host,
         "port": port,
+        "copilot": fcfg.get("copilot"),
+        "preview_url": str(fcfg.get("preview_url") or ""),
         "name": str(fcfg.get("name") or "DarkBox Foundry"),
         "backend": str(fcfg.get("backend") or "local"),
+        "judge_backend": fcfg.get("judge_backend", "host"),
+        "verify_cmd": fcfg.get("verify_cmd"),
+        "pass_threshold": int(fcfg.get("pass_threshold", 85)),
         "workspace_dir": paths["workspace_dir"],
         "runs_archive_dir": paths["runs_archive_dir"],
         "arsenal_dir": paths["arsenal_dir"],
@@ -157,11 +170,53 @@ def _build_hud_server(
         "docker_network": str(fcfg.get("docker_network") or "none"),
         "allow_oauth_egress": _cfg_bool(fcfg, "allow_oauth_egress"),
         "arsenal_writable": _cfg_bool(fcfg, "arsenal_writable"),
+        "ssh_config": ssh_cfg,
     }
     return create_hud_server(
         **kwargs, env_config=env_cfg, tools=tools, config_dir=config_dir,
         external_running=external_running,
     )
+
+
+def _up(args: argparse.Namespace) -> int:
+    """Use the same setup commands as manual onboarding and preserve existing settings."""
+    config = pathlib.Path(args.config).expanduser().resolve()
+    report = run_doctor(probe_versions=False)
+    slots = report["detected_slots"]
+    print(f"Doctor found {slots} authenticated CLI slot(s).", flush=True)
+    if not args.no_docker_build and report["docker_daemon_running"] and not report["docker_image_built"]:
+        recipe = _STARTERS / "Dockerfile.sandbox"
+        if not recipe.exists():
+            recipe = pathlib.Path(sysconfig.get_path("data")) / "share" / "darkbox-foundry" / recipe.name
+        # Build from stdin. The recipe has no COPY directives and needs no user files.
+        try:
+            subprocess.run(["docker", "build", "-t", DEFAULT_DOCKER_IMAGE, "-"],
+                           input=recipe.read_bytes(), check=True)
+        except (OSError, subprocess.CalledProcessError):
+            print("Sandbox build failed. Check Docker before using the Docker backend.", file=sys.stderr)
+    if not config.exists():
+        config.parent.mkdir(parents=True, exist_ok=True)
+        with config.open("x", encoding="utf-8") as stream:
+            stream.write(generate_auto_config(report))
+        print(f"Created {config}")
+    prefix = ["--config", str(config)]
+    for command in ("init", "sync-skills", "capabilities"):
+        print(f"Running foundry {command}", flush=True)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            result = main(prefix + [command])
+        if result:
+            print(output.getvalue(), file=sys.stderr)
+            return result
+    launch = "serve" if slots >= 2 else "demo"
+    if launch == "demo":
+        print("Starting the disposable demo. Sign in to two CLI slots, then check foundry.toml and rerun foundry up.")
+        print("Use codex login --device-auth or claude login. Check readiness with foundry doctor.")
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        print(f"Open an SSH tunnel from your workstation: ssh -L {args.port}:127.0.0.1:{args.port} user@host")
+        print("Codex on a server without a browser: codex login --device-auth")
+    if args.no_serve:
+        return 0
+    return main(prefix + [launch, "--host", args.host, "--port", str(args.port)])
 
 
 def main(argv: List[str] | None = None) -> int:
@@ -173,9 +228,16 @@ def main(argv: List[str] | None = None) -> int:
     ap.add_argument("-c", "--config", default="foundry.toml", help="Path to foundry TOML config")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_doc = sub.add_parser("doctor", help="Detect installed vendor CLIs (>= 2 slots), $HOME OAuth sessions & Docker sandbox readiness")
+    p_up = sub.add_parser("up", help="Prepare Foundry and launch the HUD or credential-free demo")
+    p_up.add_argument("--no-docker-build", action="store_true", help="Skip the optional sandbox build")
+    p_up.add_argument("--no-serve", action="store_true", help="Prepare the project and exit")
+    p_up.add_argument("--host", default="127.0.0.1")
+    p_up.add_argument("--port", type=int, default=8787)
+
+    p_doc = sub.add_parser("doctor", help="Detect installed vendor CLIs (>= 2 slots), $HOME OAuth sessions & Docker/SSH sandbox readiness")
     p_doc.add_argument("--write-config", default="", help="Optional path to auto-generate a ready-to-run foundry.toml")
-    p_doc.add_argument("--backend", choices=["local", "docker"], default="", help="Override recommended Zone 1 backend")
+    p_doc.add_argument("--backend", choices=["local", "docker", "ssh"], default="", help="Override recommended Zone 1 backend")
+    p_doc.add_argument("--judge-backend", choices=["host", "docker"], default="host", help="Zone 2 Judge backend for generated config/checks")
     p_doc.add_argument("--docker-image", default=DEFAULT_DOCKER_IMAGE, help="Zone 1 Docker image tag to check locally")
     p_doc.add_argument("--seed-profiles", action="store_true", help="Copy vendor OAuth dirs from $HOME into ~/.darkbox-profiles/ (never ~/.ssh or ~/.aws)")
 
@@ -196,7 +258,7 @@ def main(argv: List[str] | None = None) -> int:
     p_run = sub.add_parser("run", help="Run the Dual-Zone multi-vendor build + judge loop (supports --serve <PORT> one-terminal HUD)")
     p_run.add_argument("--mission-file", default="", help="Optional markdown mission brief (omit for blank zero-scripting mode)")
     p_run.add_argument("--verify-cmd", default="", help="Optional Layer-1 verification command (e.g. 'pytest -q')")
-    p_run.add_argument("--backend", choices=["local", "docker"], default="", help="Zone 1 isolation backend (overrides foundry.toml)")
+    p_run.add_argument("--backend", choices=["local", "docker", "ssh"], default="", help="Zone 1 isolation backend (overrides foundry.toml)")
     p_run.add_argument("--new-run", action="store_true")
     p_run.add_argument("--archive-label", default="prev_run")
     p_run.add_argument("--title", default="DarkBox Foundry Run")
@@ -221,6 +283,8 @@ def main(argv: List[str] | None = None) -> int:
     p_judge = sub.add_parser("judge", help="Run Zone 2 Hybrid 2-Layer Judge (Layer 1 deterministic + Layer 2 AI Council)")
     p_judge.add_argument("--mode", choices=["fast", "council"], default="council")
     p_judge.add_argument("--verify-cmd", default="")
+    for subparser in (p_run, p_judge, p_serve):
+        subparser.add_argument("--judge-backend", choices=["host", "docker"])
 
     sub.add_parser("list-runs", help="List active workspace, archived runs, and Shared Arsenal artifacts")
 
@@ -229,6 +293,9 @@ def main(argv: List[str] | None = None) -> int:
     p_sw.add_argument("--save-current-as", default="paused_run")
 
     args = ap.parse_args(argv)
+    if args.cmd == "up":
+        return _up(args)
+
     if args.cmd == "demo":
         from .demo import serve_demo
         return serve_demo(args.host, args.port)
@@ -237,12 +304,27 @@ def main(argv: List[str] | None = None) -> int:
         seeded: Optional[Dict[str, Any]] = None
         if args.seed_profiles:
             seeded = seed_profiles_from_home()
-        rep = run_doctor(docker_image=args.docker_image)
+        doc_ssh_cfg: Optional[SSHConfig] = None
+        cfg_cand = pathlib.Path(args.config).resolve()
+        if cfg_cand.is_file():
+            try:
+                doc_ssh_cfg = parse_ssh_config(load_config(cfg_cand))
+            except Exception:
+                doc_ssh_cfg = None
+        rep = run_doctor(
+            docker_image=args.docker_image,
+            judge_backend=args.judge_backend,
+            ssh_config=doc_ssh_cfg,
+            probe_ssh=bool(doc_ssh_cfg is not None and args.backend == "ssh"),
+        )
         if seeded is not None:
             rep["seeded_profiles"] = seeded
         if args.write_config:
             out_cfg = pathlib.Path(args.write_config).expanduser().resolve()
-            out_cfg.write_text(generate_auto_config(rep, backend=args.backend or None), encoding="utf-8")
+            out_cfg.write_text(
+                generate_auto_config(rep, backend=args.backend or None, judge_backend=args.judge_backend),
+                encoding="utf-8",
+            )
             rep["wrote_config"] = str(out_cfg)
         print(json.dumps(rep, indent=2, ensure_ascii=False))
         return 0
@@ -269,11 +351,21 @@ def main(argv: List[str] | None = None) -> int:
     extra_packs = list(getattr(args, "pack", None) or [])
     cfg = load_config(cfg_path, extra_packs=extra_packs)
     paths = _resolve_paths(cfg, cfg_path.parent)
-    fcfg = cfg.get("foundry") or {}
+    fcfg = dict(cfg.get("foundry") or {})
+    fcfg["copilot"] = cfg.get("copilot")
+    judge_backend = getattr(args, "judge_backend", None) or fcfg.get("judge_backend", "host")
+    fcfg["judge_backend"] = judge_backend
+    vcmd = getattr(args, "verify_cmd", "") or fcfg.get("verify_cmd")
+    if isinstance(vcmd, str):
+        vcmd = shlex.split(vcmd) or None
+    if vcmd is not None and (not isinstance(vcmd, list) or not all(isinstance(s, str) for s in vcmd)):
+        raise ValueError("verify_cmd must be a string or array of strings")
+    fcfg["verify_cmd"] = vcmd
     builders = _parse_specs(cfg.get("builders") or [])
     judges = _parse_specs(cfg.get("judges") or [])
     env_cfg = parse_environment_config(cfg)
     tools = parse_tool_specs(cfg)
+    ssh_cfg = parse_ssh_config(cfg)
 
     if args.cmd == "serve":
         srv = _build_hud_server(
@@ -286,6 +378,7 @@ def main(argv: List[str] | None = None) -> int:
             env_cfg=env_cfg,
             tools=tools,
             config_dir=cfg_path.parent,
+            ssh_cfg=ssh_cfg,
         )
         print(f"DarkBox Foundry Live HUD listening on http://{args.host}:{srv.server_port}", flush=True)
         try:
@@ -321,7 +414,7 @@ def main(argv: List[str] | None = None) -> int:
             skill_roots=[paths["skills_dir"], paths["arsenal_dir"] / "skills"],
             extra_skill_dirs=env_cfg.extra_skill_dirs,
             base_dir=cfg_path.parent,
-            portable=fcfg.get("backend") == "docker",
+            portable=fcfg.get("backend", "local") != "local" or judge_backend == "docker",
         )
     elif args.cmd == "capabilities":
         caps = discover_capabilities(
@@ -335,8 +428,7 @@ def main(argv: List[str] | None = None) -> int:
             caps["written_to"] = str(cap_path)
         res = {"ok": True, "capabilities": caps}
     elif args.cmd == "judge":
-        vcmd = shlex.split(args.verify_cmd) if args.verify_cmd.strip() else None
-        builder_profiles = [pathlib.Path(b.profile_dir).expanduser() for b in builders if b.profile_dir]
+        builder_profiles = [pathlib.Path(p).expanduser() for b in builders for p in b.profile_dirs]
         res = run_hybrid_judge(
             paths["workspace_dir"],
             paths["ops_room_dir"],
@@ -344,6 +436,9 @@ def main(argv: List[str] | None = None) -> int:
             verify_cmd=vcmd,
             pass_threshold=int(fcfg.get("pass_threshold", 85)),
             mode=args.mode,
+            backend=fcfg.get("backend", "local"), judge_backend=judge_backend,
+            docker_image=fcfg.get("docker_image", DEFAULT_DOCKER_IMAGE),
+            docker_network=fcfg.get("docker_network", "none"),
             arsenal_dir=paths["arsenal_dir"],
             profile_dirs=builder_profiles,
         )
@@ -357,7 +452,7 @@ def main(argv: List[str] | None = None) -> int:
             save_current_as=args.save_current_as,
         )
     elif args.cmd == "run":
-        slot_check = validate_cli_slots(builders, judges)
+        slot_check = validate_cli_slots(builders, judges, judge_backend=judge_backend)
         if not slot_check["ok"] and not args.allow_single_slot:
             err_payload = {
                 "ok": False,
@@ -369,7 +464,6 @@ def main(argv: List[str] | None = None) -> int:
             return 2
 
         mission_text = pathlib.Path(args.mission_file).read_text(encoding="utf-8") if args.mission_file else ""
-        vcmd = shlex.split(args.verify_cmd) if args.verify_cmd.strip() else None
 
         hud_srv = None
         hud_thread: Optional[threading.Thread] = None
@@ -387,6 +481,7 @@ def main(argv: List[str] | None = None) -> int:
                 env_cfg=env_cfg,
                 tools=tools,
                 config_dir=cfg_path.parent,
+                ssh_cfg=ssh_cfg,
                 external_running=run_active,
             )
             hud_url = f"http://{args.serve_host}:{hud_srv.server_port}"
@@ -418,6 +513,7 @@ def main(argv: List[str] | None = None) -> int:
                 consensus_quorum=int(fcfg.get("consensus_quorum", 2)),
                 pass_threshold=int(fcfg.get("pass_threshold", 85)),
                 round_timeout_sec=int(fcfg.get("round_timeout_sec", 900)),
+                judge_backend=judge_backend,
                 backend=args.backend or str(fcfg.get("backend") or "local"),
                 docker_image=str(fcfg.get("docker_image") or DEFAULT_DOCKER_IMAGE),
                 docker_network=args.docker_network or str(fcfg.get("docker_network") or "none"),
@@ -426,6 +522,7 @@ def main(argv: List[str] | None = None) -> int:
                 env_config=env_cfg,
                 tools=tools,
                 config_dir=cfg_path.parent,
+                ssh_config=ssh_cfg,
             )
             if hud_url:
                 res["hud_url"] = hud_url

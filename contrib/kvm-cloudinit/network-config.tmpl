@@ -1,0 +1,25 @@
+# DarkBox Foundry — Cloud-Init Network Config v2 Template
+# Uses RFC 5737 documentation placeholders ONLY (zero RFC 1918 / CGNAT IPs).
+# Placeholders replaced by create_kvm_vm.sh:
+#   __VM_IFACE__    Guest NIC match pattern (default: en*)
+#   __VM_IP_CIDR__  Static IPv4 CIDR (example: 198.51.100.20/24)
+#   __VM_GATEWAY__  Default IPv4 gateway (example: 198.51.100.1)
+#   __VM_DNS_1__    Primary resolver (example: 9.9.9.9)
+#   __VM_DNS_2__    Secondary resolver (example: 1.1.1.1)
+
+version: 2
+ethernets:
+  foundry_nic:
+    match:
+      name: "__VM_IFACE__"
+    dhcp4: false
+    dhcp6: false
+    addresses:
+      - "__VM_IP_CIDR__"
+    routes:
+      - to: default
+        via: "__VM_GATEWAY__"
+    nameservers:
+      addresses:
+        - "__VM_DNS_1__"
+        - "__VM_DNS_2__"

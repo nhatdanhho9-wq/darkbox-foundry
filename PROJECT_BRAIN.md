@@ -1,14 +1,23 @@
-# DarkBox Foundry 0.3.0
+# DarkBox Foundry 0.4.0
 
 ## Current release
 
-The Python 3.11+ package uses the standard library at runtime. The CLI accepts TOML configuration, requires two builder slots by default, and supports local or Docker execution. The four packs under `packs/` add environments and tool probes. The board, workspace, archive, Arsenal and independent verdicts are separate directories.
+The Python 3.11+ package uses the standard library at runtime. The CLI accepts TOML configuration, requires two builder slots by default, and supports local, Docker and SSH execution. The four packs under `packs/` add environments and tool probes. The board, workspace, archive, Arsenal and independent verdicts are separate directories.
 
-The zero-credential demo runs in a disposable directory. Start it with `python3 -m darkbox_foundry.cli demo` and open http://127.0.0.1:8080/. The HUD polls every five seconds and caches host tool checks for 15 seconds. Demo scores illustrate a three-vendor review. Demo actions never start an AI CLI. The regular `run --serve 8787` HUD shares the foreground run's lifetime.
+The zero-credential demo runs in a disposable directory. Start it with `python3 -m darkbox_foundry.cli demo` and open http://127.0.0.1:8080/. The HUD polls every two seconds and caches host tool checks for 15 seconds. Demo scores illustrate a three-vendor review. Demo actions never start an AI CLI. The regular `run --serve 8787` HUD shares the foreground run's lifetime.
 
 The board previews three complete messages on small screens and four on desktop. The history control is in normal flow under those messages, and expanding it shows the rest without covering them. Chromium on the published demo measured a 22 px gap at 1440×900 and a 26 px gap at 390×844, overlap 0, and horizontal overflow 0. Both viewports label declared tools `2/2 online`. The standalone HUD validates the same two-slot minimum before starting a run or archiving a project with a goal.
 
 Wheel installs include all four packs, the example rules and the verification skill. Files beside the project configuration take precedence over these bundled defaults.
+
+## Changes in 0.4.0
+
+The installers and launchers call `foundry up`. The HUD reads atomic `live_status.json` snapshots and supports HTTP previews, a bundled Pulse screenshot and board plans from the advisor. The advisor uses a disposable Docker directory, with a deterministic zero-credential demo. Chromium opened the preview and sent an advisor plan through the DOM at both viewport sizes. Loopback OpenSSH ran a key-authenticated command and tar round trip. Native Windows/macOS installation, live vendor advice and independent Council review remain unverified.
+
+Linux and Docker returned 116/116 tests OK (~35s, 0 skipped). See docs/VERIFICATION_EVIDENCE.md. SSH transfers ordinary files via tar. Remote workspace deletion, remote profile provisioning and guest storage cleanup remain operator responsibilities. SSH transport was tested locally. KVM provisioning was dry-run only.
+
+Docker verification runs in a separate offline container. Docker Judges mount the project, Arsenal and their own profile read-only. The host option still rejects OpenCode. Builders and reviewers support ordered profile pools with in-process cooldowns. The HUD forwards the configured verification command and reports slot changes.
+The browser fixture runs two Python builders and a reviewer from Send & Run. The first builder retries after a deterministic quota error. A vendor Council review and public release remain outstanding.
 
 ## Operational decisions
 
@@ -23,7 +32,7 @@ Wheel installs include all four packs, the example rules and the verification sk
 
 Run `python3 -m py_compile darkbox_foundry/*.py tests/*.py` and `python3 -m unittest discover -s tests -v` from the checkout. The release was exercised on Python 3.12 with Chromium at 1440×900 and 390×844. Check the selected vendor CLIs inside the sandbox and validate the chosen accounts before starting a production mission. See AI_BOOTSTRAP_PLAYBOOK.md. No public deployment or submission is recorded.
 
-The installed wheel reported version 0.3.0. In a network-disabled sandbox, the default Docker image reported UID 10001, Codex CLI 0.180.0 and Claude Code 2.1.358. The browser checks covered both requested viewport sizes and a separate Docker client reached the demo on port 8080.
+The previous installed wheel reported version 0.3.0. In a network-disabled sandbox, the default Docker image reported UID 10001, Codex CLI 0.180.0 and Claude Code 2.1.358. The browser checks covered both requested viewport sizes and a separate Docker client reached the demo on port 8080.
 
 
 ### Browser and gate checks

@@ -1,11 +1,12 @@
-# DarkBox Foundry v0.3.0 — Example Multi-CLI Configuration
+# DarkBox Foundry v0.4.0 — Example Multi-CLI Configuration
 # Bring Your Own OAuth Subscriptions (Codex, Grok, Claude Code, Antigravity, OpenCode, or Custom CLI).
 # Core Principle: Configure >= 2 CLI slots for real Dual-Zone peer collaboration + independent judging.
 # Zero API keys required when using flat-rate CLI OAuth profiles.
 
 [foundry]
 name = "my-darkbox-foundry"
-backend = "docker"  # "docker" (real Zone 1 isolation via Dockerfile.sandbox) or "local"
+backend = "docker"  # "docker" (real Zone 1 isolation via Dockerfile.sandbox), "local", or "ssh" (remote VM/VPS)
+judge_backend = "docker"  # "docker" (read-only /workspace:ro Judge enclave) or "host"
 docker_image = "darkbox-foundry-sandbox:latest"
 docker_network = "none"  # no egress by default; set "bridge" with allow_oauth_egress = true for cloud CLIs
 allow_oauth_egress = false  # fail-closed default omits /profile entirely; true mounts /profile:ro
@@ -21,6 +22,18 @@ stagnation_limit = 2
 consensus_quorum = 2
 round_timeout_sec = 900
 pass_threshold = 85
+# Optional live app preview link for the HUD header ("Open Live App" button).
+# Also auto-read from workspace/PREVIEW_URL.txt or detected from live HTTP [environment].extra_ports.
+# preview_url = "http://127.0.0.1:3000/"
+
+# Optional Realtime Operator Co-Pilot (1 chosen read-only Chief-of-Staff CLI inside the Live Web HUD)
+# Requires a Docker image containing the CLI and a readable isolated profile.
+# Supported adapters: "agy", "claude", "codex", or "grok". Never mutates /workspace directly.
+# [copilot]
+# adapter = "codex"
+# profile_dirs = ["~/.darkbox-profiles/codex-copilot", "~/.darkbox-profiles/codex-slot-2"]
+# model = "gpt-6.3-astra"
+# reasoning_effort = "high"
 
 # Layer 3 Pluggable Environment (see ready-to-use packs in ./packs/)
 # Customize GPU passthrough, read-only data mounts, exposed ports, host aliases, env vars, and extra skill directories.
@@ -31,6 +44,17 @@ extra_ports = []   # e.g. ["3000:3000", "8080:8080"]
 extra_hosts = ["host.docker.internal:host-gateway"]
 extra_env = { PYTHONUNBUFFERED = "1" }
 extra_skill_dirs = []  # e.g. ["./custom-skills"] — auto-synced by `foundry sync-skills`
+
+# Optional Remote VM/VPS Backend (uncomment when using `backend = "ssh"` with KVM, Proxmox, Hyper-V, or a VPS)
+# Replace the RFC 5737 documentation placeholder `198.51.100.20` with your VM IP or DNS hostname.
+# [ssh]
+# host = "198.51.100.20"
+# user = "foundry"
+# port = 22
+# key_path = "~/.ssh/darkbox_foundry_ed25519"
+# remote_workspace = "/workspace"
+# remote_arsenal = "/opt/evo-arsenal"
+# strict_host_key_checking = "accept-new"
 
 # Declarative Custom Tools & Services (probed into /workspace/CAPABILITY_MAP.md + Live Web HUD)
 [[tools]]
@@ -53,7 +77,11 @@ description = "Headless browser automation for real-DOM checks and desktop/mobil
 [[builders]]
 id = "Agent-Codex"
 adapter = "codex"
-profile_dir = "~/.darkbox-profiles/codex-main"
+# Ordered failover pool: on 429/credit/5-hour quota limits, immediately fails over to the next healthy slot
+profile_dirs = [
+  "~/.darkbox-profiles/codex-main",
+  "~/.darkbox-profiles/codex-slot-2",
+]
 model = "gpt-6.3-astra"
 reasoning_effort = "high"
 
@@ -81,7 +109,7 @@ model = "gemini-4-neon-xhigh"
 [[judges]]
 id = "Judge-Codex"
 adapter = "codex"
-profile_dir = "~/.darkbox-profiles/codex-main"
+profile_dir = "~/.darkbox-profiles/codex-judge"
 model = "gpt-6.3-astra"
 reasoning_effort = "high"
 focus = "code_and_vision"
@@ -89,13 +117,13 @@ focus = "code_and_vision"
 [[judges]]
 id = "Judge-Grok"
 adapter = "grok"
-profile_dir = "~/.darkbox-profiles/grok-main"
+profile_dir = "~/.darkbox-profiles/grok-judge"
 model = "grok-4.7"
 focus = "redteam_and_benchmarks"
 
 [[judges]]
 id = "Judge-Claude"
 adapter = "claude"
-profile_dir = "~/.darkbox-profiles/claude-main"
+profile_dir = "~/.darkbox-profiles/claude-judge"
 model = "claude-opus-4-6"
 focus = "product_and_comms"

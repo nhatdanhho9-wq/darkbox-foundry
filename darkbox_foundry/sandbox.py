@@ -15,7 +15,8 @@ import pathlib
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
-from .adapters import AgentSpec, ExecResult, run_agent_local
+from .live import tracked
+from .adapters import AgentSpec, ExecResult, run_agent_local, run_with_failover
 from .capabilities import (
     EnvironmentConfig,
     ToolSpec,
@@ -25,8 +26,10 @@ from .capabilities import (
     render_capability_prompt_summary,
     write_capability_map,
 )
-from .judge import run_hybrid_judge
+from .judge import _snapshot_workspace, run_hybrid_judge
+from .remote_workspace import download_round, upload_round
 from .skill_sync import sync_all_profiles
+from .ssh_backend import SSHConfig, parse_ssh_config
 from .workspace import init_workspace, inject_board_note, merge_inbox_and_commit
 
 
@@ -66,6 +69,7 @@ def build_peer_prompt(
     )
 
 
+@tracked
 def run_foundry_loop(
     *,
     workspace_dir: pathlib.Path,
@@ -88,6 +92,7 @@ def run_foundry_loop(
     round_timeout_sec: int = 900,
     stagger_sec: float = 2.0,
     backend: str = "local",
+    judge_backend: str = "host",
     docker_image: str = "darkbox-foundry-sandbox:latest",
     docker_network: str = "none",
     allow_oauth_egress: bool = False,
@@ -95,10 +100,15 @@ def run_foundry_loop(
     env_config: Optional[Union[EnvironmentConfig, Dict[str, Any]]] = None,
     tools: Sequence[Union[ToolSpec, Dict[str, Any]]] = (),
     config_dir: Optional[pathlib.Path] = None,
+    ssh_config: Optional[Union[SSHConfig, Dict[str, Any]]] = None,
     probe_capabilities: bool = True,
+    pipeline=None,
     executor: Callable[..., ExecResult] = run_agent_local,
 ) -> Dict[str, Any]:
     """Execute the full Dual-Zone build + judge loop and return structured run telemetry."""
+    eff_ssh_cfg = parse_ssh_config(ssh_config, require_host=(backend == "ssh")) if (ssh_config is not None or backend == "ssh") else None
+    if backend == "ssh" and (eff_ssh_cfg is None or not eff_ssh_cfg.host):
+        raise ValueError("backend='ssh' requires a valid [ssh] configuration (host, user)")
     init_res = init_workspace(
         workspace_dir,
         runs_archive_dir,
@@ -112,13 +122,14 @@ def run_foundry_loop(
     eff_env_cfg = parse_environment_config(env_config)
     tool_specs = parse_tool_specs(tools)
     skill_roots = [p for p in (skills_dir, arsenal_dir / "skills") if p is not None]
+    local_sync_targets = list(judges) if backend == "ssh" else [*builders, *judges]
     sync_all_profiles(
-        [*builders, *judges],
+        local_sync_targets,
         rules_file=rules_file,
         skill_roots=skill_roots,
         extra_skill_dirs=eff_env_cfg.extra_skill_dirs,
         base_dir=config_dir,
-        portable=backend == "docker",
+        portable=backend != "local" or judge_backend == "docker",
     )
 
     cap_data = discover_capabilities(
@@ -140,8 +151,15 @@ def run_foundry_loop(
         if (ops_room_dir / "PAUSE_FOUNDRY").exists():
             stop_reason = f"PAUSED_BY_OPERATOR(round={rnd})"
             break
+        pipeline.phase("BUILD_TEAM", round=rnd, builders=[], judges=[])
         board_text = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore")
         board_tail = board_text[-9000:]
+
+        remote = backend == "ssh" and executor is run_agent_local
+        round_cfg = eff_ssh_cfg
+        if remote:
+            baseline = _snapshot_workspace(workspace_dir)
+            round_cfg = upload_round(eff_ssh_cfg, workspace_dir)
 
         def _invoke(idx: int, spec: AgentSpec) -> Dict[str, Any]:
             if stagger_sec > 0 and idx > 0:
@@ -149,7 +167,7 @@ def run_foundry_loop(
             prompt = build_peer_prompt(
                 spec.id, rnd, len(builders), board_tail,
                 mission_text=mission_text,
-                arsenal_dir=arsenal_dir,
+                arsenal_dir=round_cfg.remote_arsenal if remote else arsenal_dir,
                 timeout_sec=round_timeout_sec,
                 capability_summary=cap_summary,
             )
@@ -163,12 +181,15 @@ def run_foundry_loop(
                     "arsenal_writable": arsenal_writable,
                     "env_config": eff_env_cfg,
                     "config_dir": config_dir,
+                    "ssh_config": round_cfg,
                 })
-            res = executor(spec, prompt, workspace_dir, **exec_kwargs)
+            res = run_with_failover(executor, spec, prompt, workspace_dir,
+                                    on_slot=lambda s: pipeline.agent(s, "builders"), **exec_kwargs)
+            pipeline.agent(spec, "builders", "done" if res.ok else "failed")
             inbox_path = workspace_dir / "inbox" / f"r{rnd:03d}_{spec.id.lower()}.md"
             if res.ok and res.stdout.strip() and not inbox_path.is_file():
                 inbox_path.write_text(res.stdout.strip()[-2400:] + "\n", encoding="utf-8")
-            return {"agent": spec.id, "adapter": spec.adapter, "ok": res.ok, "rc": res.rc, "elapsed_sec": res.elapsed_sec, "rate_limited": res.rate_limited}
+            return {**spec.slots(), "agent": spec.id, "adapter": spec.adapter, "ok": res.ok, "rc": res.rc, "elapsed_sec": res.elapsed_sec, "rate_limited": res.rate_limited}
 
         turn_results: List[Dict[str, Any]] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(builders))) as ex:
@@ -176,15 +197,18 @@ def run_foundry_loop(
             for fut in concurrent.futures.as_completed(futs):
                 turn_results.append(fut.result())
 
+        pipeline.phase("MERGE_SYNC")
+        if remote:
+            download_round(round_cfg, workspace_dir, baseline)
         merge_res = merge_inbox_and_commit(workspace_dir, rnd)
         # Re-sync any newly created Arsenal skills across all vendors immediately
         sync_all_profiles(
-            [*builders, *judges],
+            local_sync_targets,
             rules_file=rules_file,
             skill_roots=skill_roots,
             extra_skill_dirs=eff_env_cfg.extra_skill_dirs,
             base_dir=config_dir,
-            portable=backend == "docker",
+            portable=backend != "local" or judge_backend == "docker",
         )
 
         votes = merge_res["complete_votes"]
@@ -194,7 +218,7 @@ def run_foundry_loop(
         reached_stagnation = stagnation_limit > 0 and rnd >= 2 and stagnant >= stagnation_limit
         final_review = backend == "demo" or len(votes) >= consensus_quorum or rnd >= max_rounds or reached_stagnation
         jmode = "council" if final_review else "fast"
-        builder_profiles = [pathlib.Path(b.profile_dir).expanduser() for b in builders if b.profile_dir]
+        builder_profiles = [pathlib.Path(p).expanduser() for b in builders for p in b.profile_dirs]
         judge_res = run_hybrid_judge(
             workspace_dir,
             ops_room_dir,
@@ -205,8 +229,9 @@ def run_foundry_loop(
             arsenal_dir=arsenal_dir,
             profile_dirs=builder_profiles,
             executor=executor,
-            builder_results=turn_results,
+            builder_results=turn_results, pipeline=pipeline,
             demo=backend == "demo",
+            backend=backend, judge_backend=judge_backend, docker_image=docker_image, docker_network=docker_network,
         )
         verdict_msg = (
             f"PASS={judge_res['final_pass']} | Score={judge_res['final_score']}/100 | mode={jmode}\n"

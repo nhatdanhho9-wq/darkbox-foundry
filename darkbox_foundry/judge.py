@@ -26,10 +26,12 @@ import shutil
 import subprocess
 import time
 import urllib.parse
+import uuid
 import zipfile
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec, ExecResult, run_agent_local
+from .live import tracked
+from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec, ExecResult, run_agent_local, run_with_failover
 
 SECRET_PATTERNS = (
     ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
@@ -381,6 +383,9 @@ def run_layer1_checks(
     check_private_ips: bool = True,
     arsenal_dir: Optional[pathlib.Path] = None,
     profile_dirs: Sequence[pathlib.Path] = (),
+    backend: str = "local",
+    judge_backend: str = "host",
+    docker_image: str = "darkbox-foundry-sandbox:latest",
 ) -> Dict[str, Any]:
     """Run deterministic 0-token checks: secret/LAN-IP/profile-staging hygiene (workspace + arsenal) + verify_cmd."""
     profile_raw_secrets: List[str] = (
@@ -406,10 +411,23 @@ def run_layer1_checks(
     verify_tail = "not configured"
     evidence = {"status": "not_configured", "exit_code": None, "stdout": "", "stderr": ""}
 
+    if backend not in ("local", "docker", "ssh", "demo") or judge_backend not in ("host", "docker"):
+        raise ValueError("Invalid backend")
     if verify_cmd:
+        command = list(verify_cmd)
+        container = ""
+        if backend not in ("local", "demo") or judge_backend != "host":
+            if not docker_image or docker_image.startswith("-"):
+                raise ValueError("Invalid Docker image")
+            container = "foundry-verify-" + uuid.uuid4().hex
+            command = ["docker", "run", "--rm", "--init", "--name", container,
+                       "--network", "none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                       "--user", "10001:10001", "-v", f"{workspace_dir.resolve()}:/workspace:ro",
+                       "-w", "/workspace", "-e", "PYTHONDONTWRITEBYTECODE=1", docker_image, *command]
+        evidence["backend"] = "docker" if container else "host"
         try:
             proc = subprocess.run(
-                list(verify_cmd),
+                command,
                 cwd=str(workspace_dir),
                 capture_output=True,
                 text=True, errors="replace",
@@ -427,6 +445,8 @@ def run_layer1_checks(
             verify_tail = (evidence["stdout"] + "\n" + evidence["stderr"]).strip()[-400:]
         except subprocess.TimeoutExpired:
             verify_ok = False
+            if container:
+                subprocess.run(["docker", "rm", "-f", container], capture_output=True, timeout=10)
             verify_tail = f"timeout>{timeout_sec}s"
             evidence.update(status="timeout", stderr=verify_tail)
         except OSError as exc:
@@ -519,6 +539,7 @@ def _snapshot_workspace(workspace_dir: pathlib.Path) -> Dict[str, Tuple[int, str
     return snap
 
 
+@tracked
 def run_hybrid_judge(
     workspace_dir: pathlib.Path,
     ops_room_dir: pathlib.Path,
@@ -529,9 +550,14 @@ def run_hybrid_judge(
     mode: str = "council",
     arsenal_dir: Optional[pathlib.Path] = None,
     profile_dirs: Sequence[pathlib.Path] = (),
+    pipeline=None,
     executor: Callable[..., ExecResult] = run_agent_local,
     builder_results: Optional[Sequence[Dict[str, Any]]] = None,
     demo: bool = False,
+    backend: str = "local",
+    judge_backend: str = "host",
+    docker_image: str = "darkbox-foundry-sandbox:latest",
+    docker_network: str = "none",
 ) -> Dict[str, Any]:
     """Run Layer 1 deterministic checks followed by Layer 2 independent AI Judges."""
     t0 = time.time()
@@ -552,7 +578,9 @@ def run_hybrid_judge(
         pending.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
         pending.replace(dest)
 
-    l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd, arsenal_dir=arsenal_dir, profile_dirs=profile_dirs)
+    pipeline.phase("LAYER1_GATE")
+    l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd, arsenal_dir=arsenal_dir, profile_dirs=profile_dirs,
+                           backend=backend, judge_backend=judge_backend, docker_image=docker_image)
     if builder_results is not None:
         l1["builders"] = sorted(builder_results, key=lambda r: r["agent"])
         successful = {r["agent"] for r in builder_results if r["ok"] and r["rc"] == 0}
@@ -575,6 +603,7 @@ def run_hybrid_judge(
         persist(skipped)
         return skipped
 
+    pipeline.phase("ZONE2_COUNCIL")
     selected = list(judges[:1]) if mode == "fast" else list(judges)
     board_tail = ""
     if (workspace_dir / "BOARD.md").is_file():
@@ -603,7 +632,9 @@ def run_hybrid_judge(
 
     def _run_one(spec: AgentSpec) -> Dict[str, Any]:
         adapter_low = spec.adapter.strip().lower()
-        if adapter_low in UNSAFE_ZONE2_ADAPTERS:
+        enclave = judge_backend == "docker"
+        if not enclave and adapter_low in UNSAFE_ZONE2_ADAPTERS:
+            pipeline.agent(spec, "judges", "blocked")
             msg = f"UNSAFE_ZONE2_JUDGE_ADAPTER:{adapter_low} has no verified native read-only CLI flag"
             return {
                 "judge": spec.id,
@@ -629,7 +660,7 @@ def run_hybrid_judge(
         )
         prompt = (
             f"You are an INDEPENDENT ZONE-2 JUDGE (`{spec.id}`, focus: `{focus}`).\n"
-            f"Inspect the workspace read-only (`{workspace_dir}`). Read files directly using read-only file-reading tools; "
+            f"Inspect the workspace read-only (`{'/workspace' if enclave else workspace_dir}`). Read files directly using read-only file-reading tools; "
             f"do NOT run shell commands or modify any workspace files. Do not inflate scores; flag real blockers.\n\n"
             f"LAYER 1 RESULT: {json.dumps(summary, ensure_ascii=False)}\n\n"
             f"{files_section}"
@@ -637,15 +668,24 @@ def run_hybrid_judge(
             f"RECENT BOARD.MD:\n{board_tail}\n\n{schema_hint}"
         )
         imgs = shots if spec.adapter.lower() == "codex" else []
-        res = executor(spec, prompt, ops_room_dir, read_only=True, images=imgs, arsenal_dir=arsenal_dir, timeout_sec=240)
+        extra = {}
+        if enclave:
+            imgs = ["/workspace/" + pathlib.Path(i).relative_to(workspace_dir).as_posix() for i in imgs]
+            if executor is run_agent_local:
+                extra.update(judge_backend="docker", docker_image=docker_image, docker_network=docker_network)
+        res = run_with_failover(executor, spec, prompt, workspace_dir if enclave else ops_room_dir,
+                                on_slot=lambda s: pipeline.agent(s, "judges", vision=bool(imgs)),
+                                read_only=True, images=imgs, arsenal_dir=arsenal_dir, timeout_sec=240, **extra)
         verdict = parse_judge_json(res.stdout)
         parsed_ok = "UNPARSEABLE_JUDGE_JSON" not in verdict.get("blockers", [])
+        pipeline.agent(spec, "judges", "done" if res.ok and parsed_ok else "failed", bool(imgs))
         return {
             "judge": spec.id,
             "adapter": spec.adapter,
             "model": spec.model,
             "ok": bool(res.ok and parsed_ok),
             "rc": res.rc,
+            **spec.slots(),
             "elapsed_sec": res.elapsed_sec,
             "verdict": verdict,
         }

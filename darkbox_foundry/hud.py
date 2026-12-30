@@ -15,7 +15,7 @@ HUD_HTML = r"""<!doctype html>
 }
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.52 "Inter","Segoe UI",Arial,sans-serif;overflow-wrap:anywhere}
-button,select,textarea,input{font:inherit;color:inherit;border:1px solid #393e50;border-radius:8px;background:#202430;padding:0 13px;min-height:38px}
+button,select,textarea,input{font:inherit;color:inherit;border:1px solid #818ba8;border-radius:8px;background:#202430;padding:0 13px;min-height:38px}
 button,select{cursor:pointer;font-weight:600;font-size:13px}
 button{display:inline-flex;align-items:center;justify-content:center;gap:7px}
 button:hover,select:hover{background:#2a2e40}
@@ -39,6 +39,7 @@ header .wrap{min-height:66px}
 .brand{font-size:18px;letter-spacing:-.45px;font-weight:700;gap:11px}
 #backendPill{color:var(--muted);font-weight:500;letter-spacing:0;font-size:13px;padding-left:13px;border-left:1px solid #494d5e}
 .status{color:var(--mint);font-size:13px;font-weight:600}
+#statusPill:not(.warn):not(.bad){color:#22C55E}
 .status:before{content:"";display:inline-block;width:7px;height:7px;background:currentColor;border-radius:50%;vertical-align:2px;margin-right:7px}
 .warn{color:var(--gold)}
 .good{color:var(--mint)}
@@ -54,7 +55,7 @@ section,dialog{background:var(--panel);border:1px solid var(--line);border-radiu
 .head{padding:16px 20px;border-bottom:1px solid var(--line);min-height:58px}
 .pad{padding:18px 20px}
 .ghost{background:transparent;border-color:transparent;color:var(--muted);min-height:30px;padding:0 4px}
-.compose{margin:18px 20px 0;background:var(--sink);border:1px solid #3d4256;border-radius:10px;padding:12px}
+.compose{margin:18px 20px 0;background:var(--sink);border:1px solid #818ba8;border-radius:10px;padding:12px}
 textarea,input{background:var(--sink);display:block;width:100%}
 textarea{resize:vertical;min-height:62px;padding:8px}
 textarea::placeholder,input::placeholder{color:#979db2}
@@ -63,8 +64,8 @@ textarea::placeholder,input::placeholder{color:#979db2}
 #boardPane{padding-top:10px;padding-bottom:14px;overflow:visible}
 .msg:last-child{margin-bottom:8px}
 .board-foot{padding:0 20px 16px}
-#historyBtn{display:flex;width:100%;min-height:38px;border:1px solid #393e50;border-radius:8px;color:#d6ccff;background:#1b1f2d;font-size:13px;font-weight:600}
-#historyBtn:hover{background:#252a3c;border-color:#5b538a}
+#historyBtn{display:flex;width:100%;min-height:38px;border:1px solid #818ba8;border-radius:8px;color:#d6ccff;background:#1b1f2d;font-size:13px;font-weight:600}
+#historyBtn:hover{background:#252a3c;border-color:#a89bdf}
 #historyBtn[hidden]{display:none}
 .round-title{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:13px;font-weight:600;margin:15px 0}
 .round-title:after{content:"";background:var(--line);height:1px;flex:1}
@@ -76,6 +77,7 @@ textarea::placeholder,input::placeholder{color:#979db2}
 .msg p{white-space:pre-wrap;color:#d3d6e4;margin-top:3px;line-height:1.56}
 code{font: .92em var(--mono);color:#d4c7ff;background:#26243a;padding:1px 4px;border-radius:4px}
 .gate{color:var(--mint)}
+.judge b{display:block}
 .judge{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center;padding-top:11px;margin-top:11px;border-top:1px solid var(--line)}
 .judge .sub{margin-left:8px;font-size:14px;color:#e4e8f6}
 .points{font-variant-numeric:tabular-nums;font-size:15px;font-weight:700}
@@ -110,8 +112,10 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  .compose{margin:14px 14px 0}.head,.pad{padding:14px}
 }
 @media(max-width:820px){
- .wrap{padding:0 14px}.capbar{display:flex;padding:3px 14px}.grid{grid-template-columns:100%}
- header .wrap{min-height:46px}.brand{font-size:16px;gap:7px}
+ .wrap{padding:0 14px}.capbar{display:flex;padding:8px 14px}.grid{grid-template-columns:100%}
+ header .wrap{min-height:58px;padding-top:8px;padding-bottom:8px}.brand{font-size:16px;gap:10px}
+ button:not(.primary),select,textarea,input,.compose{border-color:#C9D1E3}
+ #statusPill.status:not(.warn):not(.bad){color:#22C55E}
  .project{padding:2px 0 4px;display:block}.project .flex{margin-top:4px;display:grid;grid-template-columns:auto 1fr auto;gap:6px}
  #runSelect{max-width:100%;width:100%;text-overflow:ellipsis}
  h1{font-size:22px}.summary{gap:14px}
@@ -121,7 +125,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  .board-foot{padding:0 12px 12px}
  #historyBtn{font-size:14px;min-height:40px;color:#d6ccff;background:#1b1f2d}
  .capbar .chip{font-family:inherit;font-size:15px;padding:4px 8px}
- .sub,small,.round-title,.tool p,.judge .sub,#fileCount,#toolStat,#arsenalStat,#backendPill,.status{font-size:15px;color:#f7f8ff;font-weight:600}
+ .sub,small,.round-title,.tool p,.judge .sub,#fileCount,#toolStat,#arsenalStat,#backendPill{font-size:15px;color:#f7f8ff;font-weight:600}
  #workspace{order:2}
  #quick{display:flex;gap:8px;margin-bottom:4px}
  #quick a{flex:1;color:#f7f8ff;text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:15px}
@@ -139,7 +143,9 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
 }
 @media(max-width:460px){
  .wrap{padding:0 10px}.brand{font-size:16px}.brand svg{width:23px}
- header .flex,header .wrap{gap:6px}
+ header .wrap{gap:10px;padding:8px 10px;min-height:58px}
+ header .flex{gap:10px}.brand{gap:8px;font-size:15px}
+ #statusPill.status:not(.warn):not(.bad){color:#22C55E}
  .project .flex{grid-template-columns:1fr 1fr}
  #runSelect{grid-column:1/-1;grid-row:2}
  .compose{margin:8px 8px 0}.compose .spread{gap:6px}
@@ -149,6 +155,43 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  .score{width:76px}.score strong{font-size:20px}
  #backendPill{font-size:15px;color:#f7f8ff}
 }
+
+#preview{color:var(--mint);text-decoration:none;font-weight:650;border:1px solid #428875;padding:6px 12px;border-radius:7px}
+#preview:after{content:" ↗"}
+#pipeline,.brief,#agents{display:grid;gap:10px;margin-bottom:14px}
+#pipeline{grid-template-columns:repeat(4,1fr)}
+#pipeline div{background:#1e2231;padding:10px 14px;border-radius:6px;border-top:3px solid #525971;font-weight:600}
+#pipeline .active{border-color:var(--mint);color:var(--mint);background:#19312e}
+#agents{grid-template-columns:repeat(auto-fit,minmax(175px,1fr))}
+#agents div{padding:9px 12px;background:var(--panel);border:1px solid var(--line);border-radius:9px;font-size:13px}
+#agents small{font-size:12px;display:block;margin-top:3px}
+#agents b{color:var(--accent)}
+.brief{grid-template-columns:1.32fr 1fr;gap:20px}
+#pilot,#shots{padding:15px 20px}
+#askBtn{flex:none;min-width:68px}
+#pilot form{display:flex;gap:10px;margin-top:12px}
+#pilotLabel{font-size:13px;color:var(--muted);margin-top:5px}
+#answer{white-space:pre-wrap;margin:8px 0}
+#galleryBox{gap:12px;margin-top:8px}
+#galleryBox img{width:180px;height:auto;display:block;margin:0}
+#galleryBox a{display:flex;gap:16px;align-items:center;text-decoration:none;color:var(--muted)}
+.project{padding:14px 0}
+@media(max-width:820px){
+ #pipeline{grid-template-columns:repeat(2,1fr);gap:6px}
+ #pipeline div{padding:7px 9px;font-size:13px}
+ #agents{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ #agents div{padding:7px}
+ .brief{grid-template-columns:100%;gap:10px}
+ #pilot,#shots{padding:10px 12px}
+ #galleryBox img{width:140px}
+ #agents{order:1}
+ main.wrap{display:flex;flex-direction:column}
+ .grid{order:2}
+ .project{padding:8px 0}
+ header .flex{flex:1 1 100%;justify-content:space-between}
+ .capbar{display:none}
+}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -156,7 +199,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  <div class="brand">
  <svg width="30" height="32" viewBox="0 0 30 32" aria-hidden="true"><path fill="#d2c6ff" d="M15 0 29 8 15 16 1 8Z"/><path fill="#a68afa" d="m1 10 13 7.5V32L1 24.5Z"/><path fill="#7556db" d="m16 17.5 13-7.5v14.5L16 32Z"/><path fill="#171523" d="M15 5 20 8 15 11 10 8Z"/></svg>
  DarkBox Foundry <span id="backendPill"></span></div>
- <div class="flex"><span class="status" id="statusPill">Connecting</span><button id="pauseBtn">Pause</button></div>
+ <div class="flex"><a id="preview" hidden target="_blank" rel="noopener noreferrer">Open Live App</a><span class="status" id="statusPill">Connecting</span><button id="pauseBtn">Pause</button></div>
 </div></header>
 <div class="capbar" id="capStrip" aria-label="Capabilities and tools"><b>Capabilities</b></div>
 <main class="wrap">
@@ -171,6 +214,17 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
   <a href="#review">Council <b id="quickScore"></b></a>
   <a href="#capabilities">Tools <b id="quickTools"></b></a>
  </nav>
+ <div id="pipeline" aria-label="Live pipeline"></div>
+ <div id="agents"></div>
+ <div class="brief">
+  <section id="pilot">
+   <div class="spread"><h2><i data-icon="team"></i>Operator Co-Pilot</h2><span class="good">Read-only</span></div>
+   <p id="pilotLabel"></p>
+   <form id="ask"><input id="question" aria-label="Ask Co-Pilot" required maxlength="3000" placeholder="What should we check next?"><button class="primary" id="askBtn">Ask</button></form>
+   <p id="answer" role="status"></p><button id="plan" hidden>Send Plan → Team Board</button>
+  </section>
+  <section id="shots"><h2><i data-icon="files"></i>Screenshots Gallery</h2><div id="galleryBox" class="chips"></div></section>
+ </div>
  <div class="grid">
  <div class="stack">
   <section>
@@ -186,12 +240,13 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
    <div class="board-foot"><button id="historyBtn" aria-controls="boardPane" aria-expanded="false" hidden></button></div>
   </section>
   <section id="workspace"><div class="head spread"><h2><i data-icon="files"></i>Workspace files</h2><span class="sub" id="fileCount"></span></div>
-   <div class="pad"><div id="galleryBox" class="chips"></div><div class="chips" id="filesBox"></div></div>
+   <div class="pad"><div class="chips" id="filesBox"></div></div>
   </section>
  </div>
  <div class="stack" id="insights">
   <section id="review"><div class="head spread"><h2><i data-icon="shield"></i>Judge Council</h2><span id="councilPill"></span></div>
    <div class="pad" id="councilBox"></div>
+   <div class="pad" id="slotState" hidden></div>
   </section>
   <section id="capabilities"><div class="head spread"><h2><i data-icon="box"></i>Capabilities &amp; Tools</h2><span class="sub" id="toolStat"></span></div>
    <div class="pad"><p class="sub" id="capLegend">Declared [[tools]], host PATH toolchains, and $EVO_ARSENAL bin/ are three separate counts. Online means that tool's check passed.</p><div id="toolsBox"></div><p id="chainStat" class="sub"></p><div id="chainBox" class="chips"></div></div>
@@ -314,7 +369,48 @@ function council(v){
       <span class="points ${ok?'good':'bad'}">${j.ok===false?'Unavailable':esc(r.score)+' / 100'}</span></div>`;
     }).join('')+(l.blockers||[]).map(s=>`<p class="bad">${esc(s)}</p>`).join('');
 }
+let projectEpoch=0;
+$('ask').onsubmit=async e=>{
+  e.preventDefault();
+  const epoch=projectEpoch;
+  $('plan').hidden=true;
+  $('askBtn').disabled=true;
+  $('answer').textContent='Reading the board…';
+  const result=await post('copilot',{message:$('question').value});
+  $('askBtn').disabled=false;
+  if(epoch!==projectEpoch)return;
+  $('answer').textContent=result?.reply||'No reply received.';
+  $('plan').hidden=!result;
+};
+$('plan').onclick=async()=>{
+  $('plan').disabled=true;
+  if(await post('inject',{message:$('answer').textContent,auto_run:false})){
+    $('plan').hidden=true;
+    tell('Plan added to the team board.');
+  }
+  $('plan').disabled=false;
+};
 function render(d){
+  const status=d.live_status||{phase:'IDLE',builders:[],judges:[]};
+  if(latest.runs?.active_workspace.title!==d.runs.active_workspace.title){
+    projectEpoch++;
+    $('answer').textContent='';
+    $('question').value='';
+    $('plan').hidden=true;
+  }
+  $('pilotLabel').textContent=d.copilot||'Configure [copilot] in foundry.toml for live CLI';
+  $('question').disabled=!d.copilot;
+  $('askBtn').hidden=!d.copilot;
+  $('preview').hidden=!d.preview_url;
+  $('preview').href=d.preview_url||'';
+  $('pipeline').innerHTML=['Builders','Merge & Git','Layer 1 Gate','Zone 2 Council'].map((label,i)=>
+    `<div class="${status.phase===['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'][i]?'active':''}">${i+1}. ${label}</div>`).join('');
+  $('agents').innerHTML=['builders','judges'].map(k=>d[k].map(a=>{
+    const rows=Array.isArray(status[k])?status[k]:[];
+    const r=rows.find(b=>b.id===a.id)||a;
+    const mode=k==='judges'?'Read-only'+(r.vision?' · Vision':''):'Builder';
+    return `<div><b>${esc(a.id)}</b> · ${esc(r.status||'idle')}<small>${esc(a.model||a.adapter)} · ${mode}</small><small>Slot ${r.active_slot}/${r.slot_count} · ${r.elapsed_sec||0}s · ${r.failovers} failovers</small></div>`;
+  }).join('')).join('');
   const name=d.runs.active_workspace.title.replace(/^Shared Message Board\s*[-—:]?\s*/,'');
   $('foundryName').textContent=name||d.name;
   $('backendPill').textContent=d.backend==='demo'?'Demo':d.backend;
@@ -337,6 +433,9 @@ function render(d){
     board(d.board_md);
   }
   council(d.latest_verdict);
+  const pools=[...d.builders,...d.judges].filter(a=>a.slot_count>1);
+  $('slotState').hidden=!pools.length;
+  $('slotState').innerHTML=pools.map(a=>`<div class="sub">${esc(a.id)} · ${a.active_slot?'Slot '+a.active_slot+'/'+a.slot_count:'Cooling down'} · ${a.failovers} failover${a.failovers===1?'':'s'}</div>`).join('');
   const caps=d.capabilities||{}, tools=caps.tools||[], chains=caps.toolchains||[];
   const strip=$('capStrip');
   if(strip){
@@ -367,10 +466,11 @@ function render(d){
       return b;
     }));
   }
-  $('galleryBox').innerHTML=d.screenshots.map(p=>{
+  if(JSON.stringify(d.screenshots)!==JSON.stringify(latest.screenshots))$('galleryBox').innerHTML=d.screenshots.map(p=>{
     const url='/api/img?path='+encodeURIComponent(p);
-    return `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${esc(p)}"></a>`;
+    return `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${esc(p)}">${esc(p)}</a>`;
   }).join('');
+  if(!d.screenshots.length)$('galleryBox').textContent='No screenshots yet.';
   latest=d;
 }
 async function refresh(){
@@ -445,7 +545,7 @@ $('switchBtn').onclick=async()=>{
   if(await post('switch-run',{run_name:$('runSelect').value}))$('humanInput').value='';
 };
 refresh();
-setInterval(refresh,5000);
+setInterval(refresh,2000);
 </script>
 </body>
 </html>

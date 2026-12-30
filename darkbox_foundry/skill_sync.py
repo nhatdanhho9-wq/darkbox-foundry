@@ -139,8 +139,8 @@ def sync_all_profiles(
     synced_profiles: List[Dict[str, object]] = []
     seen_profiles: set[tuple[str, str]] = set()
 
-    for spec in agents:
-        prof = pathlib.Path(spec.profile_dir).expanduser().resolve()
+    for spec, path in ((agent, p) for agent in agents for p in agent.profile_dirs):
+        prof = pathlib.Path(path).expanduser().resolve()
         key = (spec.adapter.lower(), str(prof))
         if key in seen_profiles:
             continue

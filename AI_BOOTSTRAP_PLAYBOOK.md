@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.3.0 — AI Bootstrap Playbook
+# DarkBox Foundry v0.4.0 — AI Bootstrap Playbook
 
 > **Audience:** Developers or operators handing this repo to an AI assistant (`agy`, `claude`, `codex`, `grok`, or `opencode`) to audit the host, configure `>= 2` CLI slots, attach custom tools/environments, and run a verified loop.
 > **Zero external Python runtime deps** (`Python >= 3.11` stdlib, MIT). **BYOS:** users remain responsible for vendor CLI Terms of Service and rate limits. **Shared Arsenal:** `arsenal_dir` (default `./evo-arsenal`, mounted at `/arsenal` in Docker, exported as `$EVO_ARSENAL`) stores persistent local `bin/`, `lib/`, and `skills/`.
@@ -23,7 +23,7 @@ DarkBox Foundry is a **Dual-Zone Multi-CLI Agent Factory** with explicit, audite
    - **Fail-closed default (`docker_network = "none"` / `--network none`, `allow_oauth_egress = false`, `arsenal_writable = false`):** Disables direct container network egress (`lo` only), **omits `/profile` completely (`FOUNDRY_OAUTH_MOUNT=denied`, `HOME=/tmp/foundry-no-oauth`)**, and mounts `/arsenal:ro` — closing the default secret-staging surface into `/workspace` and `/arsenal` at the mount boundary.
    - **Explicit OAuth opt-in (`allow_oauth_egress = true`, with `docker_network = "bridge"` for cloud CLIs):** Mounts `/profile:ro` (copied to ephemeral `/tmp/foundry-home` on networked vendor runs) while keeping `/arsenal:ro` unless `arsenal_writable = true`. Builder writes go into a per-turn scratch `/workspace` (and scratch `/arsenal` if `arsenal_writable = true`); `promote_clean_tree()` copies changed files back to the host tree only if they contain no profile-file hash and no raw, Base64/Base64URL, Hex, reversed, URL-encoded, ROT13, or compressed copy of a profile secret, and skips untouched files via baseline hashes to prevent parallel overwrite races. Host Layer 1 also scans `/workspace` and `/arsenal` (`score = 0` on any hit); custom-cipher staging and network egress under `bridge` remain residual risks requiring dedicated low-privilege sandbox accounts and an egress allowlist.
    - **`--backend local`:** NOT a filesystem or network sandbox — isolates `HOME`/`CODEX_HOME` only and shares the host filesystem and network.
-3. **Zone 2 (Host Verification & Judge Council — `judge.py`, `doctor.py`):** Runs on the host **outside** Zone 1 (`cwd = ops_room_dir`, never mounted into Zone 1) with verified vendor read-only modes (`codex -s read-only`, `claude`/`grok --permission-mode plan`, `agy --mode plan`). **`opencode` lacks a native read-only CLI flag and is refused fail-closed on host Zone 2** (`ValueError` in `adapters.py`, `UNSAFE_ZONE2_JUDGE_ADAPTER` in `judge.py`, omitted from `[[judges]]` in `doctor.py`).
+3. **Zone 2 (Host Verification & Judge Council — `judge.py`, `doctor.py`):** Set `[foundry].judge_backend = "docker"` to run each reviewer with read-only workspace, Arsenal and Judge profile mounts. OpenCode is supported in that mode. Verification uses offline Docker unless both local builders and host review are selected. Host review runs **outside** Zone 1 (`cwd = ops_room_dir`, never mounted into Zone 1) with verified vendor read-only modes (`codex -s read-only`, `claude`/`grok --permission-mode plan`, `agy --mode plan`). **`opencode` lacks a native read-only CLI flag and is refused fail-closed on host Zone 2** (`ValueError` in `adapters.py`, `UNSAFE_ZONE2_JUDGE_ADAPTER` in `judge.py`, omitted from `[[judges]]` in `doctor.py`).
    - **Layer 1 (0 tokens):** Scans `/workspace` + `/arsenal` for PEM keys, API/GitHub/AWS/Slack/Google tokens, private RFC 1918/6598 IPs, and exact/encoded/SHA-256 profile-secret fingerprints (forcing `score = 0` on any hit); runs `--verify-cmd` capturing `status`, `exit_code`, and redacted `stdout`/`stderr` (unconfigured verify caps at `50/100` and cannot pass alone).
    - **Layer 2 (AI Council):** Parallel host Judges audit `BOARD.md`, `CAPABILITY_MAP.md`, workspace files, and up to 2 screenshots (`-i` on Codex); `final_score = 0.30*L1 + 0.70*CouncilAvg`. Loop auto-stops on `HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, or `PAUSED_BY_OPERATOR`.
 4. **Pluggable Environments & Custom Tools (`capabilities.py`, `packs/`):** `[environment]` sets `gpu` (`--gpus all`), `extra_mounts`, `extra_ports`, `extra_hosts`, `extra_env`, `extra_skill_dirs`; `[[tools]]` probes `online`/`offline` via `check_cmd` into `/workspace/CAPABILITY_MAP.md`, agent/judge prompts, and `/api/live`.
@@ -34,7 +34,9 @@ DarkBox Foundry is a **Dual-Zone Multi-CLI Agent Factory** with explicit, audite
 |---|---|
 | `darkbox_foundry/cli.py` | CLI entrypoint (`doctor`, `demo`, `init`, `sync-skills`, `capabilities`, `run`, `serve`, `judge`, `list-runs`, `switch-run`) |
 | `darkbox_foundry/doctor.py` | `>= 2` CLI slot checks, `$HOME` & isolated profile OAuth discovery, `--seed-profiles`, Docker daemon/image checks, `foundry.toml` generator |
-| `darkbox_foundry/adapters.py` | Headless command & env builder for `codex`, `claude`, `grok`, `agy`, `opencode`, `custom` (local & Docker Zone 1 flags) |
+| `darkbox_foundry/adapters.py` | Headless command & env builder for `codex`, `claude`, `grok`, `agy`, `opencode`, `custom` (local, Docker Zone 1/2, SSH flags, and `profile_dirs` slot failover) |
+| `darkbox_foundry/ssh_backend.py` | Universal remote Linux VM/VPS SSH execution backend (`backend = "ssh"`, `[ssh]` strict validation, POSIX `shlex.quote()` safety) |
+| `contrib/kvm-cloudinit/` | Optional headless Linux KVM + cloud-init VM bootstrap and host-side L3 `nftables`/`iptables` firewall templates (RFC 5737 placeholders only) |
 | `darkbox_foundry/capabilities.py` | `[environment]` & `[[tools]]` parsing, pack merging, tool/toolchain probing, `CAPABILITY_MAP.md` & prompt summary renderer |
 | `darkbox_foundry/sandbox.py` | Parallel round orchestrator, prompt builder, auto-sync, Hybrid Judge loop, stagnation & quorum auto-stop |
 | `darkbox_foundry/judge.py` | Zone 2 Layer 1 secret/LAN-IP hygiene + verify command + Layer 2 parallel AI Judge Council |
@@ -99,7 +101,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 **Gate Criteria:**
-- Version prints `darkbox-foundry 0.3.0`.
+- Version prints `darkbox-foundry 0.4.0`.
 - `py_compile` exits `0`.
 - `unittest` passes all tests with `0` failures and `0` errors.
 

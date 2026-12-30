@@ -441,5 +441,84 @@ class TestDockerDualZone(unittest.TestCase):
             self.assertNotIn(opaque_s1, (ws / "BOARD.md").read_text(encoding="utf-8"))
 
 
+
+class TestDockerEnclaves(unittest.TestCase):
+    def setUp(self):
+        ready, reason = _docker_sandbox_ready()
+        if not ready:
+            self.skipTest(reason)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
+        self.ws = self.root / "ws"
+        self.arsenal = self.root / "arsenal"
+        for folder in (self.ws, self.arsenal):
+            folder.mkdir()
+            folder.chmod(0o777)
+
+    def test_verifier_isolated_for_either_docker_backend(self):
+        from darkbox_foundry.judge import run_layer1_checks
+        script = """
+import errno, os, pathlib, socket
+assert os.getuid() == 10001
+assert int(next(x.split()[1] for x in open('/proc/self/status') if x.startswith('CapEff:')), 16) == 0
+assert [name for _, name in socket.if_nameindex()] == ['lo']
+try:
+    pathlib.Path('/workspace/forbidden').touch()
+except OSError as exc:
+    assert exc.errno == errno.EROFS
+    print('uid=10001 CapEff=0 net=lo', exc.strerror)
+else:
+    raise AssertionError('writable workspace')
+"""
+        for backend, judge in (("docker", "host"), ("local", "docker"), ("ssh", "host")):
+            with self.subTest(backend=backend, judge=judge):
+                result = run_layer1_checks(self.ws, ["python3", "-c", script],
+                                           backend=backend, judge_backend=judge)
+                self.assertTrue(result["checks"]["verify_cmd_pass"], result)
+                self.assertIn("uid=10001 CapEff=0 net=lo Read-only file system",
+                              result["verification"]["stdout"])
+                self.assertFalse((self.ws / "forbidden").exists())
+
+    def test_separate_docker_judges_read_only_mounts(self):
+        from darkbox_foundry.judge import run_hybrid_judge
+        script = """
+import errno, json, pathlib, socket, sys
+assert pathlib.Path('/profile/id').read_text() == sys.argv[1]
+for folder in ('workspace', 'arsenal', 'profile'):
+    try:
+        pathlib.Path('/', folder, 'forbidden').touch()
+    except OSError as exc:
+        assert exc.errno == errno.EROFS and exc.strerror == 'Read-only file system'
+    else:
+        raise AssertionError(folder)
+print(json.dumps({'pass': True, 'score': 98, 'summary': socket.gethostname() + ' Read-only file system'}))
+"""
+        judges = []
+        for name in ("left", "right"):
+            profile = self.root / name
+            profile.mkdir()
+            (profile / "id").write_text(name)
+            judges.append(AgentSpec(name, "custom", str(profile), binary="python3",
+                                    custom_args=["-c", script, name]))
+        result = run_hybrid_judge(self.ws, self.root / "ops", judges, judge_backend="docker",
+                                  arsenal_dir=self.arsenal, verify_cmd=["true"])
+        self.assertTrue(result["final_pass"], result)
+        self.assertTrue(result["layer2"]["workspace_untouched"])
+        summaries = {j["verdict"]["summary"] for j in result["layer2"]["judges"]}
+        self.assertEqual(len(summaries), 2)
+        self.assertTrue(all("Read-only file system" in s for s in summaries))
+        self.assertFalse(any(self.root.rglob("forbidden")))
+
+    def test_opencode_docker_only(self):
+        spec = AgentSpec("reader", "opencode", str(self.root / "reader"))
+        command, _ = build_command_and_env(spec, "review", self.ws, read_only=True,
+                                           judge_backend="docker", arsenal_dir=self.arsenal)
+        self.assertIn("opencode", command)
+        self.assertIn(f"{self.ws}:/workspace:ro", command)
+        with self.assertRaises(ValueError):
+            build_command_and_env(spec, "review", self.ws, read_only=True)
+
+
 if __name__ == "__main__":
     unittest.main()
