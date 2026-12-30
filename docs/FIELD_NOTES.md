@@ -52,7 +52,7 @@ Unit tests and code/security judges catch bugs inside the repository, yet a real
 |---|---|---|
 | **1. Builder Team** (`[[builders]]`) | Zone 1 (Docker / SSH / Local parallel peers) | Designs, implements, writes real tests, cross-audits sibling commits, and emits `STATUS: MISSION_COMPLETE` only after passing verification. |
 | **2. Technical & Security Judges** (`[[judges]]`) | Zone 2 (`read_only=True`, Docker `:ro` or host plan mode) | Audits architecture, edge cases, hygiene/secret boundaries, benchmarks, and multimodal UI screenshots (`-i` Vision QA). |
-| **3. Blind End-User Trialist** (`focus = "blind_user_trial"`) | Zone 2 (`read_only=True`, strict first-time user persona) | Tests strictly as a **non-author first-time user** using **only** `README.md`, onboarding commands, live HUD screenshots, and real user workflows (web clicks, CLI cold-start, desktop/mobile UX, or ADB/device trial) — catching onboarding friction, missing UI controls, and broken buttons before shipping. |
+| **3. Blind End-User Trialist** (`focus = "blind_user_trial"`) | Zone 2 (`read_only=True`, strict first-time user persona) | Tests strictly as a **non-author first-time user**. The working directory is a pack with **only** `README.md` and live HUD screenshots — not the source tree — covering web clicks, CLI cold-start, desktop/mobile UX, or ADB/device trial, and catching onboarding friction, missing UI controls, and broken buttons before shipping. |
 
 ### Real Catches from the v0.4.0 -> v0.4.1 Blind Real-User Trial (Windows 11 + Fresh-Clone `AGY + Codex`)
 

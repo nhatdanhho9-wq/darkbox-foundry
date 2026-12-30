@@ -516,8 +516,9 @@ def build_judge_prompt(
             f"You are an INDEPENDENT ZONE-2 BLIND END-USER TRIALIST (`{spec.id}`, focus: `{focus}`).\n"
             f"Evaluate this deliverable STRICTLY as a first-time, non-author user — do NOT assume internal author knowledge "
             f"or excuse broken UX just because internal unit tests pass.\n"
-            f"Inspect `{target_path}` read-only using ONLY user-facing onboarding docs (`README.md`, quickstart/installer commands), "
-            f"live HUD or app screenshots ({shots_names}), and end-user workflows (web UI clicks/modals/buttons, CLI cold-start, "
+            f"Inspect `{target_path}` read-only. That directory is a user-facing pack containing only `README.md` "
+            f"and screenshots ({shots_names}). Do not search outside it. "
+            f"Use those materials and end-user workflows (web UI clicks/modals/buttons, CLI cold-start, "
             f"or connected mobile ADB / desktop app flows).\n"
             f"Actively hunt for and flag as concrete blockers: onboarding friction (hand-editing long configs, unclear setup steps), "
             f"missing UI controls, broken/dead buttons, misleading status labels, or gaps between what `README.md` promises and "
@@ -609,6 +610,49 @@ def _collect_screenshots(workspace_dir: pathlib.Path, limit: int = 2) -> List[st
                 picked.append(p)
         return [str(p) for p in picked[:limit]]
     return [str(p) for p in shots[:limit]]
+
+
+def _prepare_trial_view(
+    ops_room_dir: pathlib.Path,
+    spec_id: str,
+    workspace_dir: pathlib.Path,
+    shots: Sequence[str],
+) -> Tuple[pathlib.Path, List[str]]:
+    """Give a Blind End-User Trialist only README.md and screenshots.
+
+    Host read-only CLIs are sandboxed to their working directory, and Docker
+    Judges mount that directory at ``/workspace``. The source tree, board, and
+    capability map stay outside this pack.
+    """
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", spec_id).strip("._") or "trial"
+    view = ops_room_dir / "trial_views" / safe_id
+    if view.exists():
+        shutil.rmtree(view)
+    view.mkdir(parents=True)
+    ws_root = workspace_dir.resolve()
+    readme = workspace_dir / "README.md"
+    try:
+        if readme.is_file() and not readme.is_symlink() and readme.resolve().is_relative_to(ws_root):
+            (view / "README.md").write_bytes(readme.read_bytes())
+    except OSError:
+        pass
+    copied: List[str] = []
+    used = {"README.md"}
+    for shot in shots:
+        src = pathlib.Path(shot)
+        try:
+            if not src.is_file() or src.is_symlink() or not src.resolve().is_relative_to(ws_root):
+                continue
+            name = src.name
+            if name in used or name.startswith("."):
+                name = f"shot-{len(copied) + 1}-{name.lstrip('.')}"
+            dest = view / name
+            dest.write_bytes(src.read_bytes())
+            used.add(name)
+            copied.append(str(dest))
+        except OSError:
+            continue
+    return view, copied
 
 
 def _snapshot_workspace(workspace_dir: pathlib.Path) -> Dict[str, Tuple[int, str]]:
@@ -757,28 +801,36 @@ def run_hybrid_judge(
         if not enclave and adapter_low in UNSAFE_ZONE2_ADAPTERS:
             msg = f"UNSAFE_ZONE2_JUDGE_ADAPTER:{adapter_low} has no verified native read-only CLI flag"
             return unavailable(msg, -2, 0.0, state="blocked")
-        imgs = shots if spec.adapter.lower() == "codex" else []
+        exec_cwd = workspace_dir if enclave else ops_room_dir
+        prompt_root = workspace_dir
+        prompt_shots = list(shots)
+        if trial_role:
+            exec_cwd, prompt_shots = _prepare_trial_view(ops_room_dir, spec.id, workspace_dir, shots)
+            prompt_root = exec_cwd
+        imgs = prompt_shots if spec.adapter.lower() == "codex" else []
         prompt = build_judge_prompt(
             spec,
             enclave=enclave,
-            workspace_dir=workspace_dir,
-            summary=summary,
-            ws_files=ws_files,
-            cap_map_excerpt=cap_map_excerpt,
-            board_tail=board_tail,
+            workspace_dir=prompt_root,
+            summary={} if trial_role else summary,
+            ws_files=[] if trial_role else ws_files,
+            cap_map_excerpt="" if trial_role else cap_map_excerpt,
+            board_tail="" if trial_role else board_tail,
             readme_excerpt=readme_excerpt,
-            shots=imgs or shots,
+            shots=prompt_shots,
         )
         extra = {}
         if enclave:
-            imgs = ["/workspace/" + pathlib.Path(i).relative_to(workspace_dir).as_posix() for i in imgs]
+            imgs = ["/workspace/" + pathlib.Path(i).relative_to(exec_cwd).as_posix() for i in imgs]
             if executor is run_agent_local:
                 extra.update(judge_backend="docker", docker_image=docker_image, docker_network=docker_network)
         started = time.monotonic()
         try:
-            res = run_with_failover(executor, spec, prompt, workspace_dir if enclave else ops_room_dir,
+            res = run_with_failover(executor, spec, prompt, exec_cwd,
                                     on_slot=lambda s: pipeline.agent(s, "judges", vision=bool(imgs)),
-                                    read_only=True, images=imgs, arsenal_dir=arsenal_dir, timeout_sec=240, **extra)
+                                    read_only=True, images=imgs,
+                                    arsenal_dir=None if trial_role else arsenal_dir,
+                                    timeout_sec=240, **extra)
         except OSError as exc:
             return unavailable(f"JUDGE_LAUNCH_FAILED:{type(exc).__name__}", -1,
                                round(time.monotonic() - started, 2), bool(imgs))

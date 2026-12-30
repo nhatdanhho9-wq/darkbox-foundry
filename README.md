@@ -77,7 +77,7 @@ Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.
 
 - **Role 1 — Builder Team (`[[builders]]`, Zone 1):** Parallel flat peers read `BOARD.md`, `CAPABILITY_MAP.md`, and Git directly and cross-audit sibling diffs. If at least 1 builder succeeds and `verify_cmd` passes while a sibling hits a transient exit, Layer 1 attaches `PARTIAL_BUILDER_PARTICIPATION` for Zone 2 Judges instead of wiping valid work to `0/100` (still fail-closed at `0/100` on `0` successful builders or profile-staging refusal).
 - **Role 2 — Technical & Security Judges (`[[judges]]`, Zone 2):** Independent read-only multi-vendor reviewers (`codex -i` Vision QA, `grok` red-team, `claude`/`agy` architecture) audit code, security, and hygiene.
-- **Role 3 — Blind End-User Trialist (`focus = "blind_user_trial"`, Zone 2):** Evaluates strictly as a **first-time non-author user** using **only** `README.md`, onboarding commands, live HUD screenshots, and real user workflows (no internal `BOARD.md`, Layer 1 scores, or source spoilers) — catching broken buttons, config walls, and cold-start friction before shipping.
+- **Role 3 — Blind End-User Trialist (`focus = "blind_user_trial"`, Zone 2):** Evaluates strictly as a **first-time non-author user**. The working directory is a pack that contains **only** `README.md` and live HUD screenshots (no source tree, `BOARD.md`, Layer 1 scores, or capability map) — catching broken buttons, config walls, and cold-start friction before shipping.
 
 ### Hierarchical Leader-Worker Tickets vs. Peer-Flat & Single-Vendor vs. Multi-Vendor
 
