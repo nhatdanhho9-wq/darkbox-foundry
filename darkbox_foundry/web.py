@@ -25,8 +25,17 @@ from .preview import Preview
 from . import accounts, advisor as advisor_api, live, quota, settings
 from .mcp_server import PROTOCOL_VERSIONS
 from .sandbox import run_foundry_loop
+from .separate_box import SeparateBoxManager
 from .ssh_backend import SSHConfig
-from .workspace import ensure_arsenal, init_workspace, inject_board_note, list_runs, switch_run
+from .workspace import (
+    ensure_arsenal,
+    init_workspace,
+    inject_board_note,
+    list_runs,
+    prepare_separate_box,
+    resolve_archived_run,
+    switch_run,
+)
 
 SKIP_DIRS = {".git", "node_modules", "target", ".venvs", "venv", "__pycache__"}
 
@@ -282,6 +291,7 @@ def create_hud_server(
         },
     )
     preview = Preview(workspace_dir, preview_cmd if backend == "local" else None)
+    box_manager = SeparateBoxManager()
     closed = False
     capability_lock = threading.Lock()
     last_probe = 0.0
@@ -316,7 +326,7 @@ def create_hud_server(
     def _running() -> bool:
         return bool(worker_state["running"] or (external_running and external_running.is_set()))
 
-    worker_state: Dict[str, Any] = {"running": False, "last_result": None}
+    worker_state: Dict[str, Any] = {"running": False, "last_result": None, "thread": None}
 
     def _infer_current_slug() -> str:
         if (workspace_dir / "BOARD.md").is_file():
@@ -379,10 +389,14 @@ def create_hud_server(
             finally:
                 with worker_lock:
                     worker_state["running"] = False
+                    worker_state["thread"] = None
                     if not closed and not worker_state["error"]:
                         preview.start()
 
-        threading.Thread(target=_bg, daemon=True).start()
+        bg_thread = threading.Thread(target=_bg, daemon=True)
+        with worker_lock:
+            worker_state["thread"] = bg_thread
+        bg_thread.start()
         return True
 
     class HudHandler(BaseHTTPRequestHandler):
@@ -443,6 +457,7 @@ def create_hud_server(
                     data["preview_error"] = preview.error
                 data["judge_backend"] = judge_backend
                 data["running"] = _running()
+                data["separate_boxes"] = box_manager.list_boxes()
                 data["worker_error"] = worker_state.get("error") or data["preview_error"]
                 data["isolation"] = describe_isolation(
                     backend=backend,
@@ -656,8 +671,26 @@ def create_hud_server(
             if parsed.path == "/api/accounts/save":
                 self._handle_accounts_save(body)
                 return
+            if parsed.path in ("/api/switch", "/api/switch-run"):
+                self._handle_switch(body)
+                return
+            if parsed.path == "/api/separate-boxes/stop":
+                try:
+                    target_port = int(body.get("port") or 0)
+                except (TypeError, ValueError):
+                    target_port = 0
+                if target_port <= 0:
+                    self._send(400, b'{"ok":false,"error":"invalid_port"}', "application/json")
+                    return
+                stopped = box_manager.stop_box(target_port)
+                self._send(
+                    200 if stopped else 404,
+                    json.dumps({"ok": stopped, "port": target_port, "separate_boxes": box_manager.list_boxes()}).encode("utf-8"),
+                    "application/json",
+                )
+                return
             with worker_lock:
-                if parsed.path in ("/api/new-project", "/api/switch-run") and _running():
+                if parsed.path == "/api/new-project" and _running():
                     self._send(409, b'{"ok":false,"error":"Wait for the current run to finish."}', "application/json")
                     return
                 starts_run = body.get("auto_run") and (
@@ -891,6 +924,214 @@ def create_hud_server(
                 }
                 self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
 
+        def _handle_switch(self, body: dict) -> None:
+            rname = str(body.get("run_name") or "").strip()
+            if not rname:
+                self._send(400, b'{"ok":false,"error":"missing_run_name"}', "application/json")
+                return
+            raw_mode = body.get("mode")
+            mode = "" if raw_mode is None else str(raw_mode).strip().lower()
+            if mode and mode not in ("stop_and_switch", "spawn_separate"):
+                self._send(
+                    400,
+                    json.dumps({
+                        "ok": False,
+                        "error": "invalid_switch_mode",
+                        "choices": ["stop_and_switch", "spawn_separate"],
+                    }).encode("utf-8"),
+                    "application/json",
+                )
+                return
+
+            if mode == "spawn_separate":
+                if resolve_archived_run(runs_archive_dir, rname) is None:
+                    self._send(
+                        404,
+                        json.dumps({"ok": False, "error": f"Archived run not found: {rname}"}).encode("utf-8"),
+                        "application/json",
+                    )
+                    return
+                if not box_manager.has_capacity():
+                    self._send(
+                        429,
+                        json.dumps({
+                            "ok": False,
+                            "error": "SEPARATE_BOX_LIMIT_REACHED",
+                            "message": "Maximum number of parallel separate boxes is already running.",
+                        }).encode("utf-8"),
+                        "application/json",
+                    )
+                    return
+                box_info = prepare_separate_box(
+                    runs_archive_dir,
+                    rname,
+                    verdicts_archive_dir=ops_room_dir / "project_verdicts",
+                )
+                if not box_info.get("ok"):
+                    self._send(404, json.dumps(box_info, ensure_ascii=False).encode("utf-8"), "application/json")
+                    return
+                with worker_lock:
+                    cur_builders = list(builders_list)
+                    cur_judges = list(judges_list)
+                    cur_langs = dict(languages)
+                    cur_tuning = dict(tuning)
+                    cur_env = env_config
+                    cur_tools = list(tools)
+                with pilot_lock:
+                    cur_advisor = dict(copilot_cfg) if copilot_cfg else None
+                try:
+                    spawned = box_manager.spawn(
+                        box_info=box_info,
+                        host=host,
+                        parent_port=int(self.server.server_port),
+                        backend=backend,
+                        judge_backend=judge_backend,
+                        verify_cmd=verify_cmd,
+                        pass_threshold=cur_tuning["pass_threshold"],
+                        arsenal_dir=arsenal_dir,
+                        builders=cur_builders,
+                        judges=cur_judges,
+                        rules_file=rules_file,
+                        skills_dir=skills_dir,
+                        docker_image=docker_image,
+                        docker_network=docker_network,
+                        allow_oauth_egress=allow_oauth_egress,
+                        arsenal_writable=arsenal_writable,
+                        env_config=cur_env,
+                        tools=cur_tools,
+                        config_dir=config_dir,
+                        profiles_root=dev_mgr.profiles_root,
+                        home_dir=dev_mgr.home_dir,
+                        ssh_config=ssh_config,
+                        preview_url=preview_url,
+                        preview_cmd=preview_cmd,
+                        advisor=cur_advisor,
+                        ui_language=cur_langs["ui_language"],
+                        report_language=cur_langs["report_language"],
+                        max_rounds=cur_tuning["max_rounds"],
+                        consensus_quorum=cur_tuning["consensus_quorum"],
+                        round_timeout_sec=cur_tuning["round_timeout_sec"],
+                        executor=executor,
+                    )
+                except OverflowError:
+                    self._send(
+                        429,
+                        json.dumps({
+                            "ok": False,
+                            "error": "SEPARATE_BOX_LIMIT_REACHED",
+                            "message": "Maximum number of parallel separate boxes is already running.",
+                        }).encode("utf-8"),
+                        "application/json",
+                    )
+                    return
+                except Exception as exc:
+                    self._send(
+                        500,
+                        json.dumps({"ok": False, "error": f"Failed to spawn separate box ({type(exc).__name__})."}).encode("utf-8"),
+                        "application/json",
+                    )
+                    return
+                resp = {
+                    "ok": True,
+                    "mode": "spawn_separate",
+                    "run_name": spawned["run_name"],
+                    "title": spawned["title"],
+                    "url": spawned["url"],
+                    "port": spawned["port"],
+                    "workspace": spawned["workspace"],
+                    "ops_room": spawned["ops_room"],
+                    "pid": spawned["pid"],
+                    "isolated": True,
+                    "shared_note": spawned["shared_note"],
+                }
+                self._send(200, json.dumps(resp, ensure_ascii=False).encode("utf-8"), "application/json")
+                return
+
+            if _running() and not mode:
+                self._send(
+                    409,
+                    json.dumps({
+                        "ok": False,
+                        "running": True,
+                        "error": "ACTIVE_RUN_IN_PROGRESS",
+                        "message": "A build run is currently active. Choose stop_and_switch or spawn_separate.",
+                        "choices": ["stop_and_switch", "spawn_separate"],
+                    }).encode("utf-8"),
+                    "application/json",
+                )
+                return
+
+            if resolve_archived_run(runs_archive_dir, rname) is None:
+                self._send(
+                    404,
+                    json.dumps({"ok": False, "error": f"Archived run not found: {rname}"}).encode("utf-8"),
+                    "application/json",
+                )
+                return
+
+            stopped_active = False
+            if mode == "stop_and_switch" and _running():
+                try:
+                    timeout_sec = float(body.get("stop_timeout_sec", 15.0))
+                except (TypeError, ValueError):
+                    timeout_sec = 15.0
+                timeout_sec = max(0.2, min(timeout_sec, 60.0))
+                pause_file.write_text("stop_and_switch\n", encoding="utf-8")
+                deadline = time.monotonic() + timeout_sec
+                while _running() and time.monotonic() < deadline:
+                    th = worker_state.get("thread")
+                    if th is not None and th.is_alive():
+                        th.join(timeout=min(0.05, max(0.01, deadline - time.monotonic())))
+                    else:
+                        time.sleep(min(0.05, max(0.01, deadline - time.monotonic())))
+                if _running():
+                    self._send(
+                        409,
+                        json.dumps({
+                            "ok": False,
+                            "running": True,
+                            "stop_requested": True,
+                            "error": "ACTIVE_RUN_STOP_TIMEOUT",
+                            "message": "Stop requested, but the active turn is still finishing. Retry or open a separate box.",
+                            "choices": ["stop_and_switch", "spawn_separate"],
+                        }).encode("utf-8"),
+                        "application/json",
+                    )
+                    return
+                stopped_active = True
+
+            with worker_lock:
+                if _running():
+                    self._send(
+                        409,
+                        json.dumps({
+                            "ok": False,
+                            "running": True,
+                            "error": "ACTIVE_RUN_IN_PROGRESS",
+                            "message": "A build run is currently active. Choose stop_and_switch or spawn_separate.",
+                            "choices": ["stop_and_switch", "spawn_separate"],
+                        }).encode("utf-8"),
+                        "application/json",
+                    )
+                    return
+                if stopped_active and pause_file.exists():
+                    try:
+                        if pause_file.read_text(encoding="utf-8", errors="ignore").strip() == "stop_and_switch":
+                            pause_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                preview.stop()
+                res = switch_run(workspace_dir, runs_archive_dir, rname, save_current_as=_infer_current_slug())
+                preview.start()
+                if res["ok"]:
+                    _move_verdicts(res["previous_saved_to"], rname)
+                    _capabilities(refresh=True)
+                    res["mode"] = mode or "stop_and_switch"
+                    res["stopped_active_run"] = stopped_active
+                    self._send(200, json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json")
+                    return
+                self._send(404, json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json")
+
         def _action(self, parsed: urllib.parse.ParseResult, body: dict, rounds: int) -> None:
             if parsed.path == "/api/inject":
                 msg = str(body.get("message") or "").strip()
@@ -927,16 +1168,6 @@ def create_hud_server(
                     pause_file.write_text("paused_from_hud\n", encoding="utf-8")
                 self._send(200, json.dumps({"ok": True, "paused": pause_file.exists()}).encode("utf-8"), "application/json")
                 return
-            if parsed.path == "/api/switch-run":
-                rname = str(body.get("run_name") or "").strip()
-                preview.stop()
-                res = switch_run(workspace_dir, runs_archive_dir, rname, save_current_as=_infer_current_slug())
-                preview.start()
-                if res["ok"]:
-                    _move_verdicts(res["previous_saved_to"], rname)
-                    _capabilities(refresh=True)
-                self._send(200, json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json")
-                return
             self._send(404, b'{"ok":false}', "application/json")
 
     class HudServer(ThreadingHTTPServer):
@@ -945,6 +1176,7 @@ def create_hud_server(
             with worker_lock:
                 closed = True
                 preview.stop()
+            box_manager.shutdown_all()
             dev_mgr.close_all()
 
         def shutdown(self):
@@ -957,6 +1189,7 @@ def create_hud_server(
 
     server = HudServer((host, port), HudHandler)
     server.mcp = mcp
+    server.separate_boxes = box_manager
     if not _running():
         preview.start()
     return server

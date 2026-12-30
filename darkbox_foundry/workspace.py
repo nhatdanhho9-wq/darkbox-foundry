@@ -17,7 +17,7 @@ import pathlib
 import re
 import shutil
 import subprocess
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 def _git(workspace_dir: pathlib.Path, *args: str, **kwargs: Any) -> subprocess.CompletedProcess:
@@ -106,12 +106,43 @@ def init_workspace(
     return {"ok": True, "archived_to": archived_to, "workspace": str(workspace_dir), "arsenal": arsenal_info}
 
 
+def _read_board_title(workspace_dir: pathlib.Path) -> str:
+    board = workspace_dir / "BOARD.md"
+    if not board.is_file() or board.is_symlink():
+        return ""
+    lines = board.read_text(encoding="utf-8", errors="ignore").splitlines()
+    if not lines:
+        return ""
+    first = lines[0].lstrip("# ").strip()
+    cleaned = re.sub(r"^Shared Message Board\s*[-—:]?\s*", "", first, flags=re.IGNORECASE).strip()
+    return cleaned or first
+
+
+def resolve_archived_run(runs_archive_dir: pathlib.Path, run_name: str) -> Optional[pathlib.Path]:
+    """Validate and resolve an archived run directory strictly within runs_archive_dir."""
+    name = str(run_name or "").strip()
+    if not name or "/" in name or "\\" in name or "\0" in name:
+        return None
+    root = runs_archive_dir.resolve()
+    candidate = runs_archive_dir / name
+    if candidate.is_symlink():
+        return None
+    try:
+        target = candidate.resolve()
+    except OSError:
+        return None
+    if target == root or not target.is_relative_to(root) or not target.is_dir():
+        return None
+    return target
+
+
 def list_runs(workspace_dir: pathlib.Path, runs_archive_dir: pathlib.Path, arsenal_dir: pathlib.Path) -> Dict[str, Any]:
     archived: List[Dict[str, str]] = []
     if runs_archive_dir.is_dir():
         for d in sorted(runs_archive_dir.iterdir()):
-            if d.is_dir():
-                archived.append({"name": d.name, "path": str(d)})
+            if d.is_dir() and not d.is_symlink():
+                title = _read_board_title(d) or d.name.replace("_", " ")
+                archived.append({"name": d.name, "path": str(d), "title": title})
     title = ""
     if (workspace_dir / "BOARD.md").is_file():
         lines = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore").splitlines()
@@ -130,9 +161,8 @@ def switch_run(
     run_name: str,
     save_current_as: str = "paused_run",
 ) -> Dict[str, Any]:
-    target = (runs_archive_dir / run_name).resolve()
-    root = runs_archive_dir.resolve()
-    if not run_name or target == root or not target.is_relative_to(root) or not target.is_dir():
+    target = resolve_archived_run(runs_archive_dir, run_name)
+    if target is None:
         return {"ok": False, "error": f"Archived run not found: {run_name}"}
     saved_to = ""
     if workspace_dir.exists() and any(workspace_dir.iterdir()):
@@ -149,6 +179,60 @@ def switch_run(
         shutil.rmtree(workspace_dir)
     shutil.move(str(target), str(workspace_dir))
     return {"ok": True, "activated": run_name, "previous_saved_to": saved_to}
+
+
+def prepare_separate_box(
+    runs_archive_dir: pathlib.Path,
+    run_name: str,
+    *,
+    boxes_root: Optional[pathlib.Path] = None,
+    verdicts_archive_dir: Optional[pathlib.Path] = None,
+) -> Dict[str, Any]:
+    """Copy an archived project into an isolated sibling box without touching the active workspace."""
+    target = resolve_archived_run(runs_archive_dir, run_name)
+    if target is None:
+        return {"ok": False, "error": f"Archived run not found: {run_name}"}
+    root = (boxes_root or (runs_archive_dir.parent / "darkbox-boxes")).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    slug = _safe_slug(run_name, default="box")
+    box_dir = root / f"{ts}_{slug}"
+    suffix = 1
+    while box_dir.exists():
+        box_dir = root / f"{ts}_{slug}_{suffix}"
+        suffix += 1
+    box_dir.mkdir(parents=True, exist_ok=False)
+    box_workspace = box_dir / "workspace"
+    box_ops = box_dir / "ops"
+    box_runs = box_dir / "runs"
+    shutil.copytree(target, box_workspace, symlinks=True)
+    box_ops.mkdir(parents=True, exist_ok=True)
+    box_runs.mkdir(parents=True, exist_ok=True)
+    if verdicts_archive_dir is not None and verdicts_archive_dir.is_dir():
+        vroot = verdicts_archive_dir.resolve()
+        saved_verdicts = verdicts_archive_dir / target.name
+        try:
+            vresolved = saved_verdicts.resolve()
+        except OSError:
+            vresolved = None
+        if (
+            vresolved is not None
+            and not saved_verdicts.is_symlink()
+            and vresolved != vroot
+            and vresolved.is_relative_to(vroot)
+            and vresolved.is_dir()
+        ):
+            shutil.copytree(vresolved, box_ops / "verdicts", symlinks=False)
+    title = _read_board_title(box_workspace) or run_name.replace("_", " ")
+    return {
+        "ok": True,
+        "run_name": run_name,
+        "title": title,
+        "box_dir": str(box_dir),
+        "workspace_dir": str(box_workspace),
+        "ops_room_dir": str(box_ops),
+        "runs_archive_dir": str(box_runs),
+    }
 
 
 def inject_board_note(workspace_dir: pathlib.Path, heading: str, message: str) -> None:

@@ -90,9 +90,10 @@ TOOLS = [
     tool("read_verdict", "Latest full Layer 1 and Zone 2 verdict."),
     tool("workspace_read", "List files or read a workspace-relative UTF-8 file.", path=STR),
     tool("screenshot", "List available PNGs or retrieve one by relative path.", path=STR),
-    tool("projects", "List projects, archive and create one, or switch by run_name.",
-         "list new switch", title=STR, mission=STR, run_name=STR, verify_cmd=ARGV,
-         preview_cmd=ARGV, report_language=STR),
+    tool("projects", "List projects, archive and create one, or switch by run_name (stop_and_switch or spawn_separate).",
+         "list new switch", title=STR, mission=STR, run_name=STR,
+         mode=dict(STR, enum=["stop_and_switch", "spawn_separate"]),
+         verify_cmd=ARGV, preview_cmd=ARGV, report_language=STR),
     tool("directive", "Append instructions. Optionally replace MISSION.md and start 1–12 rounds.",
          required=("message",), message=STR, update_mission={"type": "boolean"}, trigger_rounds=INT),
     tool("run_control", "Start 1–12 rounds, pause or resume.", "start pause resume",
@@ -173,7 +174,11 @@ class MCPServer:
             response = conn.getresponse()
             data = json.loads(response.read())
             if response.status != 200 or not data.get("ok"):
-                raise ValueError("HUD rejected request: " + str(data.get("error", route))[:240])
+                err = str(data.get("error", route))[:240]
+                choices = data.get("choices")
+                if isinstance(choices, list) and choices:
+                    err += " (choices: " + ", ".join(str(c) for c in choices) + ")"
+                raise ValueError("HUD rejected request: " + err)
             return data
 
     def path(self, rel):
@@ -386,7 +391,10 @@ class MCPServer:
                 run = args.get("run_name")
                 if not run or run not in [r["name"] for r in live["runs"]["archived_runs"]] or "/" in run or "\\" in run:
                     raise ValueError("Unknown archive")
-                return self.api("switch-run", {"run_name": run})
+                payload = {"run_name": run}
+                if "mode" in args:
+                    payload["mode"] = args["mode"]
+                return self.api("switch", payload)
             if action == "new":
                 title = args.get("title")
                 if not title or not title.strip():
@@ -406,7 +414,7 @@ class MCPServer:
                     **{k: health.get(k) for k in ("docker_daemon_running", "docker_image_built", "detected_slots")}}
         data = {k: live.get(k) for k in ("backend", "running", "paused", "preview_url", "capabilities",
                                         "builders", "judges", "advisor_agent", "advisor_quota",
-                                        "live_status", "account_gate", "worker_error",
+                                        "separate_boxes", "live_status", "account_gate", "worker_error",
                                         "ui_language", "report_language")}
         data["advisor"] = data["advisor_agent"]
         data["hud_url"] = "http://%s:%d/" % self.address()[:2]

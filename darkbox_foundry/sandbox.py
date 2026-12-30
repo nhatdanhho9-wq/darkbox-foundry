@@ -167,7 +167,13 @@ def run_foundry_loop(
 
         def _invoke(idx: int, spec: AgentSpec) -> Dict[str, Any]:
             if stagger_sec > 0 and idx > 0:
-                time.sleep(idx * stagger_sec)
+                deadline = time.monotonic() + idx * stagger_sec
+                while time.monotonic() < deadline:
+                    if (ops_room_dir / "PAUSE_FOUNDRY").exists():
+                        return {**spec.slots(), "agent": spec.id, "adapter": spec.adapter, "ok": False, "rc": 0, "elapsed_sec": 0.0, "rate_limited": False}
+                    time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+            if (ops_room_dir / "PAUSE_FOUNDRY").exists():
+                return {**spec.slots(), "agent": spec.id, "adapter": spec.adapter, "ok": False, "rc": 0, "elapsed_sec": 0.0, "rate_limited": False}
             prompt = build_peer_prompt(
                 spec.id, rnd, len(builders), board_tail,
                 mission_text=mission_text, report_language=report_language,
@@ -214,6 +220,9 @@ def run_foundry_loop(
             base_dir=config_dir,
             portable=backend != "local" or judge_backend == "docker",
         )
+        if (ops_room_dir / "PAUSE_FOUNDRY").exists():
+            stop_reason = f"PAUSED_BY_OPERATOR(round={rnd})"
+            break
 
         votes = merge_res["complete_votes"]
         code_changes = int(merge_res["code_changes"])
