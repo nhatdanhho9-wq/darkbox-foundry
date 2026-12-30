@@ -120,6 +120,7 @@ def create_hud_server(
     docker_image: str = "darkbox-foundry-sandbox:latest",
     docker_network: str = "none",
     allow_oauth_egress: bool = False,
+    arsenal_writable: bool = False,
     env_config: Optional[EnvironmentConfig | Dict[str, Any]] = None,
     tools: Sequence[ToolSpec | Dict[str, Any]] = (),
     config_dir: Optional[pathlib.Path] = None,
@@ -198,6 +199,7 @@ def create_hud_server(
                     docker_image=docker_image,
                     docker_network=docker_network,
                     allow_oauth_egress=allow_oauth_egress,
+                    arsenal_writable=arsenal_writable,
                     stagger_sec=0.0 if executor is not run_agent_local else 2.0,
                     env_config=env_config, tools=tools, config_dir=config_dir,
                     executor=executor,
@@ -248,6 +250,7 @@ def create_hud_server(
                     backend=backend,
                     docker_network=docker_network,
                     allow_oauth_egress=allow_oauth_egress,
+                    arsenal_writable=arsenal_writable,
                 )
                 caps = _capabilities()
                 data["capabilities"] = {

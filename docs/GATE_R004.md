@@ -1,10 +1,12 @@
-# Round 004 gate notes
+# Gate notes (Round 004 -> superseded by Round 005 hardening)
 
-Short record so a review can see the whole result without a truncated paste.
+Short record aligned with `docs/VERIFICATION_EVIDENCE.md` and `docs/SECURITY_MODEL.md`.
 
-## Isolation
+## Isolation (Round 005 fail-closed behavior)
 
-`--network none` blocks packet egress. It does not seal credentials. `/workspace` and `/arsenal` are shared writable mounts. A process that can read `/profile` can copy those bytes onto either mount. Layer 1 scans both trees for known token and private-address patterns. Obfuscated copies remain a residual risk. Open Docker networks do not mount `/profile` unless `allow_oauth_egress` is set.
+- **Default Docker Zone 1 (`docker_network = "none"`, `allow_oauth_egress = false`, `arsenal_writable = false`):** Direct packet egress is blocked (`net=lo`), `/profile` is **not mounted** (`FOUNDRY_OAUTH_MOUNT=denied`, `/profile` empty inside container), and `/arsenal` is mounted **read-only (`:ro`)** — closing the default secret-staging surface into `/workspace` and `/arsenal` at the mount boundary.
+- **Opt-in OAuth (`allow_oauth_egress = true`):** Container writes go to an ephemeral scratch copy; `promote_clean_tree()` drops profile auth-file SHA-256 copies and raw/Base64/Hex/reversed/URL-encoded/ROT13/gzip/zip/chunked secret staging before promotion (`rc=42`), and Zone 2 Layer 1 scans both `/workspace` and `/arsenal` (`score = 0` on any hit) while redacting profile secrets from `verify_cmd` output. Custom-cipher staging and open-network egress under `bridge` remain opt-in residual risks.
+- **Zone 2 host Judges (`read_only = True`):** `codex`, `claude`, `grok`, and `agy` enforce native read-only/plan flags plus a host-side SHA-256 workspace integrity guard (`ZONE2_READONLY_VIOLATION`). `opencode` lacks a native read-only flag and is **refused fail-closed** on host Zone 2 (`ValueError` in `adapters.py`, `UNSAFE_ZONE2_JUDGE_ADAPTER:opencode` in `judge.py`, omitted from `doctor` `[[judges]]`).
 
 ## Loop stops observed by re-running `tests/test_docker_dual_zone.py`
 

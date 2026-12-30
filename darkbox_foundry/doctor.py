@@ -22,7 +22,7 @@ import subprocess
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from . import __version__
-from .adapters import AgentSpec
+from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec
 
 MIN_CLI_SLOTS = 2
 DEFAULT_DOCKER_IMAGE = "darkbox-foundry-sandbox:latest"
@@ -344,8 +344,15 @@ def validate_cli_slots(
             "Multiple builder slots point to the same adapter+profile_dir. Give each peer its own profile_dir "
             "or mix vendors (e.g. agy + codex, claude + codex) to avoid auth lock contention and enable true cross-vendor judging."
         )
+    unsafe_judges = [j.id for j in judges if j.adapter.strip().lower() in UNSAFE_ZONE2_ADAPTERS]
     if not judges:
         warnings.append("No [[judges]] configured; Zone 2 will run Layer 1 deterministic checks only.")
+    elif unsafe_judges:
+        warnings.append(
+            f"Unsafe Zone 2 judge adapter(s) configured ({', '.join(unsafe_judges)}): "
+            "opencode has no native read-only CLI mode and is refused on host Zone 2. "
+            "Use codex, claude, grok, or agy for [[judges]]."
+        )
 
     return {
         "ok": meets_min,
@@ -355,6 +362,7 @@ def validate_cli_slots(
         "distinct_profiles": len(distinct_profiles),
         "distinct_adapters": distinct_adapters,
         "judge_slots": len(judges),
+        "unsafe_judges": unsafe_judges,
         "warnings": warnings,
     }
 
@@ -539,8 +547,8 @@ def run_doctor(
                 "code": "DOCKER_SANDBOX_READY",
                 "message": f"Zone 1 Docker sandbox image `{docker_image}` is built and ready ({docker_status['docker_image_id']}).",
                 "action": (
-                    "Default docker_network is none (blocks direct container egress; /profile is mounted read-only, "
-                    "while /workspace and /arsenal remain shared writable mounts scanned by Layer 1). "
+                    "Fail-closed Docker defaults: docker_network=\"none\", /profile is NOT mounted (allow_oauth_egress=false), "
+                    "and /arsenal is mounted read-only (arsenal_writable=false) so containers cannot stage host OAuth tokens. "
                     "Set docker_network=\"bridge\" and allow_oauth_egress=true only when a vendor CLI must call its API."
                 ),
             })
@@ -565,7 +573,7 @@ def run_doctor(
         "meets_min_slots": dual_zone_ready,
         "dual_zone_ready": dual_zone_ready,
         "demo_ready": True,
-        "demo_command": f"{cli_cmd} demo --host 127.0.0.1 --port 8080",
+        "demo_command": f"{cli_cmd} demo --host 0.0.0.0 --port 8080",
         "recommended_pairs": list(RECOMMENDED_SLOT_PAIRS),
         "diagnostics": diagnostics,
         "vendors": vendors,
@@ -627,15 +635,16 @@ def generate_auto_config(
             note2 = f"# 2nd CLI slot (required >= {min_cli_slots} slots): sign in here or add another vendor CLI"
         builder_entries.append((f"Agent-{ad.capitalize()}-2", only_v, pdir2, note2))
 
-    # Build judge entries (prefer distinct vendors; keep >= 2 if possible)
+    # Build judge entries (prefer distinct read-only-capable vendors; never assign opencode to host Zone 2)
+    ro_installed = [v for v in installed if str(v["adapter"]).strip().lower() not in UNSAFE_ZONE2_ADAPTERS]
     judge_entries: List[Tuple[str, Dict[str, Any], str, str]] = []
-    if len(installed) >= 2:
-        for v in installed[:3]:
+    if len(ro_installed) >= 2:
+        for v in ro_installed[:3]:
             ad = str(v["adapter"])
             pdir, note = _select_profile_for_backend(v, eff_backend)
             judge_entries.append((f"Judge-{ad.capitalize()}", v, pdir, note))
-    else:
-        only_v = installed[0]
+    elif len(ro_installed) == 1:
+        only_v = ro_installed[0]
         ad = str(only_v["adapter"])
         pdir1, note1 = _select_profile_for_backend(only_v, eff_backend)
         judge_entries.append((f"Judge-{ad.capitalize()}", only_v, pdir1, note1))
@@ -659,8 +668,9 @@ def generate_auto_config(
         f'name = "{project_name}"',
         f'backend = "{eff_backend}"  # "docker" for hardened Zone 1 container isolation, or "local"',
         f'docker_image = "{docker_image}"',
-        'docker_network = "none"  # default: no egress. Set "bridge" only together with allow_oauth_egress = true',
-        "allow_oauth_egress = false  # true mounts /profile read-only while the container network is open",
+        'docker_network = "none"  # default: no egress. Set "bridge" together with allow_oauth_egress = true for cloud CLIs',
+        "allow_oauth_egress = false  # false omits /profile entirely (fail-closed); true mounts /profile:ro",
+        "arsenal_writable = false  # false mounts /arsenal:ro in Docker Zone 1 (prevents persistent staging)",
         'workspace_dir = "./workspace"',
         'runs_archive_dir = "./darkbox-runs"',
         'arsenal_dir = "./evo-arsenal"',
@@ -700,7 +710,11 @@ def generate_auto_config(
             lines.append('reasoning_effort = "high"')
         lines.append("")
 
-    lines.append("# Zone 2: Host judges request read-only or plan mode where available")
+    lines.append("# Zone 2: Host judges enforce native read-only/plan CLI flags (codex, claude, grok, agy; opencode is refused)")
+    if not judge_entries:
+        lines.append("# NOTE: No read-only-capable judge CLI detected (opencode lacks a native read-only flag and is refused on Zone 2).")
+        lines.append("# Install codex, claude, grok, or agy to enable Layer 2 AI Council judging.")
+        lines.append("")
     for judge_id, v, pdir, note in judge_entries:
         ad = str(v["adapter"])
         lines.extend([

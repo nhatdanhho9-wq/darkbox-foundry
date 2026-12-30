@@ -1,22 +1,35 @@
-# DarkBox Foundry v0.3.0 — Independent Verification & Source Audit Evidence Pack
+# DarkBox Foundry v0.3.0 — Verification Evidence
 
-This document records verbatim, reproducible verification output for DarkBox Foundry `v0.3.0` (`Python >= 3.11` stdlib only, `0` external runtime dependencies), alongside auditable implementation excerpts from `darkbox_foundry/adapters.py`, `darkbox_foundry/sandbox.py`, and `darkbox_foundry/judge.py`.
+> Python >=3.11 stdlib only (`0` external deps). Private RFC 1918/6598 IPs are omitted here (`scan_secret_hygiene(check_private_ips=True)` clean); `foundry demo` prints live URLs at runtime.
 
-> **Public Hygiene Notice:** Private RFC 1918 / RFC 6598 LAN addresses are intentionally redacted as `<VM_LAN_IP>` in this tracked repository file so `scan_secret_hygiene(check_private_ips=True)` remains strictly clean (`hits=[]`).
+## 0. Uncut Executive Proof (Current Tree)
 
----
-
-## 1. Layer 1 Syntax & Full Unit/Integration Test Suite (`rc=0`, 70/70 OK)
-
-Command executed in repository root:
-
-```bash
-python3 -m py_compile darkbox_foundry/*.py tests/*.py scripts/*.py && python3 -m unittest discover -s tests -v
+- **Compile + Full Suite (`0` skipped, `0` failures):** `py_compile` `rc=0` | `unittest discover -s tests -v`:
+```text
+Ran 77 tests in 16.380s
+OK
+```
+- **Local Docker Container Suite (`tests/test_docker_dual_zone.py`):** `Ran 6 tests in 4.261s — OK` (`python3 -c` in real cached `docker run --rm` containers, NOT live LLMs; separate live `2x agy` run = `~144s`).
+- **Docker Zone 1 Probe (`--cap-drop=ALL --security-opt=no-new-privileges --network none`):**
+```text
+host=9af8a968631d uid=10001(foundry) CapEff=0000000000000000 net=lo profile_entries=0
+codex-cli 0.180.0 | 2.1.358 (Claude Code)
+```
+- **Chromium Non-Loopback LAN DOM (`demo --host 0.0.0.0 --port 8080`, `1440×900` & `390×844`):**
+```text
+Docker bridge->:8080: GET / 200 (24148B), /api/live 200 (ok=True tools=2/2 score=95.8 arsenal_mount=absent)
+desktop [200,200] non_loopback=True overflow=0 clearance=22 historyOverlap=0 expanded=8 overlapPx=0 unobstructed=True errors=[]
+mobile  [200,200] non_loopback=True overflow=0 clearance=26 historyOverlap=0 expanded=8 overlapPx=0 unobstructed=True errors=[]
+Actions 200 ok: Pause, Resume, + New Project, Create project, Send & Run, Switch Project
+```
+- **Security & Zero-Leak JSON:** default `/profile` unmounted (`FOUNDRY_OAUTH_MOUNT=denied`) & `/arsenal:ro`; opt-in scratch `promote_clean_tree()` + Layer 1 3-phase Base64/Hex/rev/ROT13/SHA-256 block (`score=0`); `opencode` refused on Zone 2; SHA-256 `ZONE2_READONLY_VIOLATION` guard.
+```json
+{"clean": true, "hits": []}
 ```
 
-Observed exit code: **`0`** (`70` tests passed in `15.035s`, `0` skipped, `0` failures, `0` errors).
+## 1. Full Verbatim Unit & Integration Suite Output (77/77 OK)
 
-Verbatim test list:
+Command: `python3 -m py_compile darkbox_foundry/*.py tests/*.py scripts/*.py && python3 -m unittest discover -s tests -v`
 
 ```text
 test_all_four_environment_packs_and_example_config_are_valid_and_clean (test_capabilities_env.TestCapabilitiesAndEnvironment.test_all_four_environment_packs_and_example_config_are_valid_and_clean) ... ok
@@ -37,6 +50,7 @@ test_standalone_hud_requires_two_slots_before_starting_or_archiving (test_demo_h
 test_all_vendor_adapters_emit_read_only_flags_and_stay_outside_docker_in_zone2 (test_docker_dual_zone.TestDockerDualZone.test_all_vendor_adapters_emit_read_only_flags_and_stay_outside_docker_in_zone2) ... ok
 test_docker_refuses_mounting_host_home_directly (test_docker_dual_zone.TestDockerDualZone.test_docker_refuses_mounting_host_home_directly) ... ok
 test_docker_sandbox_image_runs_non_root_with_vendor_clis_in_path (test_docker_dual_zone.TestDockerDualZone.test_docker_sandbox_image_runs_non_root_with_vendor_clis_in_path) ... ok
+test_real_docker_opt_in_profile_isolation_and_obfuscated_staging_blocked_by_layer1 (test_docker_dual_zone.TestDockerDualZone.test_real_docker_opt_in_profile_isolation_and_obfuscated_staging_blocked_by_layer1) ... ok
 test_real_docker_stagnation_auto_stop_and_operator_pause (test_docker_dual_zone.TestDockerDualZone.test_real_docker_stagnation_auto_stop_and_operator_pause) ... ok
 test_real_docker_two_slot_dual_zone_collaboration_isolation_and_zone2_judge (test_docker_dual_zone.TestDockerDualZone.test_real_docker_two_slot_dual_zone_collaboration_isolation_and_zone2_judge) ... ok
 test_cli_missing_config_returns_clean_json_error_no_traceback (test_doctor_and_cli.TestDoctorAndCliV03.test_cli_missing_config_returns_clean_json_error_no_traceback) ... ok
@@ -68,6 +82,8 @@ test_skipped_verification_cannot_earn_full_credit_or_pass_alone (test_gate_evide
 test_string_false_cannot_cast_a_yes_vote (test_gate_evidence.GateEvidence.test_string_false_cannot_cast_a_yes_vote) ... ok
 test_verbose_test_names_and_exit_code_are_retained (test_gate_evidence.GateEvidence.test_verbose_test_names_and_exit_code_are_retained) ... ok
 test_hybrid_judge_includes_capability_map_in_zone2_prompt (test_judge_and_hygiene.TestJudgeAndHygiene.test_hybrid_judge_includes_capability_map_in_zone2_prompt) ... ok
+test_layer1_blocks_raw_obfuscated_and_binary_copied_profile_secrets (test_judge_and_hygiene.TestJudgeAndHygiene.test_layer1_blocks_raw_obfuscated_and_binary_copied_profile_secrets) ... ok
+test_layer1_blocks_wrapped_base64_split_chunks_gzip_zip_and_redacts_verify_stdout (test_judge_and_hygiene.TestJudgeAndHygiene.test_layer1_blocks_wrapped_base64_split_chunks_gzip_zip_and_redacts_verify_stdout) ... ok
 test_layer1_records_verification_evidence_redacts_secrets_and_blocks_unconfigured_final_pass (test_judge_and_hygiene.TestJudgeAndHygiene.test_layer1_records_verification_evidence_redacts_secrets_and_blocks_unconfigured_final_pass) ... ok
 test_layer1_scans_shared_arsenal_for_staged_secrets (test_judge_and_hygiene.TestJudgeAndHygiene.test_layer1_scans_shared_arsenal_for_staged_secrets) ... ok
 test_layer1_verify_cmd_handles_missing_binary_and_timeout_gracefully (test_judge_and_hygiene.TestJudgeAndHygiene.test_layer1_verify_cmd_handles_missing_binary_and_timeout_gracefully) ... ok
@@ -75,10 +91,14 @@ test_public_ship_comms_hygiene_and_embedded_hud_assets (test_judge_and_hygiene.T
 test_repository_itself_passes_zero_leak_hygiene (test_judge_and_hygiene.TestJudgeAndHygiene.test_repository_itself_passes_zero_leak_hygiene) ... ok
 test_secret_hygiene_blocks_extended_tokens_and_skips_binaries (test_judge_and_hygiene.TestJudgeAndHygiene.test_secret_hygiene_blocks_extended_tokens_and_skips_binaries) ... ok
 test_secret_hygiene_blocks_private_lan_and_cgnat_ips (test_judge_and_hygiene.TestJudgeAndHygiene.test_secret_hygiene_blocks_private_lan_and_cgnat_ips) ... ok
-test_default_network_is_none_and_profile_is_read_only (test_oauth_egress_policy.TestOauthEgressPolicy.test_default_network_is_none_and_profile_is_read_only) ... ok
+test_zone2_host_guard_blocks_workspace_mutation_during_readonly_audit (test_judge_and_hygiene.TestJudgeAndHygiene.test_zone2_host_guard_blocks_workspace_mutation_during_readonly_audit) ... ok
+test_zone2_refuses_opencode_judge_fail_closed_and_doctor_never_assigns_it (test_judge_and_hygiene.TestJudgeAndHygiene.test_zone2_refuses_opencode_judge_fail_closed_and_doctor_never_assigns_it) ... ok
+test_default_docker_is_fail_closed_no_network_no_profile_ro_arsenal (test_oauth_egress_policy.TestOauthEgressPolicy.test_default_docker_is_fail_closed_no_network_no_profile_ro_arsenal) ... ok
 test_local_backend_is_described_as_host_shared (test_oauth_egress_policy.TestOauthEgressPolicy.test_local_backend_is_described_as_host_shared) ... ok
-test_network_none_docs_and_notes_disclose_shared_mount_staging (test_oauth_egress_policy.TestOauthEgressPolicy.test_network_none_docs_and_notes_disclose_shared_mount_staging) ... ok
+test_network_none_docs_and_notes_disclose_fail_closed_and_opt_in_risks (test_oauth_egress_policy.TestOauthEgressPolicy.test_network_none_docs_and_notes_disclose_fail_closed_and_opt_in_risks) ... ok
 test_open_network_omits_profile_until_egress_is_explicit (test_oauth_egress_policy.TestOauthEgressPolicy.test_open_network_omits_profile_until_egress_is_explicit) ... ok
+test_opencode_refused_in_zone2_read_only_mode (test_oauth_egress_policy.TestOauthEgressPolicy.test_opencode_refused_in_zone2_read_only_mode) ... ok
+test_promote_clean_tree_drops_raw_and_encoded_profile_bytes (test_oauth_egress_policy.TestOauthEgressPolicy.test_promote_clean_tree_drops_raw_and_encoded_profile_bytes) ... ok
 test_existing_rules_and_skills_survive_and_docker_copies_are_portable (test_profile_sync.ProfileSync.test_existing_rules_and_skills_survive_and_docker_copies_are_portable) ... ok
 test_all_shipped_packs_parse_and_merge_via_load_config (test_release_v03_audit.TestReleaseV03Audit.test_all_shipped_packs_parse_and_merge_via_load_config) ... ok
 test_cli_subcommands_and_flags_exist (test_release_v03_audit.TestReleaseV03Audit.test_cli_subcommands_and_flags_exist) ... ok
@@ -91,12 +111,10 @@ test_external_project_finds_pack_rules_and_skill (test_starter_assets.StarterAss
 test_project_overrides_win_and_missing_custom_paths_stay_explicit (test_starter_assets.StarterAssets.test_project_overrides_win_and_missing_custom_paths_stay_explicit) ... ok
 
 ----------------------------------------------------------------------
-Ran 70 tests in 15.035s
+Ran 77 tests in 16.380s
 
 OK
 ```
-
----
 
 ## 2. Outside-In LAN Real-DOM Playwright & Live HTTP Verification (`:8080`)
 

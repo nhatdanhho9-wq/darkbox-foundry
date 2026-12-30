@@ -42,7 +42,15 @@ def check(browser, base, out, device, width, height):
         data = live.value.json()
         if data.get("backend") != "demo" or data["running"] or data["paused"]:
             raise RuntimeError("Only run against an idle, disposable Foundry demo.")
-        report.update(url=page.url, server=root.server_addr(), http=[root.status, live.value.status])
+        srv_addr = root.server_addr() or {}
+        srv_ip = str(srv_addr.get("ipAddress") or "")
+        non_loopback = bool(srv_ip and srv_ip not in {"127.0.0.1", "::1", "0.0.0.0"})
+        report.update(
+            url=page.url,
+            server=srv_addr,
+            non_loopback=non_loopback,
+            http=[root.status, live.value.status],
+        )
         (out / f"{device}-live.json").write_bytes(live.value.body())
         (out / f"{device}-index.html").write_bytes(root.body())
         expect(loc("#foundryName")).to_have_text("Pulse Monitor")
@@ -142,7 +150,7 @@ def check(browser, base, out, device, width, height):
         (out / f"{device}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         context.tracing.stop(path=out / f"{device}-trace.zip")
         context.close()
-    print(device, report["http"], metrics, [step["button"] for step in report["steps"]], "errors", errors)
+    print(device, report["http"], f"non_loopback={report.get('non_loopback')}", metrics, [step["button"] for step in report["steps"]], "errors", errors)
 
 
 if __name__ == "__main__":

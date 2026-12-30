@@ -91,6 +91,7 @@ def run_foundry_loop(
     docker_image: str = "darkbox-foundry-sandbox:latest",
     docker_network: str = "none",
     allow_oauth_egress: bool = False,
+    arsenal_writable: bool = False,
     env_config: Optional[Union[EnvironmentConfig, Dict[str, Any]]] = None,
     tools: Sequence[Union[ToolSpec, Dict[str, Any]]] = (),
     config_dir: Optional[pathlib.Path] = None,
@@ -159,6 +160,7 @@ def run_foundry_loop(
                     "docker_image": docker_image,
                     "docker_network": docker_network,
                     "allow_oauth_egress": allow_oauth_egress,
+                    "arsenal_writable": arsenal_writable,
                     "env_config": eff_env_cfg,
                     "config_dir": config_dir,
                 })
@@ -192,6 +194,7 @@ def run_foundry_loop(
         reached_stagnation = stagnation_limit > 0 and rnd >= 2 and stagnant >= stagnation_limit
         final_review = backend == "demo" or len(votes) >= consensus_quorum or rnd >= max_rounds or reached_stagnation
         jmode = "council" if final_review else "fast"
+        builder_profiles = [pathlib.Path(b.profile_dir).expanduser() for b in builders if b.profile_dir]
         judge_res = run_hybrid_judge(
             workspace_dir,
             ops_room_dir,
@@ -200,6 +203,7 @@ def run_foundry_loop(
             pass_threshold=pass_threshold,
             mode=jmode,
             arsenal_dir=arsenal_dir,
+            profile_dirs=builder_profiles,
             executor=executor,
             builder_results=turn_results,
             demo=backend == "demo",

@@ -156,6 +156,7 @@ def _build_hud_server(
         "docker_image": str(fcfg.get("docker_image") or DEFAULT_DOCKER_IMAGE),
         "docker_network": str(fcfg.get("docker_network") or "none"),
         "allow_oauth_egress": _cfg_bool(fcfg, "allow_oauth_egress"),
+        "arsenal_writable": _cfg_bool(fcfg, "arsenal_writable"),
     }
     return create_hud_server(
         **kwargs, env_config=env_cfg, tools=tools, config_dir=config_dir,
@@ -205,10 +206,11 @@ def main(argv: List[str] | None = None) -> int:
     p_run.add_argument("--pack", action="append", default=[], help="Merge one or more environment pack TOML files")
     p_run.add_argument("--allow-single-slot", action="store_true", help="Override the minimum >= 2 CLI slots guardrail")
     p_run.add_argument("--docker-network", default="", help="Override Docker network. Default is none (no egress).")
-    p_run.add_argument("--allow-oauth-egress", action="store_true", help="Mount /profile read-only even when the Docker network is not none.")
+    p_run.add_argument("--allow-oauth-egress", action="store_true", help="Explicitly mount /profile:ro into Docker Zone 1 containers.")
+    p_run.add_argument("--arsenal-writable", action="store_true", help="Mount /arsenal read-write in Docker Zone 1 (default: read-only).")
 
     p_demo = sub.add_parser("demo", help="Explore a disposable Live HUD with sample reviews and no AI credentials")
-    p_demo.add_argument("--host", default="127.0.0.1")
+    p_demo.add_argument("--host", default="0.0.0.0")
     p_demo.add_argument("--port", type=int, default=8080)
 
     p_serve = sub.add_parser("serve", help="Start the built-in zero-dependency Live Web HUD")
@@ -258,7 +260,7 @@ def main(argv: List[str] | None = None) -> int:
             "hint": (
                 "Generate a starter config with `python3 -m darkbox_foundry.cli doctor --write-config foundry.toml` "
                 "(or `foundry doctor --write-config foundry.toml` after `pip install -e .`), "
-                "or run `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` for a zero-AI preview."
+                "or run `python3 -m darkbox_foundry.cli demo --host 0.0.0.0 --port 8080` for a zero-AI preview."
             ),
         }
         print(json.dumps(err_payload, indent=2, ensure_ascii=False))
@@ -334,6 +336,7 @@ def main(argv: List[str] | None = None) -> int:
         res = {"ok": True, "capabilities": caps}
     elif args.cmd == "judge":
         vcmd = shlex.split(args.verify_cmd) if args.verify_cmd.strip() else None
+        builder_profiles = [pathlib.Path(b.profile_dir).expanduser() for b in builders if b.profile_dir]
         res = run_hybrid_judge(
             paths["workspace_dir"],
             paths["ops_room_dir"],
@@ -342,6 +345,7 @@ def main(argv: List[str] | None = None) -> int:
             pass_threshold=int(fcfg.get("pass_threshold", 85)),
             mode=args.mode,
             arsenal_dir=paths["arsenal_dir"],
+            profile_dirs=builder_profiles,
         )
     elif args.cmd == "list-runs":
         res = list_runs(paths["workspace_dir"], paths["runs_archive_dir"], paths["arsenal_dir"])
@@ -418,6 +422,7 @@ def main(argv: List[str] | None = None) -> int:
                 docker_image=str(fcfg.get("docker_image") or DEFAULT_DOCKER_IMAGE),
                 docker_network=args.docker_network or str(fcfg.get("docker_network") or "none"),
                 allow_oauth_egress=bool(args.allow_oauth_egress) or _cfg_bool(fcfg, "allow_oauth_egress"),
+                arsenal_writable=bool(args.arsenal_writable) or _cfg_bool(fcfg, "arsenal_writable"),
                 env_config=env_cfg,
                 tools=tools,
                 config_dir=cfg_path.parent,

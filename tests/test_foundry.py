@@ -32,6 +32,13 @@ class TestDarkBoxFoundry(unittest.TestCase):
                 AgentSpec("o1", "opencode", str(root / "p_oc"), model="opencode/free"),
             ]
             for s in specs:
+                if s.adapter == "opencode":
+                    with self.assertRaises(ValueError):
+                        build_command_and_env(s, "hello", root, read_only=True, images=["shot.png"], arsenal_dir=ars)
+                    oc_cmd, oc_env = build_command_and_env(s, "hello", root, read_only=False, arsenal_dir=ars)
+                    self.assertEqual(oc_cmd[0], "opencode")
+                    self.assertEqual(oc_env["EVO_ARSENAL"], str(ars.resolve()))
+                    continue
                 cmd, env = build_command_and_env(s, "hello", root, read_only=True, images=["shot.png"], arsenal_dir=ars)
                 self.assertEqual(env["EVO_ARSENAL"], str(ars.resolve()))
                 self.assertIn(str((ars / "bin").resolve()), env["PATH"])

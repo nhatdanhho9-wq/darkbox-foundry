@@ -68,7 +68,22 @@ class TestCapabilitiesAndEnvironment(unittest.TestCase):
             self.assertIn("CUDA_VISIBLE_DEVICES=0", dcmd)
             self.assertIn("RUST_BACKTRACE=1", dcmd)
             self.assertNotIn("HOME=/should_not_override", dcmd)
-            self.assertIn("HOME=/profile", dcmd)
+            self.assertIn("HOME=/tmp/foundry-no-oauth", dcmd)
+            self.assertIn("FOUNDRY_OAUTH_MOUNT=denied", dcmd)
+            self.assertIn(f"{(root / 'arsenal').resolve()}:/arsenal:ro", dcmd)
+
+            dcmd_optin, _ = build_command_and_env(
+                spec,
+                "build app",
+                root / "ws",
+                read_only=False,
+                arsenal_dir=root / "arsenal",
+                backend="docker",
+                allow_oauth_egress=True,
+                env_config=env_cfg,
+                config_dir=cfg_dir,
+            )
+            self.assertIn("HOME=/profile", dcmd_optin)
 
             # Zone 2 read-only judge stays on host (not Docker) and keeps isolated HOME
             jcmd, jenv = build_command_and_env(

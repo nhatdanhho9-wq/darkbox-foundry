@@ -10,14 +10,14 @@ Fresh clone (Python `>= 3.11` + Git, zero `pip` deps; no `foundry` command yet):
 
 ```bash
 cd darkbox-foundry
-python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080
+python3 -m darkbox_foundry.cli demo --host 0.0.0.0 --port 8080
 ```
 
-Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/). Optional editable install for the short `foundry` command:
+The process listens on every interface. On this machine open [http://127.0.0.1:8080/](http://127.0.0.1:8080/). From another machine, use the non-loopback URL printed at startup (`http://<lan-address>:8080/`). Optional editable install for the short `foundry` command:
 
 ```bash
 python3 -m pip install -e .
-foundry demo --host 127.0.0.1 --port 8080
+foundry demo --host 0.0.0.0 --port 8080
 foundry doctor
 ```
 
@@ -30,17 +30,17 @@ foundry doctor
 
 DarkBox Foundry splits **Zone 1 (Build Sandbox)** from **Zone 2 (Host Verification & Judge Council)** with explicit boundaries (not air-gapped "zero-trust" marketing; full threat matrix in [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)):
 
-- **Docker Zone 1 (`adapters.py`, `sandbox.py`):** Non-root UID `10001` (or caller non-root UID:GID on Linux), `--cap-drop=ALL --security-opt=no-new-privileges`, refuses host `$HOME` and its parents (blocks `~/.ssh`, `~/.aws`, `~/.gnupg`). Default `docker_network = "none"` blocks direct container network egress (`lo` only) with `/profile:ro`, **not** indirect staging into shared writable `/workspace` or `/arsenal` mounts (Layer 1 scans both mounts for known tokens/keys/LAN IPs, but obfuscated staging remains a residual risk). Open networks (`bridge`) omit `/profile` (`FOUNDRY_OAUTH_MOUNT=denied`) unless `allow_oauth_egress = true` is explicitly set (enabling both direct network egress and shared-mount staging).
+- **Docker Zone 1 (`adapters.py`, `sandbox.py`):** Non-root UID `10001` (or caller non-root UID:GID on Linux), `--cap-drop=ALL --security-opt=no-new-privileges`, refuses host `$HOME` and its parents (blocks `~/.ssh`, `~/.aws`, `~/.gnupg`). **Fail-closed defaults:** `docker_network = "none"`, `allow_oauth_egress = false` (**`/profile` is NOT mounted at all**, `FOUNDRY_OAUTH_MOUNT=denied`), and `arsenal_writable = false` (**`/arsenal` is mounted `:ro`**) — closing default secret staging into `/workspace` or `/arsenal` at the mount boundary. Opting into `allow_oauth_egress = true` mounts `/profile:ro`. Container writes go to a scratch `/workspace` (and a scratch `/arsenal` only when `arsenal_writable = true`). Promote copies a file back only when it has no profile-file hash and no raw, base64, hex, reversed, urlencoded, or rot13 copy of a profile secret. A custom cipher can still be written into `/workspace`, and an open network can still send the token out.
 - **Local Subprocess (`backend = "local"`):** Isolates `HOME`/`CODEX_HOME` only — shares the host filesystem and host network.
-- **Zone 2 Host Gate (`judge.py`):** Layer 1 scans `/workspace` + `/arsenal` for secrets/private LAN IPs and runs `verify_cmd` recording `exit_code` and redacted `stdout`/`stderr` (unconfigured verify caps at `50/100` and never passes alone). Layer 2 runs Judges on the host (`cwd = ops_room_dir`, `read_only = True`: `codex -s read-only`, `claude`/`grok --permission-mode plan`, `agy --mode plan`; `opencode` lacks a native read-only flag). Loop auto-stops on `HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, or `PAUSED_BY_OPERATOR`.
+- **Zone 2 Host Gate (`judge.py`, `doctor.py`):** Layer 1 scans `/workspace` + `/arsenal` for known secrets/private LAN IPs **plus** raw, Base64/Base64URL/Hex/reversed/ROT13, and SHA-256 binary-copied fingerprints of builder profile secrets (forcing `score = 0` on any hit) and runs `verify_cmd` recording `exit_code` and redacted `stdout`/`stderr` (unconfigured verify caps at `50/100` and never passes alone). Layer 2 runs Judges on the host (`cwd = ops_room_dir`, `read_only = True`: `codex -s read-only`, `claude`/`grok --permission-mode plan`, `agy --mode plan`; **`opencode` is refused fail-closed on host Zone 2** and omitted from `doctor` `[[judges]]`; a pre/post SHA-256 host guard raises `ZONE2_READONLY_VIOLATION` and zeroes score if any Judge mutates workspace files). Loop auto-stops on `HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, or `PAUSED_BY_OPERATOR`.
 
-| Verification Check (full raw logs in [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md)) | Observed Result |
+| Verification Check (compact executive proof at top of [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md)) | Observed Result |
 |---|---|
-| Stdlib unit & integration suite (`python3 -m unittest discover -s tests -v`) | **`70/70` tests OK (`rc=0`, `0` skipped, `0` external runtime deps)** |
-| Real Docker Zone 1 (`2x agy` live CLIs) + Host Zone 2 `Judge-AGY` | `uid=10001`, `CapEff=0`, `/profile:ro`; Layer 1 `unittest` `exit_code=0` (3/3); Zone 2 `94/100` -> `HYBRID_JUDGE_PASSED(95.8,round=1)` |
-| Real Docker Dual-Zone Stagnation & Pause Auto-Stop (`test_docker_dual_zone.py`) | `STAGNATION_AUTO_STOP(2_empty_rounds,round=2)` (stopped at R2 of 4) & `PAUSED_BY_OPERATOR(round=1)` |
-| External-client LAN `:8080` Chromium DOM (`scripts/check_demo.py`, `1440×900` & `390×844`) | `HTTP 200/200`, `overflow=0`, `clipped=[]`, `errors=[]`, Desktop & Mobile `2/2 online`, expanded 8-message scroll `overlapPx=0`, Pause/Resume/+New/Send&Run/Switch all `200 ok=true` |
-| Secret & Private-IP Hygiene (`scan_secret_hygiene(check_private_ips=True)`) | `{"clean": true, "hits": []}` across repo + `/arsenal` staged-leak test blocked |
+| Stdlib unit & integration suite (`python3 -m unittest discover -s tests -v`) | **`77/77` tests OK in `16.311s` (`rc=0`, `0` skipped, `0` external runtime deps). Includes the Docker module.** |
+| Local Docker container suite (`python3 -m unittest tests.test_docker_dual_zone -q`) | **`6` tests OK in `4.149s`.** Containers run `python3 -c`, not a live vendor CLI. Probe: `uid=10001`, `CapEff: 0000000000000000`, `net=lo` (`0.47s`). Opt-in Base64 profile bytes are refused before they reach the host `/workspace`. Also `HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, `PAUSED_BY_OPERATOR`, `opencode` Zone 2 refusal. |
+| Live authenticated `2x agy` Docker Zone 1 + Host Zone 2 `Judge-AGY` (`~144s` wall-clock) | `Agent-AGY-1` `53.78s`, `Agent-AGY-2` `60.09s` (`uid=10001`, `CapEff=0`, `/profile:ro`); Layer 1 `unittest` `exit_code=0` (3/3); Zone 2 `Judge-AGY` `29.86s` (`94/100`) -> `HYBRID_JUDGE_PASSED(95.8,round=1)` |
+| External-client Chromium DOM against `demo --host 0.0.0.0 --port 8080` (`1440×900` & `390×844`) | `HTTP 200/200`, `overflow=0`, `clipped=[]`, `errors=[]`, Desktop & Mobile `2/2 online`, expanded 8-message scroll `overlapPx=0`, Pause/Resume/+New/Send&Run/Switch all `200 ok=true` (LAN IP redacted from tracked repo per zero-leak gate) |
+| Secret & Private-IP Hygiene (`scan_secret_hygiene(check_private_ips=True)`) | `{"clean": true, "hits": []}` across repo + raw/Base64/Hex/reversed/ROT13/PNG-copied profile-secret staging blocked (`score=0`) |
 
 ## System Requirements
 
@@ -78,7 +78,7 @@ Clone this repository and paste this prompt into your AI assistant (full guide: 
 ```text
 Open this repository (darkbox-foundry) and read AI_BOOTSTRAP_PLAYBOOK.md from start to finish.
 1. Run `python3 -m darkbox_foundry.cli doctor` to audit my Python version, Git, Docker daemon/image, existing $HOME OAuth login sessions, and whether I have >= 2 CLI slots ready.
-2. If I have < 2 authenticated CLI slots, explain my exact options (`2x agy`, `agy + codex`, `claude + codex`, or `codex + grok`) and start `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` so I can preview the Live Web HUD immediately.
+2. If I have < 2 authenticated CLI slots, explain my exact options (`2x agy`, `agy + codex`, `claude + codex`, or `codex + grok`) and start `python3 -m darkbox_foundry.cli demo --host 0.0.0.0 --port 8080` so I can preview the Live Web HUD immediately. The bind is all interfaces. Open `http://127.0.0.1:8080/` on this machine, or the non-loopback URL the process prints, from another machine.
 3. Generate `foundry.toml` via `python3 -m darkbox_foundry.cli doctor --write-config foundry.toml`, help me attach an environment pack from `packs/` (`web-fullstack.toml`, `rust-web3.toml`, `gpu-ml.toml`, or `mobile-adb.toml`) plus any custom `[[tools]]` I need, build `Dockerfile.sandbox` with `--build-arg INSTALL_CLIS="codex claude"` if Docker is available, run `init` + `sync-skills`, and verify the full test suite before reporting exact observed output.
 ```
 
@@ -201,11 +201,16 @@ All three workflows (**`+ New Project`**, **`Switch Project`**, and **`Send & Ru
 
 ---
 
-## Browser verification
+## Browser verification (LAN / External Client)
 
-Use a disposable demo on a trusted network. The dashboard has no login. The optional browser test needs Playwright and Chromium on the test client. Set `DEMO_URL` to the server’s reachable LAN URL and run the command below from that client. For a local check, use `http://127.0.0.1:8080/`.
+Use a disposable demo on a trusted network. The dashboard has no login (use `--host 127.0.0.1` on untrusted networks, or `--host 0.0.0.0` on a trusted LAN as shown in Quickstart). To test from another host or container on a trusted LAN, bind `0.0.0.0` on the server and point `scripts/check_demo.py` at the server's LAN address (the example below uses an RFC 5737 documentation IP because tracked repo files enforce `scan_secret_hygiene(check_private_ips=True)` and never commit private RFC 1918 LAN addresses):
 
 ```bash
+# 1. On the server (trusted LAN only — the demo HUD has no authentication):
+python3 -m darkbox_foundry.cli demo --host 0.0.0.0 --port 8080
+
+# 2. On an external client or isolated network namespace (replace with your host's LAN IP from `hostname -I`):
+DEMO_URL="http://198.51.100.10:8080/"
 python3 scripts/check_demo.py "$DEMO_URL" "$HOME/foundry-browser-proof"
 ```
 

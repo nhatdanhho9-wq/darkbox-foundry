@@ -12,7 +12,8 @@ Wheel installs include all four packs, the example rules and the verification sk
 
 ## Operational decisions
 
-- Docker Zone 1 defaults to `--network none`, which blocks packet egress. `/profile` is read-only on that closed network, or when `allow_oauth_egress = true` on an open network. `/workspace` and `/arsenal` stay shared writable mounts, so a process can copy profile bytes onto them. Local mode shares the host filesystem and network.
+- Docker Zone 1 is fail-closed by default: `--network none` (direct egress blocked, `lo` only), `/profile` is **not mounted** (`FOUNDRY_OAUTH_MOUNT=denied`, `allow_oauth_egress = false`), and `/arsenal` is mounted **read-only** (`:ro`, `arsenal_writable = false`). Opting into `allow_oauth_egress = true` mounts `/profile:ro` and activates host Layer 1 profile-secret fingerprinting (SHA-256 auth-file copy even in binaries + raw/Base64/Base64URL/Hex/reversed/URL-encoded/ROT13 matching across `/workspace` and `/arsenal`, scoring `0/100` on any hit); custom-cipher staging and network egress under `bridge` remain opt-in residual risks. Local mode shares the host filesystem and network.
+- Zone 2 host Judges enforce verified native read-only CLI modes (`codex -s read-only`, `claude`/`grok --permission-mode plan`, `agy --mode plan`). `opencode` lacks a native read-only CLI flag and is refused fail-closed (`ValueError` in `adapters.py`, `UNSAFE_ZONE2_JUDGE_ADAPTER:opencode` in `judge.py`, omitted from `[[judges]]` in `doctor.py`).
 - Keep the HUD on a trusted interface. It has operator controls and no user authentication.
 - Skill sync preserves conflicting originals as hidden backups. Docker uses real copies because host symlink targets can be outside the container.
 - A failed verification replaces previous Council results in the HUD. Project changes through the HUD archive the previous verdicts separately from the build workspace.

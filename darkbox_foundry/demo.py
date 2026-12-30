@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import socket
 from pathlib import Path
 import tempfile
 
@@ -120,12 +121,32 @@ def prepare_demo(root: Path) -> dict:
     return dict(**paths, tools=tools, builders=builders, judges=judges, executor=demo_turn, backend="demo", name="DarkBox Foundry")
 
 
+def _advertised_urls(host: str, port: int) -> list[str]:
+    """URLs a browser can open. Runtime only. Do not write the addresses into the repo."""
+    if host not in ("0.0.0.0", "::", ""):
+        return [f"http://{host}:{port}/"]
+    urls = [f"http://127.0.0.1:{port}/"]
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("192.0.2.1", 9))
+        ip = sock.getsockname()[0]
+    except OSError:
+        ip = ""
+    finally:
+        sock.close()
+    if ip and not ip.startswith("127."):
+        urls.append(f"http://{ip}:{port}/")
+    return urls
+
+
 def serve_demo(host: str, port: int) -> int:
     with tempfile.TemporaryDirectory(prefix="foundry-demo-") as temp:
         options = prepare_demo(Path(temp))
         with create_hud_server(host=host, port=port, **options) as server:
             bound = server.server_address[1]
-            print(f"Foundry demo (sample reviews, no AI) at http://{host}:{bound}/", flush=True)
+            urls = ", ".join(_advertised_urls(host, bound))
+            print(f"Foundry demo (sample reviews, no AI) listening on {host}:{bound}", flush=True)
+            print(f"Open: {urls}", flush=True)
             try:
                 server.serve_forever()
             except KeyboardInterrupt:

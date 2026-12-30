@@ -12,16 +12,24 @@ Runs on the host. CLI review modes request read-only inspection where supported.
 """
 from __future__ import annotations
 
+import base64
+import codecs
 import concurrent.futures
 import datetime as dt
+import gzip
+import hashlib
+import io
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence
+import urllib.parse
+import zipfile
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from .adapters import AgentSpec, ExecResult, run_agent_local
+from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec, ExecResult, run_agent_local
 
 SECRET_PATTERNS = (
     ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
@@ -52,6 +60,205 @@ PRIVATE_IP_PATTERNS = (
 )
 SKIP_DIRS = {".git", "node_modules", "target", ".venvs", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "build"}
 BINARY_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".pdf", ".zip", ".tar", ".gz", ".whl", ".pyc", ".so", ".dylib", ".dll", ".exe", ".wasm", ".db", ".sqlite", ".sqlite3"}
+_PROFILE_NON_SECRET_KEYS = frozenset({
+    "type", "token_type", "scope", "scopes", "url", "base_url", "issuer", "audience",
+    "model", "default_model", "name", "email", "provider", "version", "path",
+    "expires_at", "created_at", "updated_at", "expiry", "client_id", "account_id",
+    "theme", "mode", "locale", "language", "editor", "shell",
+})
+_PROFILE_AUTH_MARKERS = ("auth", "cred", "token", "oauth", "session", "account", "secret", "key")
+_WS_BYTES_RE = re.compile(rb"\s+")
+
+
+def _extract_json_secret_strings(obj: Any, out: Set[str], *, parent_key: str = "") -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            kl = str(k).strip().lower()
+            if kl in _PROFILE_NON_SECRET_KEYS:
+                continue
+            _extract_json_secret_strings(v, out, parent_key=kl)
+    elif isinstance(obj, list):
+        for item in obj:
+            _extract_json_secret_strings(item, out, parent_key=parent_key)
+    elif isinstance(obj, str):
+        val = obj.strip()
+        if len(val) >= 16 and not val.startswith(("http://", "https://", "/")) and " " not in val:
+            out.add(val)
+
+
+def _is_profile_auth_file(rel_posix: str, suffix: str) -> bool:
+    low = rel_posix.lower()
+    if low.endswith((".md", ".txt", ".rst")) and not any(m in low for m in ("token", "secret", "cred", "auth")):
+        return False
+    if ".foundry-backup" in low or "/skills/" in f"/{low}":
+        return False
+    if suffix in (".json", ".token", ".key", ".pem", ".env"):
+        return True
+    return any(m in low for m in _PROFILE_AUTH_MARKERS)
+
+
+def collect_profile_fingerprints(
+    profile_dirs: Sequence[pathlib.Path],
+    max_file_bytes: int = 250_000,
+) -> Dict[str, Any]:
+    """Build non-reversible/in-memory match signatures for secrets stored in builder profiles.
+
+    Used by Zone 2 Layer 1 on the host to detect raw OR obfuscated staging (exact file copy,
+    raw secret bytes, Base64, URL-safe Base64, Hex, reversed, URL-encoded, ROT13) into
+    `/workspace` or `/arsenal` without ever logging raw credential material.
+    """
+    file_hashes: Set[str] = set()
+    raw_secrets: Set[str] = set()
+    seen_dirs: Set[pathlib.Path] = set()
+
+    for pdir in profile_dirs:
+        try:
+            root = pathlib.Path(pdir).expanduser().resolve()
+        except OSError:
+            continue
+        if not root.is_dir() or root in seen_dirs:
+            continue
+        seen_dirs.add(root)
+        for fp in root.rglob("*"):
+            if not fp.is_file() or any(part in SKIP_DIRS for part in fp.parts):
+                continue
+            rel = fp.relative_to(root).as_posix()
+            if not _is_profile_auth_file(rel, fp.suffix.lower()):
+                continue
+            try:
+                sz = fp.stat().st_size
+                if sz < 8 or sz > max_file_bytes:
+                    continue
+                raw = fp.read_bytes()
+            except OSError:
+                continue
+            if not raw.strip():
+                continue
+            file_hashes.add(hashlib.sha256(raw).hexdigest())
+            txt = raw.decode("utf-8", errors="ignore").strip()
+            if not txt:
+                continue
+            parsed_json = False
+            if txt.startswith(("{", "[")):
+                try:
+                    _extract_json_secret_strings(json.loads(txt), raw_secrets)
+                    parsed_json = True
+                except Exception:
+                    parsed_json = False
+            if not parsed_json:
+                for line in txt.splitlines():
+                    ln = line.strip()
+                    if not ln or ln.startswith("#"):
+                        continue
+                    if "=" in ln:
+                        ln = ln.split("=", 1)[1].strip().strip("\"'")
+                    if len(ln) >= 16 and " " not in ln:
+                        raw_secrets.add(ln)
+
+    encoded_variants: List[Tuple[str, bytes, bool]] = []
+    for sec in sorted(raw_secrets):
+        b = sec.encode("utf-8", errors="ignore")
+        if len(b) < 16:
+            continue
+        encoded_variants.append(("raw", b, False))
+        b64 = base64.b64encode(b).rstrip(b"=")
+        if len(b64) >= 16:
+            encoded_variants.append(("base64", b64, False))
+        b64u = base64.urlsafe_b64encode(b).rstrip(b"=")
+        if len(b64u) >= 16 and b64u != b64:
+            encoded_variants.append(("base64url", b64u, False))
+        # 3-phase Base64/Base64url interior slices defeat prefix/suffix byte-alignment evasion
+        for pad in (b"", b"A", b"AA"):
+            for tag_name, fn in (("base64", base64.b64encode), ("base64url", base64.urlsafe_b64encode)):
+                shifted = fn(pad + b).rstrip(b"=")[4:-4]
+                if len(shifted) >= 16 and not any(v[1] == shifted for v in encoded_variants):
+                    encoded_variants.append((tag_name, shifted, False))
+        hex_b = b.hex().encode("ascii")
+        encoded_variants.append(("hex", hex_b, True))
+        rev_b = sec[::-1].encode("utf-8", errors="ignore")
+        if rev_b != b:
+            encoded_variants.append(("reversed", rev_b, False))
+        url_b = urllib.parse.quote(sec, safe="").encode("ascii", errors="ignore")
+        if url_b != b and len(url_b) >= 16:
+            encoded_variants.append(("urlencoded", url_b, False))
+        rot_b = codecs.encode(sec, "rot_13").encode("utf-8", errors="ignore")
+        if rot_b != b:
+            encoded_variants.append(("rot13", rot_b, False))
+        if len(b) >= 40:
+            encoded_variants.append(("chunk_head", b[:24], False))
+            encoded_variants.append(("chunk_tail", b[-24:], False))
+
+    return {
+        "file_hashes": file_hashes,
+        "encoded_variants": encoded_variants,
+        "raw_secrets": sorted(raw_secrets, key=len, reverse=True),
+        "secret_count": len(raw_secrets),
+    }
+
+
+def _match_fingerprint_payload(
+    raw_bytes: bytes,
+    fingerprints: Dict[str, Any],
+    *,
+    suffix: str = "",
+    max_file_bytes: int = 250_000,
+) -> Optional[str]:
+    """Match raw, whitespace-wrapped (e.g. 76-col base64/hex), gzip, or zip payloads against profile fingerprints."""
+    if not raw_bytes:
+        return None
+
+    def _scan_one(buf: bytes) -> Optional[str]:
+        if not buf:
+            return None
+        if hashlib.sha256(buf).hexdigest() in fingerprints["file_hashes"]:
+            return "profile_auth_file_copy"
+        buf_lower: Optional[bytes] = None
+        compact: Optional[bytes] = None
+        compact_lower: Optional[bytes] = None
+        for kind, needle, ci in fingerprints["encoded_variants"]:
+            if ci:
+                if buf_lower is None:
+                    buf_lower = buf.lower()
+                matched = needle in buf_lower
+                if not matched:
+                    if compact is None:
+                        compact = _WS_BYTES_RE.sub(b"", buf)
+                    if compact_lower is None:
+                        compact_lower = compact.lower()
+                    matched = needle in compact_lower
+            else:
+                matched = needle in buf
+                if not matched:
+                    if compact is None:
+                        compact = _WS_BYTES_RE.sub(b"", buf)
+                    matched = needle in compact
+            if matched:
+                return "profile_secret_staged" if kind == "raw" else f"profile_secret_obfuscated_{kind}"
+        return None
+
+    direct = _scan_one(raw_bytes)
+    if direct:
+        return direct
+    if raw_bytes[:2] == b"\x1f\x8b" or suffix == ".gz":
+        try:
+            decomp = gzip.decompress(raw_bytes)[: max_file_bytes * 2]
+            ghit = _scan_one(decomp)
+            if ghit:
+                return f"{ghit}_gz"
+        except Exception:
+            pass
+    if raw_bytes[:4] == b"PK\x03\x04" or suffix == ".zip":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                for info in zf.infolist()[:64]:
+                    if info.is_dir() or info.file_size > max_file_bytes * 2:
+                        continue
+                    zhit = _scan_one(zf.read(info)[: max_file_bytes * 2])
+                    if zhit:
+                        return f"{zhit}_zip"
+        except Exception:
+            pass
+    return None
 
 
 def scan_secret_hygiene(
@@ -59,23 +266,49 @@ def scan_secret_hygiene(
     max_file_bytes: int = 250_000,
     *,
     check_private_ips: bool = True,
+    profile_dirs: Sequence[pathlib.Path] = (),
 ) -> Dict[str, Any]:
-    """Scan workspace text files for accidental private keys, API tokens, or private LAN IPs."""
+    """Scan workspace files for private keys, API tokens, private LAN IPs, and staged profile secrets."""
     patterns = SECRET_PATTERNS + (PRIVATE_IP_PATTERNS if check_private_ips else ())
+    fingerprints = collect_profile_fingerprints(profile_dirs, max_file_bytes=max_file_bytes) if profile_dirs else None
+    has_fp = bool(fingerprints and (fingerprints["file_hashes"] or fingerprints["encoded_variants"]))
+    resolved_profiles = {pathlib.Path(p).expanduser().resolve() for p in profile_dirs if p}
     hits: List[str] = []
     if workspace_dir.is_dir():
         for fp in workspace_dir.rglob("*"):
             if not fp.is_file() or any(part in SKIP_DIRS for part in fp.parts):
                 continue
-            if fp.suffix.lower() in BINARY_EXTS:
-                continue
             try:
-                if fp.stat().st_size > max_file_bytes:
+                fp_res = fp.resolve()
+                if any(fp_res.is_relative_to(p) for p in resolved_profiles):
                     continue
-                txt = fp.read_text(encoding="utf-8", errors="ignore")
+                sz = fp.stat().st_size
+                if sz > max_file_bytes:
+                    continue
             except OSError:
                 continue
             rel = fp.relative_to(workspace_dir).as_posix()
+            is_binary = fp.suffix.lower() in BINARY_EXTS
+
+            if has_fp and fingerprints is not None:
+                try:
+                    raw_bytes = fp.read_bytes()
+                except OSError:
+                    raw_bytes = b""
+                fp_hit = _match_fingerprint_payload(
+                    raw_bytes, fingerprints, suffix=fp.suffix.lower(), max_file_bytes=max_file_bytes
+                )
+                if fp_hit:
+                    hits.append(f"{fp_hit}:{rel}")
+                    if len(hits) >= 20:
+                        return {"clean": False, "hits": hits}
+
+            if is_binary:
+                continue
+            try:
+                txt = fp.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
             for label, rx in patterns:
                 if rx.search(txt):
                     hits.append(f"{label}:{rel}")
@@ -84,10 +317,57 @@ def scan_secret_hygiene(
     return {"clean": len(hits) == 0, "hits": hits}
 
 
-def _safe_output(text: str) -> str:
-    """Filter known secrets and private addresses before publishing verification logs."""
+def promote_clean_tree(
+    src: pathlib.Path,
+    dest: pathlib.Path,
+    profile_dirs: Sequence[pathlib.Path] = (),
+    *,
+    baseline_hashes: Optional[Dict[str, str]] = None,
+) -> List[str]:
+    """Copy clean created/modified files from `src` onto `dest`, skipping files carrying profile secrets.
+
+    Docker Zone 1 writes the opt-in OAuth mount into a scratch tree. Only files that
+    pass `scan_secret_hygiene` (and differ from `baseline_hashes` when provided, so
+    parallel builders never overwrite a peer's edits to untouched files) are copied back.
+    Returns the relative paths that were refused.
+    """
+    refused: List[str] = []
+    if not src.is_dir():
+        return refused
+    report = scan_secret_hygiene(src, profile_dirs=profile_dirs)
+    blocked = set()
+    for hit in report["hits"]:
+        _, _, rel = hit.partition(":")
+        if rel:
+            blocked.add(rel)
+            refused.append(rel)
+    dest.mkdir(parents=True, exist_ok=True)
+    for fp in src.rglob("*"):
+        if not fp.is_file() or any(part in SKIP_DIRS for part in fp.parts):
+            continue
+        rel = fp.relative_to(src).as_posix()
+        if rel in blocked:
+            continue
+        if baseline_hashes is not None and rel in baseline_hashes:
+            try:
+                cur_hash = hashlib.sha256(fp.read_bytes()).hexdigest()
+                if cur_hash == baseline_hashes[rel]:
+                    continue
+            except OSError:
+                continue
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(fp, target)
+    return refused
+
+
+def _safe_output(text: str, extra_secrets: Sequence[str] = ()) -> str:
+    """Filter known secrets, opaque profile secrets, and private addresses before publishing verification logs."""
     for _, pattern in SECRET_PATTERNS + PRIVATE_IP_PATTERNS:
         text = pattern.sub("[redacted]", text)
+    for sec in extra_secrets:
+        if sec and sec in text:
+            text = text.replace(sec, "[redacted]")
     return text
 
 
@@ -98,9 +378,13 @@ def run_layer1_checks(
     *,
     check_private_ips: bool = True,
     arsenal_dir: Optional[pathlib.Path] = None,
+    profile_dirs: Sequence[pathlib.Path] = (),
 ) -> Dict[str, Any]:
-    """Run deterministic 0-token checks: secret/LAN-IP hygiene (workspace + optional arsenal) + verification command."""
-    hygiene = scan_secret_hygiene(workspace_dir, check_private_ips=check_private_ips)
+    """Run deterministic 0-token checks: secret/LAN-IP/profile-staging hygiene (workspace + arsenal) + verify_cmd."""
+    profile_raw_secrets: List[str] = (
+        collect_profile_fingerprints(profile_dirs)["raw_secrets"] if profile_dirs else []
+    )
+    hygiene = scan_secret_hygiene(workspace_dir, check_private_ips=check_private_ips, profile_dirs=profile_dirs)
     hits = list(hygiene["hits"])
     if arsenal_dir is not None and arsenal_dir.is_dir():
         try:
@@ -108,7 +392,7 @@ def run_layer1_checks(
         except OSError:
             same_dir = False
         if not same_dir:
-            ars_hyg = scan_secret_hygiene(arsenal_dir, check_private_ips=check_private_ips)
+            ars_hyg = scan_secret_hygiene(arsenal_dir, check_private_ips=check_private_ips, profile_dirs=profile_dirs)
             for h in ars_hyg["hits"]:
                 label, _, rel = h.partition(":")
                 hits.append(f"{label}:arsenal/{rel}" if rel else f"arsenal:{h}")
@@ -132,8 +416,12 @@ def run_layer1_checks(
             empty_suite = bool(re.search(r"^Ran 0 tests? in ", proc.stderr, re.MULTILINE))
             verify_ok = proc.returncode == 0 and not empty_suite
             status = "no_tests" if empty_suite else "passed" if verify_ok else "failed"
-            evidence.update(status=status, exit_code=proc.returncode,
-                            stdout=_safe_output(proc.stdout)[-16384:], stderr=_safe_output(proc.stderr)[-16384:])
+            evidence.update(
+                status=status,
+                exit_code=proc.returncode,
+                stdout=_safe_output(proc.stdout, profile_raw_secrets)[-16384:],
+                stderr=_safe_output(proc.stderr, profile_raw_secrets)[-16384:],
+            )
             verify_tail = (evidence["stdout"] + "\n" + evidence["stderr"]).strip()[-400:]
         except subprocess.TimeoutExpired:
             verify_ok = False
@@ -141,10 +429,12 @@ def run_layer1_checks(
             evidence.update(status="timeout", stderr=verify_tail)
         except OSError as exc:
             verify_ok = False
-            verify_tail = _safe_output(f"exec_error: {exc}")
+            verify_tail = _safe_output(f"exec_error: {exc}", profile_raw_secrets)
             evidence.update(status="exec_error", stderr=verify_tail)
     if verify_ok:
         score += 50
+    if not hygiene_clean:
+        score = 0
 
     return {
         "ok": True,
@@ -210,6 +500,23 @@ def _collect_screenshots(workspace_dir: pathlib.Path, limit: int = 2) -> List[st
     return [str(p) for p in shots[:limit]]
 
 
+def _snapshot_workspace(workspace_dir: pathlib.Path) -> Dict[str, Tuple[int, str]]:
+    """Capture deterministic `(size, sha256)` state of workspace files before/after Zone 2 judging."""
+    snap: Dict[str, Tuple[int, str]] = {}
+    if not workspace_dir.is_dir():
+        return snap
+    for fp in sorted(workspace_dir.rglob("*")):
+        if not fp.is_file() or any(part in SKIP_DIRS for part in fp.parts):
+            continue
+        rel = fp.relative_to(workspace_dir).as_posix()
+        try:
+            raw_b = fp.read_bytes()
+            snap[rel] = (len(raw_b), hashlib.sha256(raw_b).hexdigest())
+        except OSError:
+            continue
+    return snap
+
+
 def run_hybrid_judge(
     workspace_dir: pathlib.Path,
     ops_room_dir: pathlib.Path,
@@ -219,6 +526,7 @@ def run_hybrid_judge(
     pass_threshold: int = 85,
     mode: str = "council",
     arsenal_dir: Optional[pathlib.Path] = None,
+    profile_dirs: Sequence[pathlib.Path] = (),
     executor: Callable[..., ExecResult] = run_agent_local,
     builder_results: Optional[Sequence[Dict[str, Any]]] = None,
     demo: bool = False,
@@ -242,7 +550,7 @@ def run_hybrid_judge(
         pending.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
         pending.replace(dest)
 
-    l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd, arsenal_dir=arsenal_dir)
+    l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd, arsenal_dir=arsenal_dir, profile_dirs=profile_dirs)
     if builder_results is not None:
         l1["builders"] = sorted(builder_results, key=lambda r: r["agent"])
         successful = {r["agent"] for r in builder_results if r["ok"] and r["rc"] == 0}
@@ -292,6 +600,24 @@ def run_hybrid_judge(
     summary["verification"] = {k: l1["verification"][k] for k in ("status", "exit_code")}
 
     def _run_one(spec: AgentSpec) -> Dict[str, Any]:
+        adapter_low = spec.adapter.strip().lower()
+        if adapter_low in UNSAFE_ZONE2_ADAPTERS:
+            msg = f"UNSAFE_ZONE2_JUDGE_ADAPTER:{adapter_low} has no verified native read-only CLI flag"
+            return {
+                "judge": spec.id,
+                "adapter": spec.adapter,
+                "model": spec.model,
+                "ok": False,
+                "rc": -2,
+                "elapsed_sec": 0.0,
+                "verdict": {
+                    "pass": False,
+                    "score": 0,
+                    "blockers": [msg],
+                    "strengths": [],
+                    "summary": msg,
+                },
+            }
         focus = spec.focus or "adversarial code, security, and product quality audit"
         cap_section = f"CAPABILITY MAP EXCERPT:\n{cap_map_excerpt}\n\n" if cap_map_excerpt else ""
         files_section = (
@@ -322,11 +648,19 @@ def run_hybrid_judge(
             "verdict": verdict,
         }
 
+    pre_ws_snap = _snapshot_workspace(workspace_dir)
     judge_results: List[Dict[str, Any]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(selected)) as ex:
         for fut in concurrent.futures.as_completed([ex.submit(_run_one, s) for s in selected]):
             judge_results.append(fut.result())
     judge_results.sort(key=lambda r: r["judge"])
+
+    post_ws_snap = _snapshot_workspace(workspace_dir)
+    mutated_files = sorted(
+        k for k in (set(pre_ws_snap) | set(post_ws_snap))
+        if pre_ws_snap.get(k) != post_ws_snap.get(k)
+    )
+    workspace_untouched = len(mutated_files) == 0
 
     valid = [r for r in judge_results if r["ok"]]
     scores = [int(r["verdict"].get("score") or 0) for r in valid]
@@ -335,15 +669,22 @@ def run_hybrid_judge(
     quorum = 1 if len(selected) == 1 else (len(selected) // 2 + 1)
     blockers = [
         f"[{r['judge']}] {str(b).strip()}"
-        for r in valid
-        for b in (r["verdict"].get("blockers") or [])
-        if str(b).strip()
+        for r in judge_results
+        for b in ((r.get("verdict") or {}).get("blockers") or [])
+        if str(b).strip() and (r["ok"] or str(b).startswith("UNSAFE_ZONE2_JUDGE_ADAPTER:"))
     ]
+    if not workspace_untouched:
+        blockers.insert(
+            0,
+            f"[Zone2-Guard] ZONE2_READONLY_VIOLATION: workspace modified during read-only audit ({', '.join(mutated_files[:5])})",
+        )
 
-    final_score = round(0.30 * float(l1["score"]) + 0.70 * avg_ai, 1)
+    final_score = round(0.30 * float(l1["score"]) + 0.70 * avg_ai, 1) if workspace_untouched else 0.0
     # A fast review is advisory when the loop has a larger Council available.
     provisional = builder_results is not None and len(selected) < len(judges)
-    final_pass = bool(not provisional and l1["pass"] and sum(passes) >= quorum and avg_ai >= pass_threshold)
+    final_pass = bool(
+        workspace_untouched and not provisional and l1["pass"] and sum(passes) >= quorum and avg_ai >= pass_threshold
+    )
 
     out = {
         "ok": True,
@@ -352,6 +693,8 @@ def run_hybrid_judge(
         "layer1": l1,
         "layer2": {
             "provisional": provisional,
+            "workspace_untouched": workspace_untouched,
+            "workspace_mutated_files": mutated_files,
             "judges_ok": len(valid),
             "judges_total": len(selected),
             "pass_votes": sum(passes),

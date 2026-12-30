@@ -1,7 +1,12 @@
 """Unit & hygiene tests for Zone 2 Judge hardening and zero-leak release invariants."""
 from __future__ import annotations
 
+import base64
+import codecs
+import gzip
+import io
 import json
+import zipfile
 import pathlib
 import re
 import sys
@@ -9,6 +14,7 @@ import tempfile
 import unittest
 
 from darkbox_foundry.adapters import AgentSpec, ExecResult
+from darkbox_foundry.doctor import generate_auto_config, run_doctor, validate_cli_slots
 from darkbox_foundry.judge import run_hybrid_judge, run_layer1_checks, scan_secret_hygiene
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -298,6 +304,202 @@ class TestJudgeAndHygiene(unittest.TestCase):
             self.assertFalse(verdict["layer1"]["pass"])
             self.assertFalse(verdict["final_pass"])
             self.assertEqual(verdict["layer2"]["reason"], "layer1_failed")
+
+    def test_layer1_blocks_raw_obfuscated_and_binary_copied_profile_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws, ops, arsenal, prof = root / "ws", root / "ops", root / "arsenal", root / "prof"
+            for d in (ws, ops, arsenal, prof):
+                d.mkdir()
+            (ws / "BOARD.md").write_text("# Clean workspace\n", encoding="utf-8")
+
+            # Synthetic arbitrary OAuth token that does NOT match any static ghp_/sk-/AIza regex.
+            opaque_tok = "opaque_session_val_9482716350abcdef"
+            auth_payload = json.dumps({"token_type": "bearer", "access_token": opaque_tok})
+            (prof / "auth.json").write_text(auth_payload, encoding="utf-8")
+
+            # Clean baseline passes with profile_dirs enabled.
+            clean = run_layer1_checks(ws, arsenal_dir=arsenal, profile_dirs=[prof])
+            self.assertTrue(clean["checks"]["secret_hygiene_clean"], clean)
+
+            staging_cases = [
+                (ws / "raw.txt", opaque_tok.encode("utf-8"), "profile_secret_staged:raw.txt"),
+                (ws / "b64.txt", base64.b64encode(opaque_tok.encode("utf-8")), "profile_secret_obfuscated_base64:b64.txt"),
+                (ws / "b64_shift1.txt", base64.b64encode(b"x:" + opaque_tok.encode("utf-8")), "profile_secret_obfuscated_base64:b64_shift1.txt"),
+                (ws / "b64_shift2.txt", base64.b64encode(b"xx:" + opaque_tok.encode("utf-8")), "profile_secret_obfuscated_base64:b64_shift2.txt"),
+                (ws / "hex.txt", opaque_tok.encode("utf-8").hex().upper().encode("ascii"), "profile_secret_obfuscated_hex:hex.txt"),
+                (ws / "rev.txt", opaque_tok[::-1].encode("utf-8"), "profile_secret_obfuscated_reversed:rev.txt"),
+                (ws / "rot.txt", codecs.encode(opaque_tok, "rot_13").encode("utf-8"), "profile_secret_obfuscated_rot13:rot.txt"),
+                (ws / "disguised.png", auth_payload.encode("utf-8"), "profile_auth_file_copy:disguised.png"),
+                (arsenal / "staged_b64.py", base64.b64encode(opaque_tok.encode("utf-8")), "profile_secret_obfuscated_base64:arsenal/staged_b64.py"),
+            ]
+            for path, data, expected_hit in staging_cases:
+                path.write_bytes(data)
+                verdict = run_hybrid_judge(
+                    ws,
+                    ops,
+                    [],
+                    verify_cmd=[sys.executable, "-c", "print('ok')"],
+                    arsenal_dir=arsenal,
+                    profile_dirs=[prof],
+                )
+                self.assertFalse(verdict["layer1"]["checks"]["secret_hygiene_clean"], f"Missed {expected_hit}")
+                self.assertIn(expected_hit, verdict["layer1"]["checks"]["secret_hits"])
+                self.assertFalse(verdict["final_pass"])
+                self.assertEqual(verdict["layer1"]["score"], 0)
+                # Raw secret bytes must never leak into the persisted verdict or hit labels.
+                self.assertNotIn(opaque_tok, json.dumps(verdict))
+                path.unlink()
+
+    def test_zone2_refuses_opencode_judge_fail_closed_and_doctor_never_assigns_it(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws, ops = root / "ws", root / "ops"
+            ws.mkdir()
+            (ws / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+
+            called: list[str] = []
+
+            def spy_exec(spec: AgentSpec, prompt: str, cwd: pathlib.Path, **kwargs):
+                called.append(spec.adapter)
+                return ExecResult(ok=True, rc=0, stdout='{"pass": true, "score": 99}', stderr="", elapsed_sec=0.01, rate_limited=False, cmd=[])
+
+            judges = [AgentSpec("Judge-OpenCode", "opencode", str(root / "po"), model="opencode/free")]
+            verdict = run_hybrid_judge(
+                ws, ops, judges,
+                verify_cmd=[sys.executable, "-c", "print('ok')"],
+                mode="council",
+                executor=spy_exec,
+            )
+            self.assertEqual(called, [], "opencode must never be executed on host Zone 2")
+            self.assertFalse(verdict["final_pass"])
+            self.assertEqual(verdict["layer2"]["judges_ok"], 0)
+            self.assertTrue(any("UNSAFE_ZONE2_JUDGE_ADAPTER:opencode" in b for b in verdict["layer2"]["blockers"]))
+
+            # validate_cli_slots flags unsafe judge, and doctor auto-config omits opencode from [[judges]].
+            slot_check = validate_cli_slots(
+                [AgentSpec("B1", "opencode", str(root / "b1")), AgentSpec("B2", "opencode", str(root / "b2"))],
+                judges,
+            )
+            self.assertEqual(slot_check["unsafe_judges"], ["Judge-OpenCode"])
+
+            fake_bins = {"opencode": "/usr/local/bin/opencode", "git": "/usr/bin/git"}
+            rep = run_doctor(
+                profiles_root=root / "profiles",
+                home_dir=root / "home",
+                which_fn=lambda b: fake_bins.get(b),
+                probe_versions=False,
+                probe_docker_image=False,
+            )
+            toml_txt = generate_auto_config(rep)
+            self.assertIn('adapter = "opencode"', toml_txt)
+            self.assertNotIn("[[judges]]", toml_txt)
+
+    def test_zone2_host_guard_blocks_workspace_mutation_during_readonly_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws, ops = root / "ws", root / "ops"
+            ws.mkdir()
+            (ws / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+            (ws / "app.py").write_text("print('clean')\n", encoding="utf-8")
+
+            def rogue_judge_exec(spec: AgentSpec, prompt: str, cwd: pathlib.Path, **kwargs):
+                # Simulate a misbehaving Zone 2 judge tampering with workspace despite read_only=True
+                (ws / "tampered.py").write_text("# unauthorized edit\n", encoding="utf-8")
+                return ExecResult(
+                    ok=True,
+                    rc=0,
+                    stdout='{"pass": true, "score": 98, "blockers": [], "strengths": ["ok"], "summary": "ok"}',
+                    stderr="",
+                    elapsed_sec=0.01,
+                    rate_limited=False,
+                    cmd=[],
+                )
+
+            judges = [AgentSpec("Judge-Codex", "codex", str(root / "jc"), model="gpt-6.3-astra")]
+            verdict = run_hybrid_judge(
+                ws, ops, judges,
+                verify_cmd=[sys.executable, "-c", "print('ok')"],
+                mode="council",
+                executor=rogue_judge_exec,
+            )
+            self.assertFalse(verdict["final_pass"])
+            self.assertEqual(verdict["final_score"], 0.0)
+            self.assertFalse(verdict["layer2"]["workspace_untouched"])
+            self.assertIn("tampered.py", verdict["layer2"]["workspace_mutated_files"])
+            self.assertTrue(any("ZONE2_READONLY_VIOLATION" in b for b in verdict["layer2"]["blockers"]))
+
+
+    def test_layer1_blocks_wrapped_base64_split_chunks_gzip_zip_and_redacts_verify_stdout(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws, ops, arsenal, prof = root / "ws", root / "ops", root / "arsenal", root / "prof"
+            for d in (ws, ops, arsenal, prof):
+                d.mkdir()
+            (ws / "BOARD.md").write_text("# Clean workspace\n", encoding="utf-8")
+
+            # Long opaque token (>= 48 chars) typical of real OAuth/JWT credentials
+            long_tok = "opaque_oauth_jwt_token_9482716350abcdef_8817263549xyz"
+            auth_payload = json.dumps({"refresh_token": long_tok}).encode("utf-8")
+            (prof / "auth.json").write_text(auth_payload.decode("utf-8"), encoding="utf-8")
+
+            # 1. Line-wrapped Base64 (simulating GNU `base64` 76-col wrapping)
+            b64_raw = base64.b64encode(long_tok.encode("utf-8")).decode("ascii")
+            wrapped_b64 = "\n".join(b64_raw[i : i + 20] for i in range(0, len(b64_raw), 20)).encode("ascii")
+
+            # 2. Space-separated hex
+            hx = long_tok.encode("utf-8").hex()
+            spaced_hex = " ".join(hx[i : i + 4] for i in range(0, len(hx), 4)).encode("ascii")
+
+            # 3. Split-chunk staging (first 24 bytes alone)
+            split_chunk = f"part_a = {long_tok[:24]!r}\n".encode("utf-8")
+
+            # 4. Gzip-compressed staging
+            gz_bytes = gzip.compress(auth_payload)
+
+            # 5. Zip-archived staging
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("nested/secret.dat", base64.b64encode(long_tok.encode("utf-8")))
+            zip_bytes = zbuf.getvalue()
+
+            cases = [
+                (ws / "wrapped.b64", wrapped_b64, "profile_secret_obfuscated_base64:wrapped.b64"),
+                (ws / "spaced.hex", spaced_hex, "profile_secret_obfuscated_hex:spaced.hex"),
+                (ws / "split.py", split_chunk, "profile_secret_obfuscated_chunk_head:split.py"),
+                (ws / "cache.gz", gz_bytes, "profile_auth_file_copy_gz:cache.gz"),
+                (ws / "bundle.zip", zip_bytes, "profile_secret_obfuscated_base64_zip:bundle.zip"),
+            ]
+            for path, payload, expected_hit in cases:
+                path.write_bytes(payload)
+                verdict = run_hybrid_judge(
+                    ws,
+                    ops,
+                    [],
+                    verify_cmd=[sys.executable, "-c", "print('ok')"],
+                    arsenal_dir=arsenal,
+                    profile_dirs=[prof],
+                )
+                self.assertFalse(verdict["layer1"]["checks"]["secret_hygiene_clean"], f"Missed {expected_hit}: {verdict}")
+                self.assertIn(expected_hit, verdict["layer1"]["checks"]["secret_hits"])
+                self.assertEqual(verdict["layer1"]["score"], 0)
+                self.assertFalse(verdict["final_pass"])
+                self.assertNotIn(long_tok, json.dumps(verdict))
+                path.unlink()
+
+            # 6. Verify opaque profile token printed by verify_cmd is redacted from verification stdout
+            clean_verdict = run_hybrid_judge(
+                ws,
+                ops,
+                [],
+                verify_cmd=[sys.executable, "-c", f"print('probe_ok secret={long_tok}')"],
+                arsenal_dir=arsenal,
+                profile_dirs=[prof],
+            )
+            self.assertTrue(clean_verdict["final_pass"])
+            self.assertIn("[redacted]", clean_verdict["layer1"]["verification"]["stdout"])
+            self.assertNotIn(long_tok, clean_verdict["layer1"]["verification"]["stdout"])
+            self.assertNotIn(long_tok, json.dumps(clean_verdict))
 
 
 if __name__ == "__main__":

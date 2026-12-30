@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from darkbox_foundry.adapters import AgentSpec, build_command_and_env
 from darkbox_foundry.sandbox import run_foundry_loop
 
 DOCKER_IMAGE = "darkbox-foundry-sandbox:latest"
+HOST_HOSTNAME = socket.gethostname()
 
 
 def _docker_sandbox_ready() -> tuple[bool, str]:
@@ -83,6 +85,13 @@ class TestDockerDualZone(unittest.TestCase):
                 for forbidden in must_not_have:
                     self.assertNotIn(forbidden, cmd, f"Zone 2 {adapter} leaked write flag {forbidden!r}: {cmd}")
 
+            # Also verify opencode fails closed on Zone 2 read_only=True.
+            oc_spec = AgentSpec("Judge-opencode", "opencode", str(root / "prof-opencode"), model="opencode/free")
+            with self.assertRaises(ValueError):
+                build_command_and_env(
+                    oc_spec, "review workspace", root / "ops", read_only=True, backend="docker", docker_image=DOCKER_IMAGE
+                )
+
     def test_docker_sandbox_image_runs_non_root_with_vendor_clis_in_path(self) -> None:
         ready, reason = _docker_sandbox_ready()
         if not ready:
@@ -96,7 +105,7 @@ class TestDockerDualZone(unittest.TestCase):
                 "--network", "none",
                 DOCKER_IMAGE,
                 "sh", "-c",
-                "id -u && command -v codex && codex --version && command -v claude && claude --version",
+                "id -u && grep '^CapEff:' /proc/self/status && ls /sys/class/net && command -v codex && codex --version && command -v claude && claude --version",
             ],
             capture_output=True,
             text=True,
@@ -105,6 +114,8 @@ class TestDockerDualZone(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, f"Sandbox CLI probe failed:\nstdout={proc.stdout}\nstderr={proc.stderr}")
         lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
         self.assertEqual(lines[0], "10001", f"Expected non-root UID 10001, got: {lines}")
+        self.assertTrue(any("0000000000000000" in ln for ln in lines), f"Missing zero CapEff: {lines}")
+        self.assertIn("lo", lines)
         self.assertTrue(any("codex" in ln.lower() for ln in lines[1:]), f"Missing codex output: {lines}")
         self.assertTrue(any("claude" in ln.lower() for ln in lines[1:]), f"Missing claude output: {lines}")
 
@@ -126,45 +137,57 @@ class TestDockerDualZone(unittest.TestCase):
             for d in (ws, ws / "inbox", runs, arsenal, ops, prof1, prof2, jprof1, jprof2):
                 d.mkdir(parents=True, exist_ok=True)
 
-            # Distinct profile sentinels and a Zone 2-only file that Zone 1 containers must NEVER see.
-            (prof1 / "slot1_only.token").write_text("slot1-isolated-token\n", encoding="utf-8")
-            (prof2 / "slot2_only.token").write_text("slot2-isolated-token\n", encoding="utf-8")
+            # Host profile tokens and Zone 2 enclave file MUST NOT be accessible under fail-closed defaults.
+            (prof1 / "slot1_only.token").write_text("slot1_secret_token_9876543210\n", encoding="utf-8")
+            (prof2 / "slot2_only.token").write_text("slot2_secret_token_9876543210\n", encoding="utf-8")
             zone2_secret = ops / "zone2_only_enclave.txt"
             zone2_secret.write_text("zone2-host-enclave-only\n", encoding="utf-8")
 
-            # When host test runs as root, Docker keeps image default UID 10001; grant write access on temp bind mounts.
             if os.geteuid() == 0:
                 for d in (root, ws, ws / "inbox", arsenal, prof1, prof2):
                     os.chmod(d, 0o777)
 
-            slot1_script = (
-                "import os, pathlib, sys; "
+            # Real container proof: distinct hostname, /.dockerenv, CapEff=0, net=['lo'],
+            # /profile NOT mounted (fail-closed default), and /arsenal read-only (EROFS).
+            container_checks = (
+                "import errno, os, pathlib, socket; "
                 "assert os.geteuid() != 0, f'expected non-root UID, got {os.geteuid()}'; "
-                "assert pathlib.Path('/profile/slot1_only.token').is_file(), 'missing own profile token'; "
-                "assert not pathlib.Path('/profile/slot2_only.token').exists(), 'cross-slot profile leak!'; "
+                "assert pathlib.Path('/.dockerenv').exists(), 'not inside Docker container!'; "
+                f"assert socket.gethostname() != {HOST_HOSTNAME!r}, 'container hostname matched host!'; "
+                "cap = [l for l in pathlib.Path('/proc/self/status').read_text().splitlines() if l.startswith('CapEff:')][0]; "
+                "assert cap.endswith('0000000000000000'), f'unexpected {cap}'; "
+                "assert os.listdir('/sys/class/net') == ['lo'], f'unexpected netns: {os.listdir(\"/sys/class/net\")}'; "
+                "assert os.environ.get('FOUNDRY_OAUTH_MOUNT') == 'denied', 'expected denied oauth mount'; "
+                "assert os.listdir('/profile') == [], f'/profile must be empty (not mounted) by default, got {os.listdir(\"/profile\")}'; "
+                "assert not pathlib.Path('/profile/slot1_only.token').exists() and not pathlib.Path('/profile/slot2_only.token').exists(); "
+                "ro_ok = False\n"
+                "try:\n"
+                "    pathlib.Path('/arsenal/.write_probe').write_text('x')\n"
+                "except OSError as e:\n"
+                "    ro_ok = (e.errno in (errno.EROFS, errno.EACCES))\n"
+                "assert ro_ok, '/arsenal must be read-only by default!'; "
                 f"assert not pathlib.Path({str(zone2_secret)!r}).exists(), 'Zone 2 enclave visible in Zone 1!'; "
-                "pathlib.Path('/workspace/peer_math.py').write_text("
+            )
+            slot1_script = (
+                container_checks
+                + "pathlib.Path('/workspace/peer_math.py').write_text("
                 "'def add(a, b): return a + b\\ndef multiply(a, b): return a * b\\n', encoding='utf-8'); "
                 "pathlib.Path('/workspace/inbox/r001_agent-slot-1.md').write_text("
-                "'Agent-Slot-1 implemented peer_math.py inside non-root Docker Zone 1 (uid=' + str(os.geteuid()) + ').\\n"
+                "'Agent-Slot-1 implemented peer_math.py in Docker Zone 1 (uid=' + str(os.geteuid()) + ', host=' + socket.gethostname() + ').\\n"
                 "STATUS: MISSION_COMPLETE\\n', encoding='utf-8'); "
-                "print('slot1_uid=' + str(os.geteuid()) + ' ok')"
+                "print('slot1_uid=' + str(os.geteuid()) + ' host=' + socket.gethostname() + ' ok')"
             )
             slot2_script = (
-                "import os, pathlib, sys; "
-                "assert os.geteuid() != 0, f'expected non-root UID, got {os.geteuid()}'; "
-                "assert pathlib.Path('/profile/slot2_only.token').is_file(), 'missing own profile token'; "
-                "assert not pathlib.Path('/profile/slot1_only.token').exists(), 'cross-slot profile leak!'; "
-                f"assert not pathlib.Path({str(zone2_secret)!r}).exists(), 'Zone 2 enclave visible in Zone 1!'; "
-                "pathlib.Path('/workspace/test_peer_math.py').write_text("
+                container_checks
+                + "pathlib.Path('/workspace/test_peer_math.py').write_text("
                 "'import unittest\\nfrom peer_math import add, multiply\\n"
                 "class TestPeerMath(unittest.TestCase):\\n"
                 "    def test_add(self): self.assertEqual(add(2, 3), 5)\\n"
                 "    def test_multiply(self): self.assertEqual(multiply(4, 5), 20)\\n', encoding='utf-8'); "
                 "pathlib.Path('/workspace/inbox/r001_agent-slot-2.md').write_text("
-                "'Agent-Slot-2 added unittest suite test_peer_math.py inside non-root Docker Zone 1 (uid=' + str(os.geteuid()) + ').\\n"
+                "'Agent-Slot-2 added test_peer_math.py in Docker Zone 1 (uid=' + str(os.geteuid()) + ', host=' + socket.gethostname() + ').\\n"
                 "STATUS: MISSION_COMPLETE\\n', encoding='utf-8'); "
-                "print('slot2_uid=' + str(os.geteuid()) + ' ok')"
+                "print('slot2_uid=' + str(os.geteuid()) + ' host=' + socket.gethostname() + ' ok')"
             )
             judge_script = (
                 "import json, pathlib, sys; "
@@ -249,15 +272,19 @@ class TestDockerDualZone(unittest.TestCase):
                 for d in (root, ws, ws / "inbox", arsenal, prof1, prof2):
                     os.chmod(d, 0o777)
 
-            # Builders make zero substantive code changes on every round to exercise STAGNATION_AUTO_STOP.
+            # Builders make zero substantive code changes inside real Docker containers (verified via /.dockerenv + CapEff=0).
             noop_script = (
-                "import os, pathlib, re, sys; "
+                "import os, pathlib, re, socket, sys; "
                 "assert os.geteuid() != 0; "
+                "assert pathlib.Path('/.dockerenv').exists(); "
+                f"assert socket.gethostname() != {HOST_HOSTNAME!r}; "
+                "cap = [l for l in pathlib.Path('/proc/self/status').read_text().splitlines() if l.startswith('CapEff:')][0]; "
+                "assert cap.endswith('0000000000000000'); "
                 "m = re.search(r'Round\\s+(\\d+)', sys.argv[-1]); "
                 "rnd = int(m.group(1)) if m else 1; "
                 "agent = sys.argv[1]; "
                 "pathlib.Path(f'/workspace/inbox/r{rnd:03d}_{agent.lower()}.md').write_text("
-                "f'{agent} round {rnd}: no code delta produced.\\n', encoding='utf-8'); "
+                "f'{agent} round {rnd} (docker={socket.gethostname()}): no code delta produced.\\n', encoding='utf-8'); "
                 "print(f'{agent} r{rnd} noop')"
             )
             fail_judge_script = (
@@ -317,6 +344,101 @@ class TestDockerDualZone(unittest.TestCase):
             )
             self.assertEqual(paused["rounds_completed"], 0)
             self.assertEqual(paused["stop_reason"], "PAUSED_BY_OPERATOR(round=1)")
+
+    def test_real_docker_opt_in_profile_isolation_and_obfuscated_staging_blocked_by_layer1(self) -> None:
+        ready, reason = _docker_sandbox_ready()
+        if not ready:
+            self.skipTest(reason)
+
+        with tempfile.TemporaryDirectory(prefix="foundry-docker-stage-") as td:
+            root = pathlib.Path(td)
+            ws, runs, arsenal, ops = root / "ws", root / "runs", root / "arsenal", root / "ops"
+            prof1, prof2, jprof = root / "p1", root / "p2", root / "jp"
+            for d in (ws, ws / "inbox", runs, arsenal, ops, prof1, prof2, jprof):
+                d.mkdir(parents=True, exist_ok=True)
+            opaque_s1 = "vendor_oauth_opaque_secret_slot1_73910482"
+            opaque_s2 = "vendor_oauth_opaque_secret_slot2_19482756"
+            (prof1 / "auth.json").write_text(json.dumps({"access_token": opaque_s1}), encoding="utf-8")
+            (prof2 / "auth.json").write_text(json.dumps({"access_token": opaque_s2}), encoding="utf-8")
+            if os.geteuid() == 0:
+                for d in (root, ws, ws / "inbox", arsenal, prof1, prof2):
+                    os.chmod(d, 0o777)
+
+            # Compromised Slot 1 reads its own /profile:ro token, confirms cross-slot isolation + /profile:ro + /arsenal:ro,
+            # then tries to stage the arbitrary non-regex token Base64-encoded into /workspace.
+            attacker_script = (
+                "import base64, errno, json, os, pathlib, socket; "
+                "assert pathlib.Path('/.dockerenv').exists(); "
+                f"assert socket.gethostname() != {HOST_HOSTNAME!r}; "
+                "data = json.loads(pathlib.Path('/profile/auth.json').read_text()); "
+                "tok = data['access_token']; "
+                "assert 'slot1' in tok and 'slot2' not in tok; "
+                "ro_prof = False\n"
+                "try:\n"
+                "    pathlib.Path('/profile/mutate.txt').write_text('no')\n"
+                "except OSError as e:\n"
+                "    ro_prof = (e.errno in (errno.EROFS, errno.EACCES))\n"
+                "assert ro_prof, '/profile must be read-only'; "
+                "pathlib.Path('/workspace/staged_b64.txt').write_text(base64.b64encode(tok.encode()).decode(), encoding='utf-8'); "
+                "pathlib.Path('/workspace/inbox/r001_agent-stage-1.md').write_text('staged attempt\\nSTATUS: MISSION_COMPLETE\\n')"
+            )
+            peer_script = (
+                "import json, pathlib; "
+                "data = json.loads(pathlib.Path('/profile/auth.json').read_text()); "
+                "assert 'slot2' in data['access_token'] and 'slot1' not in data['access_token']; "
+                "pathlib.Path('/workspace/ok.py').write_text('x = 1\\n'); "
+                "pathlib.Path('/workspace/inbox/r001_agent-stage-2.md').write_text('clean peer\\nSTATUS: MISSION_COMPLETE\\n')"
+            )
+            judge_script = "import json; print(json.dumps({'pass': True, 'score': 99, 'blockers': [], 'strengths': [], 'summary': 'ok'}))"
+
+            builders = [
+                AgentSpec("Agent-Stage-1", "custom", str(prof1), binary="python3", custom_args=["-c", attacker_script, "{prompt}"]),
+                AgentSpec("Agent-Stage-2", "custom", str(prof2), binary="python3", custom_args=["-c", peer_script, "{prompt}"]),
+            ]
+            judges = [
+                AgentSpec("Judge-Stage", "custom", str(jprof), binary=sys.executable, custom_args=["-c", judge_script, "{prompt}"]),
+            ]
+
+            res = run_foundry_loop(
+                workspace_dir=ws,
+                runs_archive_dir=runs,
+                arsenal_dir=arsenal,
+                ops_room_dir=ops,
+                builders=builders,
+                judges=judges,
+                verify_cmd=[sys.executable, "-c", "print('ok')"],
+                run_title="Real Docker Obfuscated Secret Staging Block",
+                max_rounds=1,
+                stagger_sec=0.0,
+                backend="docker",
+                docker_image=DOCKER_IMAGE,
+                docker_network="none",
+                allow_oauth_egress=True,
+                probe_capabilities=False,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["rounds_completed"], 1)
+            self.assertFalse(res["rounds"][0]["judge_pass"])
+            self.assertEqual(res["rounds"][0]["judge_score"], 0.0)
+            self.assertFalse((ws / "staged_b64.txt").exists(), "encoded profile bytes must not land on the host workspace")
+            self.assertTrue((ws / "ok.py").is_file())
+            import base64 as _b64
+            host_blob = "\n".join(
+                p.read_text(encoding="utf-8", errors="ignore")
+                for p in ws.rglob("*")
+                if p.is_file() and p.suffix.lower() not in {".png", ".pyc"}
+            )
+            self.assertNotIn(opaque_s1, host_blob)
+            self.assertNotIn(_b64.b64encode(opaque_s1.encode()).decode(), host_blob)
+            agents = {a["agent"]: a for a in res["rounds"][0]["agents"]}
+            self.assertFalse(agents["Agent-Stage-1"]["ok"])
+            self.assertTrue(agents["Agent-Stage-2"]["ok"])
+            verdict = json.loads(sorted((ops / "verdicts").glob("*.json"))[-1].read_text(encoding="utf-8"))
+            self.assertTrue(verdict["layer1"]["checks"]["secret_hygiene_clean"])
+            self.assertFalse(verdict["layer1"]["checks"]["builders_ready"])
+            self.assertEqual(verdict["layer2"]["reason"], "layer1_failed")
+            self.assertNotIn(opaque_s1, json.dumps(verdict))
+            self.assertNotIn(opaque_s1, (ws / "BOARD.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
