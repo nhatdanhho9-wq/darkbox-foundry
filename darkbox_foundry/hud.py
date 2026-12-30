@@ -438,7 +438,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 .role-state i{width:6px;height:6px;border-radius:50%;background:currentColor}
 #agents .role-card.working{border-color:var(--role);box-shadow:0 0 15px color-mix(in srgb,var(--role) 16%,transparent)}
 #agents .working .role-state{color:var(--role)}
-.role-card.working:before{content:"";position:absolute;top:0;left:0;width:40%;height:3px;background:linear-gradient(90deg,transparent,var(--role),#fff,transparent);animation:scanSweep 2.4s linear infinite}
+.role-card.working:before{content:"";position:absolute;top:0;left:0;width:100%;height:3px;background:linear-gradient(90deg,transparent 35%,var(--role) 48%,#fff 50%,transparent 65%) 0 0/300% 100%;animation:scanSweep 2.4s linear infinite}
 .working .role-state i{animation:pulseRing 1.65s ease-out infinite}
 #agents .cooldown{border-color:#d96749}
 #agents .cooldown .role-state{color:#ffad76;animation:heat 1.5s ease-in-out infinite}
@@ -448,7 +448,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 .gauge time{color:#dce0e7}
 .gauge.full{color:#53e2ab}.gauge.low{color:#ffc155}.gauge.critical{color:#ff8387}.gauge.critical svg{animation:heat 1.5s ease-in-out infinite}
 @keyframes pulseRing{from{box-shadow:0 0 0 0 currentColor}to{box-shadow:0 0 0 7px transparent}}
-@keyframes scanSweep{from{transform:translateX(-105%)}to{transform:translateX(255%)}}
+@keyframes scanSweep{from{background-position:100% 0}to{background-position:0 0}}
 @keyframes heat{50%{filter:drop-shadow(0 0 4px #ff563d)}}
 #simulateLive{font-size:12px;min-height:30px;margin-left:8px}
 #simulateLive[aria-pressed=false]{color:#ffcc87;border-color:#ac6b24;background:#302113}
@@ -805,6 +805,12 @@ function gauge(label,value,reset){
 }
 function renderRoles(d,status){
   $('simulateLive').hidden=d.backend!=='demo';
+  if(d.running&&simulatedAt){
+    simulatedAt=0;
+    $('simulateLive').setAttribute('aria-pressed','false');
+    $('simulateLive').textContent='Simulate Live';
+  }
+  $('simulateLive').disabled=d.running;
   const sample=d.backend==='demo'&&simulatedAt;
   const now=Date.now()/1000;
   function card(a,role,i){
@@ -823,7 +829,7 @@ function renderRoles(d,status){
     const label=advisor?'Command Advisor':a.id;
     const detail=advisor?a.adapter||'—':`Slot ${r.active_slot}/${r.slot_count}${r.failovers?' · '+r.failovers+' failovers':''}`;
     return `<div class="role-card ${role==='builders'?'builder':advisor?'advisor':'judge'}-card ${state}" data-role-type="${role}">
-      <b>${esc(label)}</b><small>${esc(detail)}</small>
+      <b title="${esc(a.model||a.adapter||'')}">${esc(label)}</b><small>${esc(detail)}${r.vision?' · Vision':''}</small>
       <span class="role-state"><i></i><span>${cooling?'COOLDOWN':started?'WORKING':'IDLE'}</span>${timer}</span>
       <span class="gauges">${gauge('5h',q.five_hour_remaining_pct,q.five_hour_resets_at)}${gauge('7d',q.weekly_remaining_pct,q.weekly_resets_at)}</span></div>`;
   }
@@ -860,7 +866,7 @@ function render(d){
   $('remoteAuth').hidden=d.backend==='demo'||!d.mcp_token_required||['localhost','127.0.0.1','[::1]'].includes(location.hostname);
   $('preview').hidden=!d.preview_url;
   $('preview').href=d.preview_url||'';
-  const phase=simulatedAt?0:['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'].indexOf(status.phase);
+  const phase=simulatedAt&&!d.running?0:['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'].indexOf(status.phase);
   document.body.classList.toggle('running',!!d.running&&!d.paused);
   if($('pipeline').dataset.phase!==String(phase)){
     $('pipeline').dataset.phase=phase;
