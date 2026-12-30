@@ -102,7 +102,7 @@ If `foundry up` opens the disposable demo, exit with Ctrl+C and run `foundry ser
 
 Click **`Accounts & Roles`** in the HUD header (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to configure all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth logins safely (never touches `~/.ssh` or `~/.aws`), run 1-click Codex `Device Login` (`codex login --device-auth` with live verification link + one-time code polling), checkbox-assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Operator Co-Pilot**, append `+ Add Failover Slot`, and click **Save Roles to foundry.toml** to hot-reload immediately (interactive preview only in `demo` mode).
 
-**HUD idle** means no round is running. Check the login count in **Accounts & Roles** before starting a build. It counts selected profile folders with detected login files. Multiple folders can belong to the same account. On mobile, scroll down through the five CLI cards to see the other vendors.
+The header splits the engine from logins. **HUD idle**, **Running**, and **Paused** describe only the foundry loop. **Sign in** means the roster is not logged in. **Ready to run** and **Accounts OK** appear only when every builder, judge, and Co-Pilot profile has a login file. **Demo only** is a preview and is never a live login. The login count inside **Accounts & Roles** counts selected profile folders. Several folders can still be the same account. On a phone, the vendor list scrolls above the footer so the next CLI card is not covered. `agy` slots pass `--no-server` so each `profile_dir` uses its own OAuth home instead of one shared daemon.
 
 Docker starts offline. For trusted cloud builds only, set `docker_network = "bridge"` and `allow_oauth_egress = true` under `[foundry]`. This gives the container network access and read-only access to the selected profile. **Open Live App** starts `preview_cmd` only with `backend = "local"`. For Docker, provide a running app and a reachable preview URL.
 
@@ -169,6 +169,8 @@ See [`foundry.example.toml`](foundry.example.toml) for the full annotated templa
 [foundry]
 backend = "docker"           # "docker" (recommended), "local", or "ssh"
 judge_backend = "docker"     # separate read-only /workspace:ro Judge enclaves
+docker_network = "none"      # default offline; set "bridge" + allow_oauth_egress = true for cloud CLIs
+allow_oauth_egress = false   # opt-in mounts /profile:ro; preview_cmd runs only in backend = "local"
 verify_cmd = ["python3", "-m", "unittest", "discover", "-v"]
 preview_url = ""             # optional live app URL (or workspace/PREVIEW_URL.txt / auto-detected extra_ports)
 

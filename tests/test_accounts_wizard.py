@@ -415,6 +415,19 @@ class AccountsWizard(unittest.TestCase):
         self.assertEqual(cp["reply"], "Host Co-Pilot hot-reloaded cleanly.")
         self.assertEqual(seen, [("codex", "host")])
 
+    def test_hud_distinguishes_idle_status_from_login_counts_and_keeps_mobile_modal_labels(self):
+        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")
+        html = urlopen(base + "/", timeout=15).read().decode("utf-8")
+        self.assertIn("'HUD idle'", html)
+        self.assertIn('id="accountPill"', html)
+        self.assertIn('id="profileStatus"', html)
+        self.assertIn("selected profiles with login", html)
+        self.assertIn("No Co-Pilot</label>", html)
+        self.assertNotIn('<span class="short-role">None</span>', html)
+        self.assertIn(".acc-cmd,.acc-cmd code{font-size:15px", html)
+        self.assertIn("CLI ${idx+1} of ${d.vendors.length}", html)
+        self.assertIn("#accountsSummary{grid-column:1/-1;grid-row:1;font-size:13px", html)
+
 
 if __name__ == "__main__":
     unittest.main()

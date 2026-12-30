@@ -429,7 +429,9 @@ def build_command_and_env(
         env["XDG_CACHE_HOME"] = str(eff_prof / ".cache")
         env.setdefault("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 22")
         bin_name = spec.binary or "agy"
-        cmd = [bin_name, "-p", prompt, "--output-format", "text"]
+        # `--no-server` keeps each profile_dir on its own OAuth home. Without it,
+        # every slot attaches to one shared agy daemon and failover cannot switch accounts.
+        cmd = [bin_name, "--no-server", "-p", prompt, "--output-format", "text"]
         if spec.model:
             cmd.extend(["--model", spec.model])
         if read_only:

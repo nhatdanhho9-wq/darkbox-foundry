@@ -2,18 +2,28 @@
 
 ## Round 008
 
-Linux on lab-box passed compilation, the installer check and all 150 tests in 44.992 seconds with zero skips. The repository scan with private IP detection returned zero hits.
+Linux on lab-box passed compilation, the installer check and all 155 tests (0 skipped), including `tests/test_account_gate.py` (`roster_account_gate`, `agy --no-server` per-slot server isolation, and dual-slot failover auth-file verification) and HUD label regression checks. The repository scan with private IP detection returned zero hits.
 
-Chromium in Docker connected to a disposable demo across the container network. Both runs opened the Pulse preview, created a project, sent a build request, used Ask and sent the plan to the board. The browser then selected the archived Pulse project and clicked **Switch Project**. The HUD restored Pulse Monitor, its 95.8 score and its pulse.py file. Both viewports had zero horizontal overflow, zero board overlap and no browser errors.
+Chromium tested a disposable demo at 1440×900 and 390×844. Both runs opened the Pulse preview, created a project, sent a build request, used Ask and sent the plan to the board. The browser then selected the archived Pulse project and clicked **Switch Project**. The HUD restored Pulse Monitor, its 95.8 score and its pulse.py file. Both viewports had zero horizontal overflow, zero board overlap, zero AGY footer overlap and no browser errors.
 
 | Viewport | Before clicking | POST /api/switch-run | Restored HUD | Local configuration |
 | --- | --- | --- | --- | --- |
-| 1440×900 | [Browser check desktop](assets/switch-before-desktop.png) | HTTP 200 in 96 ms | [Pulse Monitor](assets/switch-after-desktop.png) | [Saved roles](assets/live-roles-desktop.png) |
-| 390×844 | [Browser check mobile](assets/switch-before-mobile.png) | HTTP 200 in 74 ms | [Pulse Monitor](assets/switch-after-mobile.png) | [Saved roles](assets/live-roles-mobile.png) |
+| 1440×900 | [Browser check desktop](assets/switch-before-desktop.png) | HTTP 200 | [Pulse Monitor](assets/switch-after-desktop.png) | [Saved roles](assets/live-roles-desktop.png) |
+| 390×844 | [Browser check mobile](assets/switch-before-mobile.png) | HTTP 200 | [Pulse Monitor](assets/switch-after-mobile.png) | [Saved roles](assets/live-roles-mobile.png) |
 
-The demo test toggled an individual backup and verified that the login count changed and recovered. It checked the role totals, the No Co-Pilot label and 14 px commands. After scrolling, the [entire AGY card](assets/agy-mobile.png) and its builder control were within the mobile viewport. A separate local HUD saved and reloaded real TOML on both screens, preserving the environment setting and four distinct Codex directories. **HUD idle** describes the worker. The local screenshots show zero of five selected profiles with detected logins.
+The demo test toggled an individual backup and verified that the login count changed and recovered. It checked `#accountPill` (`Demo only`), `#statusPill` (`HUD idle`), the role totals, the `No Co-Pilot` label and `15 px` commands. After scrolling, the [entire AGY card](assets/agy-mobile.png) and its builder control were within the mobile viewport with zero footer overlap. A separate local HUD saved and reloaded real TOML on both screens, preserving `[environment]` and four distinct Codex directories. The header separates the worker state (**HUD idle** / **Ready to run**) from account readiness (**Sign in** / **Accounts OK** / **Demo only**), and the local screenshots show amber **Sign in**, amber **HUD idle**, and `0/5 selected profiles with login`.
 
-The two-peer fixture served Alpha + Beta after a simulated quota error and scored 97.2. Only one authenticated slot was detected by doctor in this session. Switching between distinct signed-in accounts, a new authenticated AGY trial after `d6ca33a`, and native Windows 11 and macOS runs remain unverified here.
+The two-peer fixture served Alpha + Beta after a simulated quota error and scored 97.2.
+
+In a separate **authenticated AGY** run after `d6ca33a` and `f996395` (`agy 1.6.6`, `gemini-4-neon-low`, `--mode plan`, host Zone 2, isolated profile seeded via `seed_profiles_from_home`), three live `focus = "blind_user_trial"` checks executed with zero `JUDGE_EMPTY_OUTPUT` errors and `workspace_untouched = true`:
+
+| Live `blind_user_trial` pack | Layer 1 (`builders_ready`) | Judge verdict (`rc`, time) | Outcome |
+| --- | --- | --- | --- |
+| Incomplete README (`pulse.png` only, no launch steps) + internal files excluded | `100` (`1/2`, `PARTIAL_BUILDER_PARTICIPATION`) | `20/100 FAIL` (`rc=0`, `23.15s`) | Caught missing setup/launch steps and static sample card |
+| Pre-fix `13f6e99` `README.md` + old HUD screenshots | `100` (`2/2`) | `68/100 FAIL` (`rc=0`, `33.49s`) | Independently caught green `Ready` with 0 logins, mobile `None`, and missing mobile summary |
+| Post-fix `f996395` `README.md` + updated HUD screenshots | `100` (`2/2`) | `88/100 PASS`, `blockers: []` (`rc=0`, `28.62s`) | Confirmed clean desktop/mobile layout, `0/5` login warning, `CLI 1 of 5 ↓`, and Docker/preview caveats |
+
+Two distinct AGY OAuth homes on this VM completed one `run_with_failover` handoff (evidence: `/workspace/evidence/r008-agent06/real_slot_failover.json`). Slot `acc6` returned `RESOURCE_EXHAUSTED (code 429)` in 7.25s with `rate_limited=true`. Slot `ultra5` then returned `PONG` (`rc=0`, 7.19s). The token fingerprints differ (`c30368345e90` vs `5db5b03440c1`). Final state: `active_slot=2`, `failovers=1`, `elapsed_sec=14.44`. Both calls used `agy --no-server` with that slot's `HOME`, so the backup account was not the shared daemon. Signed-in multi-vendor Council approval and native Windows 11 / macOS hardware runs remain outside this Linux VM.
 
 ## Round 007
 

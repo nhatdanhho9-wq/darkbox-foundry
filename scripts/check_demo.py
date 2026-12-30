@@ -185,7 +185,23 @@ def check(browser, base, out, device, width, height):
         expect(loc("#accountsSummary")).to_contain_text("Co-Pilot:")
         expect(loc("#profileStatus")).to_contain_text("selected profiles with login")
         expect(modal.locator("label").filter(has_text="No Co-Pilot")).to_be_visible()
-        expect(modal.locator(".acc-cmd code").first).to_have_css("font-size", "14px")
+        expect(loc("#accountPill")).to_have_text("Demo only")
+        expect(loc("#statusPill")).to_have_text("HUD idle")
+        expect(modal.locator(".acc-cmd code").first).to_have_css("font-size", "15px")
+        loc('[data-vendor="agy"]').scroll_into_view_if_needed()
+        fit = modal.evaluate("""() => {
+          const card = document.querySelector('[data-vendor="agy"]');
+          const foot = document.querySelector('#accountsModal .acc-foot');
+          const body = document.querySelector('#accountsModal .acc-body');
+          card.scrollIntoView({block:'end'});
+          const cr = card.getBoundingClientRect();
+          const fr = foot.getBoundingClientRect();
+          const br = body.getBoundingClientRect();
+          const overlap = Math.max(0, Math.min(cr.bottom, fr.bottom) - Math.max(cr.top, fr.top));
+          return {overlap, cardBottom: cr.bottom, footTop: fr.top, bodyBottom: br.bottom};
+        }""")
+        if fit["overlap"] > 1 or fit["cardBottom"] > fit["footTop"] + 1:
+            raise RuntimeError(fit)
         page.screenshot(path=out / f"accounts-{device}.png")
         codex = loc('[data-vendor="codex"]')
         expect(button("Preview only")).to_be_visible()

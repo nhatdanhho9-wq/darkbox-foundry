@@ -174,6 +174,13 @@ def create_hud_server(
         with pilot_lock:
             cur_pilot = pilot
         data["copilot"] = advisor.DEMO_LABEL if backend == "demo" else (cur_pilot.adapter if cur_pilot else "")
+        data["account_gate"] = accounts.roster_account_gate(
+            backend=backend,
+            builders=cur_builders,
+            judges=cur_judges,
+            copilot=dict(copilot_cfg) if copilot_cfg else None,
+            home_dir=dev_mgr.home_dir,
+        )
         return data
 
     def _accounts_state() -> Dict[str, Any]:

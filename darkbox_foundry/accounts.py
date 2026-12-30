@@ -426,6 +426,102 @@ def _next_failover_slot(
     return f"{base}/{ad}-slot-{uuid.uuid4().hex[:6]}"
 
 
+def _profile_has_auth(
+    adapter: str,
+    profile: pathlib.Path,
+    *,
+    home_dir: Optional[pathlib.Path] = None,
+) -> bool:
+    meta = next((item for item in VENDOR_CATALOG if item["adapter"] == adapter), None)
+    if meta is None:
+        return False
+    try:
+        base = profile.expanduser().resolve()
+    except OSError:
+        return False
+    if home_dir is not None and base == home_dir:
+        paths = tuple(dict.fromkeys((*meta["profile_auth_paths"], *meta["home_auth_paths"])))
+    else:
+        paths = meta["profile_auth_paths"]
+    return _find_first_auth(base, paths) is not None
+
+
+def roster_account_gate(
+    *,
+    backend: str,
+    builders: Sequence[AgentSpec],
+    judges: Sequence[AgentSpec],
+    copilot: Optional[Mapping[str, Any]] = None,
+    home_dir: Optional[pathlib.Path] = None,
+) -> Dict[str, Any]:
+    """Separate "the HUD is up" from "the roster can run".
+
+    Demo never reports ready. A live roster is ready only when every builder,
+    judge, and Co-Pilot has at least one profile directory with a login file.
+    """
+    if (backend or "").strip().lower() == "demo":
+        return {
+            "ready": False,
+            "demo": True,
+            "label": "Demo only",
+            "detail": "HUD is up. Demo preview does not use host CLI logins.",
+            "logged_in": 0,
+            "required": 0,
+            "missing": [],
+        }
+    eff_home = (home_dir or pathlib.Path.home()).expanduser().resolve()
+    members: List[Tuple[str, str, Sequence[str]]] = []
+    for spec in list(builders) + list(judges):
+        members.append((spec.id, spec.adapter.strip().lower(), list(spec.profile_dirs)))
+    if copilot and str(copilot.get("adapter") or "").strip():
+        dirs = [str(p) for p in (copilot.get("profile_dirs") or []) if str(p).strip()]
+        if not dirs and str(copilot.get("profile_dir") or "").strip():
+            dirs = [str(copilot["profile_dir"])]
+        members.append(("copilot", str(copilot["adapter"]).strip().lower(), dirs))
+
+    def _logged(adapter: str, dirs: Sequence[str]) -> bool:
+        targets = list(dirs) or ["~"]
+        for raw in targets:
+            text = str(raw).strip()
+            if text in {"", "~"}:
+                path = eff_home
+            elif text.startswith("~/"):
+                path = eff_home / text[2:]
+            else:
+                path = pathlib.Path(text).expanduser()
+            if _profile_has_auth(adapter, path, home_dir=eff_home):
+                return True
+        return False
+
+    missing: List[str] = []
+    logged_in = 0
+    for ident, adapter, dirs in members:
+        if _logged(adapter, dirs):
+            logged_in += 1
+        else:
+            missing.append(ident)
+    required = len(members)
+    ready = required > 0 and logged_in == required
+    if ready:
+        label = "Accounts OK"
+        detail = f"HUD is up. {logged_in}/{required} roster roles are logged in and ready to run."
+    else:
+        label = "Sign in"
+        detail = (
+            f"HUD is up. {logged_in}/{required} roster roles are logged in. "
+            "Sign in under Accounts & Roles before starting a round."
+        )
+    return {
+        "ready": ready,
+        "demo": False,
+        "label": label,
+        "detail": detail,
+        "logged_in": logged_in,
+        "required": required,
+        "missing": missing,
+    }
+
+
 def collect_accounts_state(
     *,
     backend: str,

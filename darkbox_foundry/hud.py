@@ -106,10 +106,10 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 #accountsBtn{min-height:32px;border-color:#697293;background:#1e2232;color:#e9e6ff}
 #accountsBtn:hover{background:#292f45;border-color:var(--accent)}
 #accountsModal{width:min(880px,96vw);padding:0;overflow:hidden}
-#accountsModal .acc-wrap{display:flex;flex-direction:column;max-height:88vh}
-#accountsModal .acc-head,#accountsModal .acc-foot{padding:16px 20px;border-bottom:1px solid var(--line);background:#121520}
-#accountsModal .acc-foot{border-bottom:none;border-top:1px solid var(--line)}
-#accountsModal .acc-body{padding:16px 20px;overflow:auto;display:grid;gap:14px}
+#accountsModal .acc-wrap{display:flex;flex-direction:column;max-height:min(88vh,90dvh);overflow:hidden}
+#accountsModal .acc-head,#accountsModal .acc-foot{flex:none;padding:16px 20px;border-bottom:1px solid var(--line);background:#121520}
+#accountsModal .acc-foot{border-bottom:none;border-top:1px solid var(--line);position:relative;z-index:3}
+#accountsModal .acc-body{flex:1 1 auto;min-height:0;padding:16px 20px;overflow:auto;display:grid;gap:14px}
 #accountsModal label{display:inline-flex;align-items:center;gap:7px;margin:0;cursor:pointer;font-size:13px;color:var(--text)}
 #accountsModal input[type="checkbox"],#accountsModal input[type="radio"]{appearance:none;-webkit-appearance:none;width:18px;height:18px;min-height:18px;padding:0;display:inline-block;cursor:pointer;flex:none;border:2px solid #e7eefc;background:#10141e;border-radius:4px}
 #accountsModal input[type="radio"]{border-radius:50%}
@@ -118,8 +118,11 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 #accountsModal input:disabled{border-color:#c5d0e4;background:#2a3144;opacity:1}
 #accountsModal label{white-space:nowrap}
 #accountsSummary{font-size:13px;line-height:1.4}
-.acc-cmd code{font-size:14px}
-#accountsModal .acc-body{overscroll-behavior:contain;scroll-padding-block:8px}
+.acc-cmd,.acc-cmd code{font-size:15px;line-height:1.45}
+#accountPill{font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px;border:1px solid #695434;background:#261f14}
+#accountPill.good{border-color:#2a725a;background:#132c24}
+#accountPill:empty{display:none}
+#accountsModal .acc-body{overscroll-behavior:contain;scroll-padding-block:12px}
 #accountsModeBadge{max-width:100%;overflow-wrap:anywhere}
 .acc-head>div,.acc-card,.slot-row{min-width:0}
 .acc-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;background:var(--sink);border:1px solid var(--line);border-radius:10px}
@@ -142,7 +145,7 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .slot-pill button{min-height:0;padding:0 5px;border:none;background:transparent;color:var(--muted);font-size:14px}
 .slot-pill button:hover{color:var(--red);background:transparent}
 .acc-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.acc-cmd{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.acc-cmd{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;color:#e7eefc}
 .acc-mini{min-height:30px;padding:0 10px;font-size:12px}
 .device-box{padding:12px 14px;border-radius:10px;border:1px solid #48688c;background:#121d2b;display:grid;gap:8px}
 .device-box a{color:var(--mint);font-weight:700;word-break:break-all}
@@ -155,12 +158,13 @@ dialog form>.flex{justify-content:end;margin-top:18px}
  #accountsModal .acc-foot .spread{display:grid;grid-template-columns:auto 1fr}
  #accountsModal .acc-foot .spread>div:first-child{display:contents}
  #accountsModal .acc-foot .spread>div:last-child{justify-self:end}
- #accountsSummary{grid-column:1/-1;grid-row:1;font-size:12px}
+ #accountsSummary{grid-column:1/-1;grid-row:1;font-size:13px;color:#f7f8ff}
  #accountsModal .acc-bar{padding:8px}
  #accountsModal .acc-bar button{font-size:12px;min-height:34px;padding:0 8px}
- #accountsModal .acc-body{scrollbar-gutter:stable}
- #accountsList{display:grid;gap:32px;min-width:0}
- #accountsList .acc-top::after{content:attr(data-position);color:var(--muted);font-size:12px}
+ #accountsModal .acc-body{scrollbar-gutter:stable;min-height:0}
+ #accountsModal .acc-wrap{overflow:hidden}
+ #accountsList{display:grid;gap:28px;min-width:0}
+ #accountsList .acc-top::after{content:attr(data-position);color:#dce1f2;font-size:13px;font-weight:650}
  #accountsModal .acc-card{scroll-margin-block:4px}
  #accountsModalTitle{font-size:16px;margin:0}
  #accountsModal .acc-head{display:flex;align-items:center;justify-content:space-between}
@@ -285,7 +289,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
 <header><div class="wrap spread">
  <div class="brand">
  <svg width="30" height="32" viewBox="0 0 30 32" aria-hidden="true"><path fill="#d2c6ff" d="M15 0 29 8 15 16 1 8Z"/><path fill="#a68afa" d="m1 10 13 7.5V32L1 24.5Z"/><path fill="#7556db" d="m16 17.5 13-7.5v14.5L16 32Z"/><path fill="#171523" d="M15 5 20 8 15 11 10 8Z"/></svg>
- DarkBox Foundry <span id="backendPill"></span></div>
+ DarkBox Foundry <span id="backendPill"></span><span id="accountPill" title=""></span></div>
  <div class="flex"><a id="preview" hidden target="_blank" rel="noopener noreferrer">Open Live App</a><button id="accountsBtn" type="button">Accounts &amp; Roles</button><span class="status" id="statusPill">Connecting</span><button id="pauseBtn">Pause</button></div>
 </div></header>
 <div class="capbar" id="capStrip" aria-label="Capabilities and tools"><b>Capabilities</b></div>
@@ -545,8 +549,19 @@ function render(d){
   $('foundryName').textContent=name||d.name;
   $('backendPill').textContent=d.backend==='demo'?'Demo':d.backend;
   if(d.worker_error && latest.worker_error!==d.worker_error)tell(d.worker_error);
-  $('statusPill').textContent=d.paused?'Paused':d.running?'Running':'HUD idle';
-  $('statusPill').className=d.paused?'status warn':'status';
+  const gate=d.account_gate||{};
+  let engine='HUD idle', engineCls='status';
+  if(d.paused){engine='Paused';engineCls='status warn';}
+  else if(d.running){engine='Running';engineCls='status';}
+  else if(!gate.demo && gate.ready){engine='Ready to run';engineCls='status';}
+  else if(!gate.demo && gate.ready===false){engine='HUD idle';engineCls='status warn';}
+  $('statusPill').textContent=engine;
+  $('statusPill').className=engineCls;
+  $('statusPill').title=gate.detail||'The foundry loop is idle. This is not an account login.';
+  const accountPill=$('accountPill');
+  accountPill.textContent=gate.label||'';
+  accountPill.className='status '+(gate.ready?'good':'warn');
+  accountPill.title=gate.detail||'';
   $('pauseBtn').textContent=d.paused?'Resume':'Pause';
   const runs=d.runs.archived_runs, select=$('runSelect');
   const archives=JSON.stringify(runs.map(r=>r.name));

@@ -165,8 +165,17 @@ class TestV041AuditRegressions(unittest.TestCase):
             "Each profile can serve one role",
             "appearance:none",
             "https://auth.openai.com/codex/device",
+            "HUD idle",
+            'id="accountPill"',
+            'id="profileStatus"',
+            "selected profiles with login",
+            "No Co-Pilot",
+            ".acc-cmd,.acc-cmd code{font-size:15px",
+            'data-position="CLI ',
         ):
             self.assertIn(marker, HUD_HTML, f"HUD_HTML missing {marker!r}")
+        self.assertNotIn('<span class="short-role">None</span>', HUD_HTML)
+        self.assertNotIn("#accountsSummary,#accountsModal .acc-bar p{display:none}", HUD_HTML)
 
 
 if __name__ == "__main__":
