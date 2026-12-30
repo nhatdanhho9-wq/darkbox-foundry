@@ -166,6 +166,8 @@ Dự án mới không yêu cầu chọn loại ứng dụng. Hãy cắm thiết 
 | [`packs/mobile-adb.toml`](packs/mobile-adb.toml) | Android ADB, Flutter, RN | Probe ADB đa nền tảng trên host, tùy chọn cầu nối riêng, `adb-bridge`, `adb-connected-device`, `flutter-sdk`, `metro-bundler` |
 | [`packs/mcp-and-bridge.toml`](packs/mcp-and-bridge.toml) | MCP ngoài, Host Bridge, Chrome CDP | `host.docker.internal`, `local-mcp-server`, `host-http-bridge`, `chrome-cdp-browser` |
 
+> **Kỹ năng tích hợp sẵn & Mở rộng (`skills/` + MCP ngoài):** Repo đi kèm sẵn 4 skill MIT gọn nhẹ trong `skills/` (`verification-first`, `darkbox-self-trial`, `darkbox-ui-craft`, `darkbox-security-hygiene`) tự động đồng bộ sang cả 5 hãng CLI qua `sync-skills`. Bạn có thể cài thêm skill cộng đồng (ví dụ `npx skills add vercel-labs/agent-browser` để test web tiết kiệm token hoặc `npx skills add heygen-com/hyperframes` để dựng video demo) thả vào `./skills/`. Khi làm app Android/iOS, hãy chạy công cụ giả lập/cầu nối MCP (như `mobile-runner` hoặc Android Emulator/Redroid) ngay trên máy chủ rồi gắn cổng qua **+ Gắn công cụ / thiết bị** thay vì nhồi SDK nặng vào lõi Docker.
+
 ---
 
 ## Yêu Cầu Hệ Thống

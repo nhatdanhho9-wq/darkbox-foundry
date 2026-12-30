@@ -504,7 +504,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #separateLink,#spawnSeparate{color:#6ee7b7;font-weight:700;background:linear-gradient(180deg,#113e30,#0a271f);border:1px solid #10b981;text-align:center;border-radius:7px;text-decoration:none}
 #switchError{color:#ffb7b7}
 #savedLabel{display:inline-flex;align-items:center;gap:8px;padding:3px 4px 3px 10px;border-radius:8px;border:1px solid #354963;background:#121824;font:700 11.5px var(--mono);letter-spacing:.35px;color:#7dd3fc;min-width:0}
-#runSelect{min-width:0;min-height:30px;max-width:210px;border-color:#3f5675;background:#0c111a;color:#f1f5f9}
+#runSelect{min-width:0;min-height:30px;max-width:236px;border-color:#3f5675;background:#0c111a;color:#f1f5f9}
 @media(max-width:820px){
  #savedLabel{grid-column:1/-1;grid-row:1;width:100%;justify-content:space-between}
  #runSelect{flex:1;max-width:none}
@@ -1723,7 +1723,7 @@ function tr(s){
 const originals=new WeakMap();
 function translateNode(node){
   const el=node.nodeType===3?node.parentElement:node;
-  if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub,#mcpCode,#modalTitle,#actionList,.tool b,.tool p,#chainBox,#arsenalDetail,.role-top b,#switchCurrent,#switchTarget,#separateBoxes small'))return;
+  if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub,#mcpCode,#modalTitle,#actionList,.tool b,.tool p,#chainBox,#arsenalDetail,.role-card:not(.advisor-card) .role-top b,#switchCurrent,#switchTarget,#separateBoxes small'))return;
   // Preserve profile paths even if they happen to match a translated word.
   if(node.nodeType===3 && el.closest('.slot-pill'))return;
   const saved=originals.get(node)||{};

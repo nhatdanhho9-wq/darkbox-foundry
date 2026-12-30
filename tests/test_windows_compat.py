@@ -64,7 +64,7 @@ class TestWindowsCompat(unittest.TestCase):
 
             with (
                 patch.object(preview.os, "name", "posix"),
-                patch.object(preview.os, "killpg", side_effect=PermissionError("denied")),
+                patch.object(preview.os, "killpg", side_effect=PermissionError("denied"), create=True),
             ):
                 mgr.stop()
 
