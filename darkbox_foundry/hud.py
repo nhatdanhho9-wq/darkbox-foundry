@@ -426,6 +426,48 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  #pilot form{margin-top:7px}
  .project .flex{grid-template-columns:1fr 1fr}
 }
+/* Account instruments */
+#agents{grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr))}
+#agents .role-card{--role:#ffb04e;position:relative;overflow:hidden;min-width:0;padding:10px;background:linear-gradient(155deg,#1d1f23,#121317);border:1px solid #414249;border-radius:9px;box-shadow:inset 0 2px color-mix(in srgb,var(--role) 47%,transparent)}
+#agents .judge-card{--role:#51e2c5}
+#agents .advisor-card{--role:#e6b8ff}
+#agents .role-card b{color:var(--role);display:block;overflow-wrap:anywhere}
+#agents .role-card small{overflow-wrap:anywhere}
+#agents .role-state{display:flex;align-items:center;gap:6px;margin:5px 0 8px;font:600 11px/16px var(--mono);letter-spacing:.3px;color:#bcc1c9}
+.role-state time{margin-left:auto;font-size:12px}
+.role-state i{width:6px;height:6px;border-radius:50%;background:currentColor}
+#agents .role-card.working{border-color:var(--role);box-shadow:0 0 15px color-mix(in srgb,var(--role) 16%,transparent)}
+#agents .working .role-state{color:var(--role)}
+.role-card.working:before{content:"";position:absolute;top:0;left:0;width:40%;height:3px;background:linear-gradient(90deg,transparent,var(--role),#fff,transparent);animation:scanSweep 2.4s linear infinite}
+.working .role-state i{animation:pulseRing 1.65s ease-out infinite}
+#agents .cooldown{border-color:#d96749}
+#agents .cooldown .role-state{color:#ffad76;animation:heat 1.5s ease-in-out infinite}
+.gauges{display:grid;grid-template-columns:1fr 1fr;gap:4px;border-top:1px solid #3c3e43;padding-top:7px}
+.gauge{display:grid;justify-items:center;gap:2px;font:600 11px/1.25 var(--mono);color:#bdc1cb}
+.gauge svg{width:44px;height:44px}
+.gauge time{color:#dce0e7}
+.gauge.full{color:#53e2ab}.gauge.low{color:#ffc155}.gauge.critical{color:#ff8387}.gauge.critical svg{animation:heat 1.5s ease-in-out infinite}
+@keyframes pulseRing{from{box-shadow:0 0 0 0 currentColor}to{box-shadow:0 0 0 7px transparent}}
+@keyframes scanSweep{from{transform:translateX(-105%)}to{transform:translateX(255%)}}
+@keyframes heat{50%{filter:drop-shadow(0 0 4px #ff563d)}}
+#simulateLive{font-size:12px;min-height:30px;margin-left:8px}
+#simulateLive[aria-pressed=false]{color:#ffcc87;border-color:#ac6b24;background:#302113}
+#newBtn,button.primary{background:linear-gradient(#ffb126,#ea580c);color:#130b03;border-color:#ffae42;box-shadow:inset 0 1px #ffcc7a,0 3px 14px #f4701426}
+#preview{color:#61f3bc;background:linear-gradient(#123c30,#102b24);border-color:#10b981}
+#mcpBtn{color:#8bdbff;background:linear-gradient(#14364a,#112632);border-color:#38bdf8}
+#accountsBtn{color:#ffd477;background:linear-gradient(#46351c,#30220d);border-color:#da9c22}
+#pauseBtn,#stopSwitch{color:#ffaaa8;background:linear-gradient(#4a2025,#301519);border-color:#ef4444}
+:is(#newBtn,#preview,#mcpBtn,#accountsBtn,#pauseBtn,#stopSwitch,button.primary):hover:not(:disabled){filter:brightness(1.14);transform:translateY(-1px)}
+:is(#newBtn,#preview,#mcpBtn,#accountsBtn,#pauseBtn,#stopSwitch,button.primary):active:not(:disabled){filter:brightness(.97);transform:translateY(1px)}
+@media(max-width:820px){
+ #agents{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #agents .advisor-card:last-child:nth-child(odd){grid-column:1/-1}
+ #simulateLive{margin:0 0 6px;align-self:start}
+}
+@media(min-width:1300px){
+ #agents{grid-template-columns:repeat(7,minmax(0,1fr))}
+ .project{padding-block:12px}
+}
 </style>
 </head>
 <body>
@@ -450,6 +492,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
   <a href="#review">Final Score <b id="quickScore"></b></a>
   <a href="#capabilities">Tools <b id="quickTools"></b></a>
  </nav>
+ <button id="simulateLive" hidden aria-pressed="false">Simulate Live</button>
  <div id="pipeline" aria-label="Live pipeline"></div>
  <div id="agents"></div>
  <aside id="actions" hidden role="status"><div><b>Action Needed</b><div id="actionList"></div></div>
@@ -709,6 +752,67 @@ $('plan').onclick=async()=>{
   }
   $('plan').disabled=false;
 };
+let simulatedAt=0;
+const two=n=>String(n).padStart(2,'0');
+function tickRoles(){
+  const now=Date.now()/1000;
+  for(const clock of document.querySelectorAll('#agents time[data-epoch]')){
+    const elapsed=clock.dataset.kind==='elapsed';
+    const secs=Math.max(0,Math.floor((Number(clock.dataset.epoch)-now)*(elapsed?-1:1)));
+    const hours=Math.floor(secs/3600),mins=Math.floor(secs/60)%60;
+    const text=clock.dataset.kind==='reset'&&hours>=24?Math.floor(hours/24)+'d '+two(hours%24)+'h':
+      (hours?two(hours)+':':'')+two(mins)+':'+two(secs%60);
+    if(clock.textContent!==text)clock.textContent=text;
+  }
+}
+setInterval(tickRoles,1000);
+function gauge(label,value,reset){
+  const known=Number.isFinite(value),pct=known?Math.max(0,Math.min(100,value)):0;
+  const tone=!known?'':pct>40?'full':pct>=15?'low':'critical';
+  const amount=known?Math.round(pct)+'%':'--';
+  return `<span class="gauge ${tone}"><span>${label}</span>
+    <svg role="img" aria-label="${label} ${known?value+'%':'N/A'}" viewBox="0 0 48 48">
+    <circle cx="24" cy="24" r="21" fill="none" stroke="#393d45" stroke-width="3"/>
+    <circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="3" pathLength="100" stroke-dasharray="${pct} 100" transform="rotate(-90 24 24)"/>
+    <text x="24" y="28" fill="currentColor" text-anchor="middle" font-size="12">${amount}</text></svg>
+    ${reset?`<time data-kind="reset" data-epoch="${Number(reset)}"></time>`:'<time>N/A</time>'}</span>`;
+}
+function renderRoles(d,status){
+  $('simulateLive').hidden=d.backend!=='demo';
+  const sample=d.backend==='demo'&&simulatedAt;
+  const now=Date.now()/1000;
+  function card(a,role,i){
+    const r=status[role]?.find?.(x=>x.id===a.id)||a;
+    const advisor=role==='advisor';
+    let q=a.quota||{};
+    if(sample)q={five_hour_remaining_pct:[74,12,39,89,62,24,92][i%7],weekly_remaining_pct:[52,29,81,12,70,91,34][i%7],
+      five_hour_resets_at:sample+6130+i*151,weekly_resets_at:sample+581240-i*5600,
+      started_at:i%3===0||advisor?sample-84-i*17:null,resets_at:i===1?sample+6130:null};
+    const deadline=q.cooldown_resets_at||q.resets_at;
+    const cooling=deadline>now;
+    const started=q.started_at||(!sample&&r.status==='running'?r.started_at:null);
+    const state=cooling?'cooldown':started?'working':'idle';
+    const timer=started||cooling?`<time data-kind="${cooling?'cooldown':'elapsed'}" data-epoch="${Number(cooling?deadline:started)}"></time>`:
+      `<time>${Number(q.elapsed_sec||r.elapsed_sec||0).toFixed(1)}s</time>`;
+    const label=advisor?'Command Advisor':a.id;
+    const detail=advisor?a.adapter||'—':`Slot ${r.active_slot}/${r.slot_count}${r.failovers?' · '+r.failovers+' failovers':''}`;
+    return `<div class="role-card ${role==='builders'?'builder':advisor?'advisor':'judge'}-card ${state}" data-role-type="${role}">
+      <b>${esc(label)}</b><small>${esc(detail)}</small>
+      <span class="role-state"><i></i><span>${cooling?'COOLDOWN':started?'WORKING':'IDLE'}</span>${timer}</span>
+      <span class="gauges">${gauge('5h',q.five_hour_remaining_pct,q.five_hour_resets_at)}${gauge('7d',q.weekly_remaining_pct,q.weekly_resets_at)}</span></div>`;
+  }
+  const html=d.builders.map((a,i)=>card(a,'builders',i)).join('')+
+    d.judges.map((a,i)=>card(a,'judges',i+d.builders.length)).join('')+card(d.advisor_agent||{},'advisor',6);
+  if(html!==lastRoles){$('agents').innerHTML=html;lastRoles=html;}
+  tickRoles();
+}
+let lastRoles;
+$('simulateLive').onclick=()=>{
+  simulatedAt=simulatedAt?0:Date.now()/1000;
+  $('simulateLive').setAttribute('aria-pressed',String(!!simulatedAt));
+  $('simulateLive').textContent=simulatedAt?'Stop simulation · Sample quota':'Simulate Live';
+  render(latest);
+};
 let lastToolMarkup;
 function render(d){
   const status=d.live_status||{phase:'IDLE',builders:[],judges:[]};
@@ -730,19 +834,14 @@ function render(d){
   $('remoteAuth').hidden=d.backend==='demo'||!d.mcp_token_required||['localhost','127.0.0.1','[::1]'].includes(location.hostname);
   $('preview').hidden=!d.preview_url;
   $('preview').href=d.preview_url||'';
-  const phase=['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'].indexOf(status.phase);
+  const phase=simulatedAt?0:['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'].indexOf(status.phase);
   document.body.classList.toggle('running',!!d.running&&!d.paused);
   if($('pipeline').dataset.phase!==String(phase)){
     $('pipeline').dataset.phase=phase;
     $('pipeline').innerHTML=['Builders','Merge & Git','Layer 1 Gate','Zone 2 Council'].map((label,i)=>
       `<div class="${phase===i?'active':phase>i?'done':''}"><span>0${i+1}</span><b>${label}</b></div>`).join('');
   }
-  $('agents').innerHTML=['builders','judges'].map(k=>d[k].map(a=>{
-    const rows=Array.isArray(status[k])?status[k]:[];
-    const r=rows.find(b=>b.id===a.id)||a;
-    const mode=k==='judges'?'Read-only'+(r.vision?' · Vision':''):'Builder';
-    return `<div><b>${esc(a.id)}</b> <em>${esc(r.status||'idle')}</em><small>${esc(a.model||a.adapter)} · ${mode}</small><small>Slot ${r.active_slot}/${r.slot_count} · ${r.elapsed_sec||0}s${r.failovers?' · '+r.failovers+' failovers':''}</small></div>`;
-  }).join('')).join('');
+  renderRoles(d,status);
   const name=d.runs.active_workspace.title.replace(/^Shared Message Board\s*[-—:]?\s*/,'');
   $('foundryName').textContent=name||d.name;
   $('backendPill').textContent=d.backend==='demo'?'Demo':d.backend;
@@ -1437,6 +1536,8 @@ const vi={
  'Active project':'Dự án hiện tại','Connect AI (MCP)':'Kết nối AI (MCP)','Accounts & Roles':'Tài khoản & Vai trò',
  'Open Live App':'Mở ứng dụng','Demo only':'Chỉ mô phỏng','HUD idle':'Đang nghỉ','Ready to run':'Sẵn sàng','Sign in':'Đăng nhập','Accounts OK':'Đã đăng nhập',
  'Pause':'Tạm dừng','Resume':'Tiếp tục','Paused':'Đã tạm dừng','Running':'Đang chạy','Connecting':'Đang kết nối','Offline':'Mất kết nối',
+ 'Simulate Live':'Xem thử chạy sống','Stop simulation · Sample quota':'Dừng mô phỏng · Hạn mức mẫu',
+ 'WORKING':'ĐANG CHẠY','IDLE':'NGHỈ','COOLDOWN':'ĐANG CHỜ',
  'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','No archived projects':'Chưa có dự án lưu','Archived projects':'Dự án đã lưu',
  'Final Score':'Điểm tổng','Tools':'Công cụ','Builders':'Nhóm xây dựng','Merge & Git':'Hợp nhất & Git','Layer 1 Gate':'Kiểm tra tầng 1','Zone 2 Council':'Hội đồng vùng 2',
  'Action Needed':'Cần Bạn Hỗ Trợ','+ Attach Tool':'+ Gắn công cụ','Connect MCP':'Kết nối MCP',
