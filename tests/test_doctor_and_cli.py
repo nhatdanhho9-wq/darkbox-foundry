@@ -486,6 +486,56 @@ class TestDoctorAndCliV03(unittest.TestCase):
                 build_command_and_env(spec, "work", root / "ws", read_only=False, backend="docker")
             self.assertIn("$HOME", str(ctx.exception))
 
+    def test_doctor_detects_agy_standard_oauth_token_skips_heavy_history_and_checks_role_isolation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            fake_home = root / "home"
+            proot = root / "profiles"
+            tok = fake_home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+            tok.parent.mkdir(parents=True)
+            tok.write_text('{"token":"agy-live"}\n', encoding="utf-8")
+            (tok.parent / "conversation_summaries.db").write_bytes(b"SQLITE_BIG_DB")
+            (tok.parent / "conversations").mkdir()
+            (tok.parent / "conversations" / "chat.jsonl").write_text("private chat\n", encoding="utf-8")
+            (tok.parent / "brain").mkdir()
+            (tok.parent / "brain" / "notes.md").write_text("private brain\n", encoding="utf-8")
+
+            rep = run_doctor(
+                profiles_root=proot,
+                home_dir=fake_home,
+                env={},
+                which_fn=lambda b: "/usr/local/bin/agy" if b == "agy" else None,
+                probe_versions=False,
+                probe_docker_image=False,
+            )
+            agy_v = next(v for v in rep["vendors"] if v["adapter"] == "agy")
+            self.assertTrue(agy_v["auth_detected"])
+            self.assertEqual(pathlib.Path(agy_v["auth_path"]).resolve(), tok.resolve())
+
+            seed_profiles_from_home(profiles_root=proot, home_dir=fake_home, adapters=["agy"])
+            copied_tok = proot / "agy-main" / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+            self.assertTrue(copied_tok.is_file())
+            self.assertFalse((proot / "agy-main" / ".gemini" / "antigravity-cli" / "conversation_summaries.db").exists())
+            self.assertFalse((proot / "agy-main" / ".gemini" / "antigravity-cli" / "conversations").exists())
+            self.assertFalse((proot / "agy-main" / ".gemini" / "antigravity-cli" / "brain").exists())
+
+            shared = validate_cli_slots(
+                [AgentSpec("B1", "codex", str(proot / "codex-main")), AgentSpec("B2", "agy", str(proot / "agy-main"))],
+                [AgentSpec("J1", "codex", str(proot / "codex-main"))],
+                copilot={"adapter": "agy", "profile_dir": str(proot / "agy-main")},
+            )
+            self.assertFalse(shared["role_isolation_ok"])
+            self.assertEqual(shared["shared_role_profiles"], ["Builder/Judge", "Builder/Co-Pilot"])
+            self.assertTrue(any("Separate profile folders" in w for w in shared["warnings"]))
+
+            isolated = validate_cli_slots(
+                [AgentSpec("B1", "codex", str(proot / "codex-main")), AgentSpec("B2", "agy", str(proot / "agy-main"))],
+                [AgentSpec("J1", "codex", str(proot / "codex-judge"))],
+                copilot={"adapter": "agy", "profile_dir": str(proot / "agy-copilot")},
+            )
+            self.assertTrue(isolated["role_isolation_ok"])
+            self.assertEqual(isolated["shared_role_profiles"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

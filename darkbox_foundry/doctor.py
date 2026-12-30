@@ -94,6 +94,7 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
         "auth_hint": ".gemini/antigravity-cli/antigravity-oauth-token-unified",
         "profile_auth_paths": (
             ".gemini/antigravity-cli/antigravity-oauth-token-unified",
+            ".gemini/antigravity-cli/antigravity-oauth-token",
             ".gemini/antigravity-cli/auth.json",
             ".gemini/antigravity-cli/session.json",
             ".gemini/antigravity-cli/oauth_creds.json",
@@ -102,6 +103,7 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
         ),
         "home_auth_paths": (
             ".gemini/antigravity-cli/antigravity-oauth-token-unified",
+            ".gemini/antigravity-cli/antigravity-oauth-token",
             ".gemini/antigravity-cli/auth.json",
             ".gemini/antigravity-cli/session.json",
             ".gemini/antigravity-cli/oauth_creds.json",
@@ -286,6 +288,12 @@ def seed_profiles_from_home(
         "opencode": ((".config/opencode", ".config/opencode"), (".local/share/opencode", ".local/share/opencode")),
     }
 
+    agy_ignore = shutil.ignore_patterns(
+        "brain", "conversations", "cache", "crashes", "log",
+        "media_cas", "persistent_terminals", "updater",
+        "*.db", "*.db-*", "*.log", "*.pb",
+    )
+
     seeded: List[Dict[str, Any]] = []
     for ad, pairs in copy_map.items():
         if ad not in wanted:
@@ -303,7 +311,7 @@ def seed_profiles_from_home(
             if src.is_dir():
                 if dst.exists():
                     shutil.rmtree(dst)
-                shutil.copytree(src, dst, symlinks=True)
+                shutil.copytree(src, dst, symlinks=True, ignore=agy_ignore if ad == "agy" else None)
             else:
                 shutil.copy2(src, dst)
             copied.append(dst_rel)
@@ -319,6 +327,7 @@ def validate_cli_slots(
     *,
     judge_backend: str = "host",
     min_cli_slots: int = MIN_CLI_SLOTS,
+    copilot: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Validate whether configured builders satisfy the minimum `>= 2` CLI slots architecture."""
     builder_count = len(builders)
@@ -334,6 +343,29 @@ def validate_cli_slots(
     meets_min = builder_count >= min_cli_slots
     reuses_same_profile = builder_count >= min_cli_slots and len(distinct_profiles) < min_cli_slots
 
+    role_owners: Dict[pathlib.Path, str] = {}
+    shared_role_profiles: List[str] = []
+
+    def _check_role_paths(role_name: str, paths: Sequence[str]) -> None:
+        for raw in paths:
+            if not raw:
+                continue
+            resolved = pathlib.Path(raw).expanduser().resolve()
+            for prev_path, prev_role in role_owners.items():
+                if prev_role != role_name and (resolved.is_relative_to(prev_path) or prev_path.is_relative_to(resolved)):
+                    pair = f"{prev_role}/{role_name}"
+                    if pair not in shared_role_profiles:
+                        shared_role_profiles.append(pair)
+            role_owners[resolved] = role_name
+
+    for b in builders:
+        _check_role_paths("Builder", b.profile_dirs)
+    for j in judges:
+        _check_role_paths("Judge", j.profile_dirs)
+    if copilot:
+        cp_paths = copilot.get("profile_dirs") or ([copilot["profile_dir"]] if copilot.get("profile_dir") else [])
+        _check_role_paths("Co-Pilot", [str(p) for p in cp_paths if p])
+
     warnings: List[str] = []
     if not meets_min:
         warnings.append(
@@ -345,6 +377,11 @@ def validate_cli_slots(
         warnings.append(
             "Multiple builder slots point to the same adapter+profile_dir. Give each peer its own profile_dir "
             "or mix vendors (e.g. agy + codex, claude + codex) to avoid auth lock contention and enable true cross-vendor judging."
+        )
+    if shared_role_profiles:
+        warnings.append(
+            f"Separate profile folders are required across roles ({', '.join(shared_role_profiles)} share or nest a profile_dir). "
+            "Keep Zone 1 Builders, Zone 2 Judges, and Operator Co-Pilot on distinct isolated profiles per SECURITY_MODEL.md."
         )
     unsafe_judges = [j.id for j in judges if judge_backend == "host" and j.adapter.strip().lower() in UNSAFE_ZONE2_ADAPTERS]
     if not judges:
@@ -365,6 +402,8 @@ def validate_cli_slots(
         "distinct_adapters": distinct_adapters,
         "judge_slots": len(judges),
         "unsafe_judges": unsafe_judges,
+        "role_isolation_ok": not shared_role_profiles,
+        "shared_role_profiles": shared_role_profiles,
         "warnings": warnings,
     }
 

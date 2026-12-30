@@ -608,7 +608,7 @@ def collect_accounts_state(
             },
         })
 
-    slot_check = validate_cli_slots(builders, judges, judge_backend=judge_backend)
+    slot_check = validate_cli_slots(builders, judges, judge_backend=judge_backend, copilot=copilot)
     return {
         "ok": True,
         "demo": is_demo,
