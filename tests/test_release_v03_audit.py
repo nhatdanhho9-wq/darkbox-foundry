@@ -177,7 +177,7 @@ class TestReleaseV03Audit(unittest.TestCase):
             self.assertIn(required_phrase, readme, f"README.md missing required section/reference: {required_phrase}")
 
         # Verify top-fold ordering: 2-line quickstart & embedded HUD screenshot appear ABOVE System Requirements & Architecture
-        idx_quick = readme.index("python3 -m darkbox_foundry.cli demo --host 0.0.0.0 --port 8080")
+        idx_quick = readme.index("python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080")
         idx_img = readme.index("![DarkBox Foundry Live Web HUD")
         idx_sysreq = readme.index("## System Requirements")
         idx_arch = readme.index("## Architecture")

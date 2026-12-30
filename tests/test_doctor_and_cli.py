@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import pathlib
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -299,7 +300,7 @@ class TestDoctorAndCliV03(unittest.TestCase):
                 '[[tools]]\n'
                 'name = "python-check"\n'
                 'kind = "cli"\n'
-                'check_cmd = "python3 --version"\n'
+                f'check_cmd = {json.dumps(f"{sys.executable} --version")}\n'
                 'description = "Python interpreter check"\n'
                 '[[builders]]\n'
                 'id = "Agent-Codex"\n'

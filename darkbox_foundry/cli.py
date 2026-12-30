@@ -210,7 +210,7 @@ def main(argv: List[str] | None = None) -> int:
     p_run.add_argument("--arsenal-writable", action="store_true", help="Mount /arsenal read-write in Docker Zone 1 (default: read-only).")
 
     p_demo = sub.add_parser("demo", help="Explore a disposable Live HUD with sample reviews and no AI credentials")
-    p_demo.add_argument("--host", default="0.0.0.0")
+    p_demo.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1; pass 0.0.0.0 only on a trusted LAN)")
     p_demo.add_argument("--port", type=int, default=8080)
 
     p_serve = sub.add_parser("serve", help="Start the built-in zero-dependency Live Web HUD")
@@ -260,7 +260,7 @@ def main(argv: List[str] | None = None) -> int:
             "hint": (
                 "Generate a starter config with `python3 -m darkbox_foundry.cli doctor --write-config foundry.toml` "
                 "(or `foundry doctor --write-config foundry.toml` after `pip install -e .`), "
-                "or run `python3 -m darkbox_foundry.cli demo --host 0.0.0.0 --port 8080` for a zero-AI preview."
+                "or run `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` for a zero-AI preview."
             ),
         }
         print(json.dumps(err_payload, indent=2, ensure_ascii=False))

@@ -10,14 +10,14 @@ Fresh clone (Python `>= 3.11` + Git, zero `pip` deps; no `foundry` command yet):
 
 ```bash
 cd darkbox-foundry
-python3 -m darkbox_foundry.cli demo --host 0.0.0.0 --port 8080
+python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080
 ```
 
-The process listens on every interface. On this machine open [http://127.0.0.1:8080/](http://127.0.0.1:8080/). From another machine, use the non-loopback URL printed at startup (`http://<lan-address>:8080/`). Optional editable install for the short `foundry` command:
+Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) locally. The demo HUD has no login and binds loopback (`127.0.0.1`) by default; pass `--host 0.0.0.0` only on a trusted LAN if you want to open it from another machine. Optional editable install for the short `foundry` command:
 
 ```bash
 python3 -m pip install -e .
-foundry demo --host 0.0.0.0 --port 8080
+foundry demo --host 127.0.0.1 --port 8080
 foundry doctor
 ```
 
@@ -78,7 +78,7 @@ Clone this repository and paste this prompt into your AI assistant (full guide: 
 ```text
 Open this repository (darkbox-foundry) and read AI_BOOTSTRAP_PLAYBOOK.md from start to finish.
 1. Run `python3 -m darkbox_foundry.cli doctor` to audit my Python version, Git, Docker daemon/image, existing $HOME OAuth login sessions, and whether I have >= 2 CLI slots ready.
-2. If I have < 2 authenticated CLI slots, explain my exact options (`2x agy`, `agy + codex`, `claude + codex`, or `codex + grok`) and start `python3 -m darkbox_foundry.cli demo --host 0.0.0.0 --port 8080` so I can preview the Live Web HUD immediately. The bind is all interfaces. Open `http://127.0.0.1:8080/` on this machine, or the non-loopback URL the process prints, from another machine.
+2. If I have < 2 authenticated CLI slots, explain my exact options (`2x agy`, `agy + codex`, `claude + codex`, or `codex + grok`) and start `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` so I can preview the Live Web HUD locally at `http://127.0.0.1:8080/` immediately (use `--host 0.0.0.0` only on a trusted LAN).
 3. Generate `foundry.toml` via `python3 -m darkbox_foundry.cli doctor --write-config foundry.toml`, help me attach an environment pack from `packs/` (`web-fullstack.toml`, `rust-web3.toml`, `gpu-ml.toml`, or `mobile-adb.toml`) plus any custom `[[tools]]` I need, build `Dockerfile.sandbox` with `--build-arg INSTALL_CLIS="codex claude"` if Docker is available, run `init` + `sync-skills`, and verify the full test suite before reporting exact observed output.
 ```
 

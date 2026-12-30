@@ -120,6 +120,13 @@ class TestOauthEgressPolicy(unittest.TestCase):
             self.assertEqual((dest / "shared.py").read_text(encoding="utf-8"), "version = 2  # peer 1 edit\n")
             self.assertEqual((dest / "peer2_only.py").read_text(encoding="utf-8"), "ok = True\n")
 
+            # Also verify plain string SHA-256 baseline_hashes work identically to (size, sha256) tuples
+            str_baseline = {k: v[1] for k, v in baseline2.items()}
+            (dest / "shared.py").write_text("version = 3  # peer 1 edit\n", encoding="utf-8")
+            refused_str = promote_clean_tree(scratch2, dest, [prof], baseline_hashes=str_baseline)
+            self.assertEqual(refused_str, [])
+            self.assertEqual((dest / "shared.py").read_text(encoding="utf-8"), "version = 3  # peer 1 edit\n")
+
     def test_network_none_docs_and_notes_disclose_fail_closed_and_opt_in_risks(self) -> None:
         closed = describe_isolation(backend="docker", docker_network="none")
         note_low = closed["note"].lower()

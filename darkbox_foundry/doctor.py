@@ -573,7 +573,7 @@ def run_doctor(
         "meets_min_slots": dual_zone_ready,
         "dual_zone_ready": dual_zone_ready,
         "demo_ready": True,
-        "demo_command": f"{cli_cmd} demo --host 0.0.0.0 --port 8080",
+        "demo_command": f"{cli_cmd} demo --host 127.0.0.1 --port 8080",
         "recommended_pairs": list(RECOMMENDED_SLOT_PAIRS),
         "diagnostics": diagnostics,
         "vendors": vendors,
