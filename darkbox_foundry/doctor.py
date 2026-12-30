@@ -538,7 +538,11 @@ def run_doctor(
                 "level": "ok",
                 "code": "DOCKER_SANDBOX_READY",
                 "message": f"Zone 1 Docker sandbox image `{docker_image}` is built and ready ({docker_status['docker_image_id']}).",
-                "action": "Default docker_network is none (no egress, /profile mounted read-only). Set docker_network=\"bridge\" and allow_oauth_egress=true only when a vendor CLI must call its API. That remounts /profile read-only and opens token egress.",
+                "action": (
+                    "Default docker_network is none (blocks direct container egress; /profile is mounted read-only, "
+                    "while /workspace and /arsenal remain shared writable mounts scanned by Layer 1). "
+                    "Set docker_network=\"bridge\" and allow_oauth_egress=true only when a vendor CLI must call its API."
+                ),
             })
 
     return {

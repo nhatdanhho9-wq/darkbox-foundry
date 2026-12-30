@@ -2,24 +2,18 @@
 
 **Give two or more coding assistants a shared workspace and review their changes in one dashboard.**
 
-[![Version](https://img.shields.io/badge/version-0.3.0-38BDF8?style=flat-square)](#)
-[![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements)
-[![Runtime Dependencies: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene)
-[![Minimum CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-minimum--2-cli-slots)
-[![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
-
-Foundry runs your coding tools side by side. You can follow the conversation, give instructions and see what the tests and independent reviewers found.
+[![Version](https://img.shields.io/badge/version-0.3.0-38BDF8?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-minimum--2-cli-slots) [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
 
 ## Quickstart
 
-From a fresh clone, use Python 3.11 or newer and Git. No `pip install` and no `foundry` command yet.
+Fresh clone (Python `>= 3.11` + Git, zero `pip` deps; no `foundry` command yet):
 
 ```bash
 cd darkbox-foundry
 python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080
 ```
 
-Open [the live dashboard](http://127.0.0.1:8080/). Press Ctrl+C to stop. Install the short command only when you want it:
+Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/). Optional editable install for the short `foundry` command:
 
 ```bash
 python3 -m pip install -e .
@@ -27,19 +21,59 @@ foundry demo --host 127.0.0.1 --port 8080
 foundry doctor
 ```
 
-`foundry doctor` is only valid after that install. A fresh clone uses `python3 -m darkbox_foundry.cli doctor`.
-
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
-
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
 
----
+> **BYOS Notice:** Live runs use your own CLI subscriptions; you remain responsible for each vendor's Terms of Service and rate limits.
 
-For live runs, bring your own subscriptions (BYOS). You remain responsible for each vendor’s Terms of Service and rate limits.
+## Isolation Modes, Code Audit & Verified v0.3.0 Proof
+
+DarkBox Foundry splits **Zone 1 (Build Sandbox)** from **Zone 2 (Host Verification & Judge Council)** with explicit boundaries (not air-gapped "zero-trust" marketing; full threat matrix in [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)):
+
+- **Docker Zone 1 (`adapters.py`, `sandbox.py`):** Non-root UID `10001` (or caller non-root UID:GID on Linux), `--cap-drop=ALL --security-opt=no-new-privileges`, refuses host `$HOME` and its parents (blocks `~/.ssh`, `~/.aws`, `~/.gnupg`). Default `docker_network = "none"` blocks direct container network egress (`lo` only) with `/profile:ro`, **not** indirect staging into shared writable `/workspace` or `/arsenal` mounts (Layer 1 scans both mounts for known tokens/keys/LAN IPs, but obfuscated staging remains a residual risk). Open networks (`bridge`) omit `/profile` (`FOUNDRY_OAUTH_MOUNT=denied`) unless `allow_oauth_egress = true` is explicitly set (enabling both direct network egress and shared-mount staging).
+- **Local Subprocess (`backend = "local"`):** Isolates `HOME`/`CODEX_HOME` only — shares the host filesystem and host network.
+- **Zone 2 Host Gate (`judge.py`):** Layer 1 scans `/workspace` + `/arsenal` for secrets/private LAN IPs and runs `verify_cmd` recording `exit_code` and redacted `stdout`/`stderr` (unconfigured verify caps at `50/100` and never passes alone). Layer 2 runs Judges on the host (`cwd = ops_room_dir`, `read_only = True`: `codex -s read-only`, `claude`/`grok --permission-mode plan`, `agy --mode plan`; `opencode` lacks a native read-only flag). Loop auto-stops on `HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, or `PAUSED_BY_OPERATOR`.
+
+| Verification Check (full raw logs in [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md)) | Observed Result |
+|---|---|
+| Stdlib unit & integration suite (`python3 -m unittest discover -s tests -v`) | **`70/70` tests OK (`rc=0`, `0` skipped, `0` external runtime deps)** |
+| Real Docker Zone 1 (`2x agy` live CLIs) + Host Zone 2 `Judge-AGY` | `uid=10001`, `CapEff=0`, `/profile:ro`; Layer 1 `unittest` `exit_code=0` (3/3); Zone 2 `94/100` -> `HYBRID_JUDGE_PASSED(95.8,round=1)` |
+| Real Docker Dual-Zone Stagnation & Pause Auto-Stop (`test_docker_dual_zone.py`) | `STAGNATION_AUTO_STOP(2_empty_rounds,round=2)` (stopped at R2 of 4) & `PAUSED_BY_OPERATOR(round=1)` |
+| External-client LAN `:8080` Chromium DOM (`scripts/check_demo.py`, `1440×900` & `390×844`) | `HTTP 200/200`, `overflow=0`, `clipped=[]`, `errors=[]`, Desktop & Mobile `2/2 online`, expanded 8-message scroll `overlapPx=0`, Pause/Resume/+New/Send&Run/Switch all `200 ok=true` |
+| Secret & Private-IP Hygiene (`scan_secret_hygiene(check_private_ips=True)`) | `{"clean": true, "hits": []}` across repo + `/arsenal` staged-leak test blocked |
+
+## System Requirements
+
+| Tier | CLI Slots | OS | Runtime | CPU / RAM / Disk | Isolation |
+|---|---|---|---|---|---|
+| **Demo (`demo`)** | **0** | Linux, macOS, Win11/WSL2 | Python `>=3.11`, Git | 2c / 2 GiB / 200 MB | Disposable temp workspace |
+| **Local (`local`)** | **`>= 2`** | Linux, macOS, Win11/WSL2 | Python `>=3.11`, Git, CLIs | 4c / 8 GiB / 10 GiB | Isolated `HOME`; shares host FS & network |
+| **Docker (Rec.)** | **`>= 2`** (2–4) | Linux, macOS, WSL2 | Python `>=3.11`, Git, Docker `>=24` | 4–8c / 16 GiB / 30 GiB | Non-root `--cap-drop=ALL`, default `--network none` |
+| **KVM Fleet** | **4–6** | Linux KVM guest VM | Python `>=3.11`, Docker, GPU/ADB | 16–32c / 24–32 GiB / 100+ GiB | Full kernel + L3 firewall |
+
+Optional add-ons: NVIDIA Container Toolkit (`packs/gpu-ml.toml`, `--gpus all`), host `adb`/USB (`packs/mobile-adb.toml`).
+
+## Architecture (Dual-Zone Sandbox + Pluggable Environments)
+
+```mermaid
+flowchart LR
+  subgraph Z1["Zone 1: Build Sandbox (Docker / Local / KVM)"]
+    B1["Peer Slot 1..N"] <--> BOARD["BOARD.md + Git + darkbox-runs/"]
+    ENV["[environment] + [[tools]] -> CAPABILITY_MAP.md"] --> B1
+    B1 <--> ARS["Shared Arsenal (arsenal_dir -> $EVO_ARSENAL)"]
+  end
+  subgraph Z2["Zone 2: Host Verification & Council"]
+    L1["Layer 1: Hygiene (/workspace+/arsenal) + verify_cmd"] --> L2["Layer 2: Host Read-Only Council"] --> HUD["Live Web HUD (:8080 / --serve)"]
+  end
+  BOARD -. "Code, CAPABILITY_MAP.md, screenshots" .-> L1
+  L2 -. "[HOST GATE VERDICT]" .-> BOARD
+```
+
+> **Shared Arsenal (`$EVO_ARSENAL`):** Persistent local tools directory configured via `arsenal_dir` (default `./evo-arsenal`, mounted at `/arsenal` in Docker), holding `bin/` (`PATH`), `lib/` (`PYTHONPATH`), and `skills/` across project switches.
 
 ## 1-Prompt AI Install (Hand to Antigravity, Claude Code, Codex, or Grok)
 
-Clone this repository and paste this prompt directly into your AI assistant:
+Clone this repository and paste this prompt into your AI assistant (full guide: [`AI_BOOTSTRAP_PLAYBOOK.md`](AI_BOOTSTRAP_PLAYBOOK.md)):
 
 ```text
 Open this repository (darkbox-foundry) and read AI_BOOTSTRAP_PLAYBOOK.md from start to finish.
@@ -48,98 +82,9 @@ Open this repository (darkbox-foundry) and read AI_BOOTSTRAP_PLAYBOOK.md from st
 3. Generate `foundry.toml` via `python3 -m darkbox_foundry.cli doctor --write-config foundry.toml`, help me attach an environment pack from `packs/` (`web-fullstack.toml`, `rust-web3.toml`, `gpu-ml.toml`, or `mobile-adb.toml`) plus any custom `[[tools]]` I need, build `Dockerfile.sandbox` with `--build-arg INSTALL_CLIS="codex claude"` if Docker is available, run `init` + `sync-skills`, and verify the full test suite before reporting exact observed output.
 ```
 
-Full step-by-step operator and AI setup instructions live in [`AI_BOOTSTRAP_PLAYBOOK.md`](AI_BOOTSTRAP_PLAYBOOK.md).
-
----
-
 ## Why Minimum `>= 2` CLI Slots?
 
-Running a single AI CLI inside a multi-agent orchestrator defeats peer collaboration and independent adversarial review — one model cannot reliably catch its own blind spots or break single-vendor tunnel vision.
-
-- **Production Dual-Zone Runs:** Configure **`>= 2` CLI slots** — either mixed vendors (`claude + codex`, `agy + codex`, `codex + grok`, `claude + grok`) or two isolated OAuth profiles of one CLI (`2x agy` in separate `profile_dir`s). `python3 -m darkbox_foundry.cli doctor` checks slot readiness, detects existing `$HOME` OAuth sessions (so already-logged-in users do not hit false `"Not logged in"` errors), and generates valid multi-slot starter configs.
-- **Zero-AI Instant Preview:** Run `python3 -m darkbox_foundry.cli demo` (or `foundry demo` after editable install) with **0 AI credentials** to explore the Live Web HUD, `BOARD.md`, `CAPABILITY_MAP.md`, sample code, illustrative 3-vendor Council verdicts, `+ New Project`, `Switch Project`, and `Send & Run`.
-
----
-
-## System Requirements
-
-Use these estimates for planning. Builds and local models may require more memory or disk space.
-
-| Tier | CLI Slots | OS | Python & Runtime | CPU | RAM | Free Disk | Isolation Boundary |
-|---|---|---|---|---|---|---|---|
-| **Demo / UI Preview** (`demo`) | **0** (no logins) | Linux, macOS, Windows 11 / WSL2 | Python `>= 3.11`, Git (`0` pip deps) | 2 cores | 2 GiB | 200 MB | Disposable temp workspace |
-| **Local Mode (Minimum)** (`backend = "local"`) | **`>= 2` CLI slots** | Linux, macOS, Windows 11 / WSL2 | Python `>= 3.11`, Git, vendor CLIs | 4 cores | 8 GiB | 10 GiB | Isolated `HOME`/`CODEX_HOME` profiles; shares host FS & network |
-| **Docker Zone 1 (Recommended)** (`backend = "docker"`) | **`>= 2` CLI slots** (2–4 ideal) | Linux (Ubuntu 22.04+/Debian 12+), macOS (Docker Desktop), Windows 11 WSL2 | Python `>= 3.11`, Git, Docker Engine `>= 24` | 4–8 cores | 16 GiB | 30 GiB | Unprivileged container (`--cap-drop=ALL`, `--security-opt=no-new-privileges`, default `--network none`); never mounts `~/.ssh` or `~/.aws` |
-| **KVM / Dedicated VM (Heavy Fleet)** | **4–6 multi-vendor slots** | Linux KVM host + isolated Linux guest VM | Python `>= 3.11`, Docker, optional NVIDIA Container Toolkit / USB ADB | 16–32 vCPU | 24–32 GiB | 100+ GiB NVMe | Full kernel + L3 firewall isolation; parallel Rust/Node/Playwright builds |
-
-**Optional Hardware Add-Ons:**
-- **GPU Passthrough (`packs/gpu-ml.toml`):** NVIDIA GPU + host NVIDIA drivers + NVIDIA Container Toolkit (`[environment] gpu = true` injects `--gpus all` in Docker mode).
-- **Android / Mobile Testing (`packs/mobile-adb.toml`):** Host `adb` server (`host.docker.internal:5037`) or `/dev/bus/usb` passthrough.
-
----
-
-## Architecture (Dual-Zone Sandbox + Pluggable Environments)
-
-```mermaid
-flowchart LR
-    subgraph Z1["Zone 1: Build Sandbox (Docker / Local / KVM — Zero Prod Secrets)"]
-        B1["Peer Slot 1 (e.g. Codex / Claude)"]
-        B2["Peer Slot 2..N (e.g. Grok / AGY)"]
-        ENV["Pluggable Environment & Packs ([environment] + [[tools]] -> CAPABILITY_MAP.md)"]
-        BOARD["Shared BOARD.md + Git Snapshots + Archive-First darkbox-runs/"]
-        ARS["Shared Arsenal (arsenal_dir -> $EVO_ARSENAL: bin, lib, skills)"]
-        B1 <--> BOARD
-        B2 <--> BOARD
-        ENV --> B1
-        ENV --> B2
-        B1 <--> ARS
-        B2 <--> ARS
-    end
-
-    subgraph Z2["Zone 2: Host verification and Council review"]
-        L1["Layer 1: Deterministic Gate (0 tokens: verify_cmd + secret & LAN-IP scan)"]
-        L2["Layer 2: Multi-Vendor AI Judge Council (Code Diff + Vision -i + Red-Team)"]
-        HUD["Built-in Live Web HUD (serve / run --serve / demo)"]
-        L1 --> L2
-        L2 --> HUD
-    end
-
-    BOARD -. "Source files, CAPABILITY_MAP.md and screenshots" .-> L1
-    L2 -. "[HOST GATE VERDICT] blockers injected" .-> BOARD
-```
-
-> **What is the Shared Arsenal (`$EVO_ARSENAL`)?** Every workspace shares a persistent local tools directory configured via `arsenal_dir` in `foundry.toml` (default `./evo-arsenal`, mounted at `/arsenal` in Docker and exported to agents as `$EVO_ARSENAL` for backwards compatibility). It holds `bin/` (prepended to `PATH`), `lib/` (prepended to `PYTHONPATH`), and `skills/` so compiled helpers and reusable skills survive across project switches.
-
-### Isolation Modes & Honest Threat Model
-
-DarkBox Foundry separates Zone 1 build execution from Zone 2 verification, and explicitly scopes each isolation boundary rather than claiming air-gapped sandboxing when outbound network access and mounted OAuth credentials coexist:
-
-| Mode | Config / Flag | What Is Isolated | Known Trade-Offs & Recommended Use |
-|---|---|---|---|
-| **Docker Zone 1 (Recommended)** | `backend = "docker"` + `Dockerfile.sandbox` | Non-root container (`10001` default, or caller's non-root UID/GID on Linux) with `--cap-drop=ALL` and `--security-opt=no-new-privileges` (`darkbox_foundry/adapters.py`); mounts **only** `/workspace`, `/arsenal`, and declared `[environment]` items — **never** host `~/.ssh`, `~/.aws`, `~/.gnupg`, or Zone 2 `ops_room_dir` | Default `docker_network = "none"` (no egress). `/profile` is mounted read-only only on that closed network, or when `allow_oauth_egress = true` on an open network. An open network without that flag does not mount `/profile`. Setting the flag restores token egress: a prompt can read `/profile` and send it out. |
-| **Local Subprocess** | `backend = "local"` | Separate `HOME` / `CODEX_HOME` profile directories and separate Zone 2 `ops_room_dir` | **Not a filesystem or network sandbox** — builders share the host filesystem and host network. Use only on trusted repos or inside an already-isolated VM. |
-| **KVM / Dedicated VM** | Isolated VM + host-side Zone 2 | Full kernel, rootfs, and L3 firewall isolation + optional GPU/ADB passthrough | High-parallelism 4–6 agent factories and untrusted builds with strict egress firewall rules. |
-
-**How Zone 1 & Zone 2 Enforcement Works in Code:**
-- **Zone 1 (`darkbox_foundry/adapters.py`, `darkbox_foundry/sandbox.py`):** `build_command_and_env()` wraps Docker execution ONLY when `backend == "docker"` and `read_only == False` (`use_docker`), applying `--rm --init --cap-drop=ALL --security-opt=no-new-privileges --network <docker_network>`. `run_foundry_loop()` orchestrates parallel builders, merges `inbox/` into `BOARD.md`, commits per round, and invokes `run_hybrid_judge()` outside the builder loop.
-- **Zone 2 (`darkbox_foundry/judge.py`):** `run_layer1_checks()` scans for leaked secrets/private LAN IPs and runs `verify_cmd`, capturing real `exit_code`, `stdout`, and `stderr` (never granting 100/100 without a passing `verify_cmd`). `run_hybrid_judge()` executes Judges on the host with `cwd=ops_room_dir` (outside `workspace_dir`) and `read_only=True`, passing vendor read-only CLI flags (`codex -s read-only`, `claude --permission-mode plan`, `grok --permission-mode plan`, `agy --mode plan`). Note: host-side read-only mode relies on CLI permission enforcement and separate working directories rather than kernel sandboxing. See [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) for the full threat matrix and code cross-reference.
-
----
-
-## Foundry 0.3.0 Release Verification
-
-| Check | Observed Result |
-|---|---|
-| Python 3.12 stdlib suite | All unit, CLI, security, and HTTP integration tests passed (`0` external runtime deps) |
-| Wheel install | `foundry --version` returned `darkbox-foundry 0.3.0` |
-| Docker Zone 1 sandbox | Non-root UID `10001` with `codex` and `claude` verified on `$PATH` inside `--cap-drop=ALL` container |
-| Docker bind mounts on Linux | Two offline Python processes ran as custom builders. Each saw its own profile and wrote to the shared workspace. The host ran the resulting tests and separate review processes. |
-| Chromium desktop & mobile | The board left 96 px below the last message at `1440×900` and 72 px at `390×844`. Both views had zero horizontal overflow. The “more messages” control stayed fully inside each viewport. |
-| Live demo HUD (`:8080`) | Project creation, note/Send & Run, file preview, pause/resume, and archive restore verified in Chromium and across network namespaces |
-
-*Note: `foundry demo` displays illustrative Council scores and runs zero paid AI calls. Full verbatim test stdout (`65` tests), HTTP headers/bodies, LAN real-DOM click logs, real Docker 2-slot Dual-Zone execution proof, and auditable `adapters.py`/`sandbox.py`/`judge.py` source excerpts are published in [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md).*
-
----
+Running a single AI CLI inside an orchestrator defeats peer collaboration and independent adversarial review. Configure **`>= 2` CLI slots** (`claude + codex`, `agy + codex`, `codex + grok`, or `2x agy` in separate `profile_dir`s) for production Dual-Zone runs, or run `python3 -m darkbox_foundry.cli demo` (`foundry demo` after editable install) with **0** credentials for instant HUD preview.
 
 ## Full Production Setup (Dual-Zone Multi-Vendor)
 

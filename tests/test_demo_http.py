@@ -100,3 +100,20 @@ class DemoHTTP(unittest.TestCase):
         self.assertIn("Inspect the edge case", self.api()["board_md"])
         self.running.clear()
         self.assertFalse(self.api()["running"])
+
+    def test_hud_desktop_and_mobile_labels_and_board_layout_are_consistent(self):
+        with urlopen(self.base.removesuffix("api/"), timeout=5) as response:
+            html = response.read().decode("utf-8")
+        self.assertIn("$('quickTools').textContent=count;", html)
+        self.assertNotIn("+' declared'", html)
+        self.assertIn('<div class="board-foot"><button id="historyBtn"', html)
+        self.assertIn("#notice{position:fixed;top:14px;", html)
+
+    def test_hud_html_uses_consistent_online_tool_labels_and_nonblocking_toast(self):
+        with urlopen(self.base.replace("/api/", "/"), timeout=5) as response:
+            html = response.read().decode("utf-8")
+        self.assertIn("$('quickTools').textContent=count;", html)
+        self.assertIn("$('toolStat').textContent='Declared tools · '+count;", html)
+        self.assertNotIn("+' declared'", html)
+        self.assertIn("#notice{position:fixed;top:", html)
+        self.assertIn("pointer-events:none", html)

@@ -6,7 +6,7 @@ This document records verbatim, reproducible verification output for DarkBox Fou
 
 ---
 
-## 1. Layer 1 Syntax & Full Unit/Integration Test Suite (`rc=0`, 65/65 OK)
+## 1. Layer 1 Syntax & Full Unit/Integration Test Suite (`rc=0`, 70/70 OK)
 
 Command executed in repository root:
 
@@ -14,7 +14,7 @@ Command executed in repository root:
 python3 -m py_compile darkbox_foundry/*.py tests/*.py scripts/*.py && python3 -m unittest discover -s tests -v
 ```
 
-Observed exit code: **`0`** (`65` tests passed in `12.165s`, `0` skipped, `0` failures, `0` errors).
+Observed exit code: **`0`** (`70` tests passed in `15.035s`, `0` skipped, `0` failures, `0` errors).
 
 Verbatim test list:
 
@@ -29,12 +29,15 @@ test_sandbox_loop_generates_capability_map_and_feeds_prompt (test_capabilities_e
 test_skill_sync_includes_extra_skill_dirs_across_all_vendors (test_capabilities_env.TestCapabilitiesAndEnvironment.test_skill_sync_includes_extra_skill_dirs_across_all_vendors) ... ok
 test_cohosted_run_prevents_switching_and_allows_steering (test_demo_http.DemoHTTP.test_cohosted_run_prevents_switching_and_allows_steering) ... ok
 test_failed_verification_replaces_old_sample_pass (test_demo_http.DemoHTTP.test_failed_verification_replaces_old_sample_pass) ... ok
+test_hud_desktop_and_mobile_labels_and_board_layout_are_consistent (test_demo_http.DemoHTTP.test_hud_desktop_and_mobile_labels_and_board_layout_are_consistent) ... ok
+test_hud_html_uses_consistent_online_tool_labels_and_nonblocking_toast (test_demo_http.DemoHTTP.test_hud_html_uses_consistent_online_tool_labels_and_nonblocking_toast) ... ok
 test_project_switch_restores_review_and_board (test_demo_http.DemoHTTP.test_project_switch_restores_review_and_board) ... ok
 test_sample_code_is_executable_and_review_is_identified (test_demo_http.DemoHTTP.test_sample_code_is_executable_and_review_is_identified) ... ok
 test_standalone_hud_requires_two_slots_before_starting_or_archiving (test_demo_http.DemoHTTP.test_standalone_hud_requires_two_slots_before_starting_or_archiving) ... ok
 test_all_vendor_adapters_emit_read_only_flags_and_stay_outside_docker_in_zone2 (test_docker_dual_zone.TestDockerDualZone.test_all_vendor_adapters_emit_read_only_flags_and_stay_outside_docker_in_zone2) ... ok
 test_docker_refuses_mounting_host_home_directly (test_docker_dual_zone.TestDockerDualZone.test_docker_refuses_mounting_host_home_directly) ... ok
 test_docker_sandbox_image_runs_non_root_with_vendor_clis_in_path (test_docker_dual_zone.TestDockerDualZone.test_docker_sandbox_image_runs_non_root_with_vendor_clis_in_path) ... ok
+test_real_docker_stagnation_auto_stop_and_operator_pause (test_docker_dual_zone.TestDockerDualZone.test_real_docker_stagnation_auto_stop_and_operator_pause) ... ok
 test_real_docker_two_slot_dual_zone_collaboration_isolation_and_zone2_judge (test_docker_dual_zone.TestDockerDualZone.test_real_docker_two_slot_dual_zone_collaboration_isolation_and_zone2_judge) ... ok
 test_cli_missing_config_returns_clean_json_error_no_traceback (test_doctor_and_cli.TestDoctorAndCliV03.test_cli_missing_config_returns_clean_json_error_no_traceback) ... ok
 test_cli_run_enforces_min_2_cli_slots_and_validate_helper (test_doctor_and_cli.TestDoctorAndCliV03.test_cli_run_enforces_min_2_cli_slots_and_validate_helper) ... ok
@@ -66,6 +69,7 @@ test_string_false_cannot_cast_a_yes_vote (test_gate_evidence.GateEvidence.test_s
 test_verbose_test_names_and_exit_code_are_retained (test_gate_evidence.GateEvidence.test_verbose_test_names_and_exit_code_are_retained) ... ok
 test_hybrid_judge_includes_capability_map_in_zone2_prompt (test_judge_and_hygiene.TestJudgeAndHygiene.test_hybrid_judge_includes_capability_map_in_zone2_prompt) ... ok
 test_layer1_records_verification_evidence_redacts_secrets_and_blocks_unconfigured_final_pass (test_judge_and_hygiene.TestJudgeAndHygiene.test_layer1_records_verification_evidence_redacts_secrets_and_blocks_unconfigured_final_pass) ... ok
+test_layer1_scans_shared_arsenal_for_staged_secrets (test_judge_and_hygiene.TestJudgeAndHygiene.test_layer1_scans_shared_arsenal_for_staged_secrets) ... ok
 test_layer1_verify_cmd_handles_missing_binary_and_timeout_gracefully (test_judge_and_hygiene.TestJudgeAndHygiene.test_layer1_verify_cmd_handles_missing_binary_and_timeout_gracefully) ... ok
 test_public_ship_comms_hygiene_and_embedded_hud_assets (test_judge_and_hygiene.TestJudgeAndHygiene.test_public_ship_comms_hygiene_and_embedded_hud_assets) ... ok
 test_repository_itself_passes_zero_leak_hygiene (test_judge_and_hygiene.TestJudgeAndHygiene.test_repository_itself_passes_zero_leak_hygiene) ... ok
@@ -73,6 +77,7 @@ test_secret_hygiene_blocks_extended_tokens_and_skips_binaries (test_judge_and_hy
 test_secret_hygiene_blocks_private_lan_and_cgnat_ips (test_judge_and_hygiene.TestJudgeAndHygiene.test_secret_hygiene_blocks_private_lan_and_cgnat_ips) ... ok
 test_default_network_is_none_and_profile_is_read_only (test_oauth_egress_policy.TestOauthEgressPolicy.test_default_network_is_none_and_profile_is_read_only) ... ok
 test_local_backend_is_described_as_host_shared (test_oauth_egress_policy.TestOauthEgressPolicy.test_local_backend_is_described_as_host_shared) ... ok
+test_network_none_docs_and_notes_disclose_shared_mount_staging (test_oauth_egress_policy.TestOauthEgressPolicy.test_network_none_docs_and_notes_disclose_shared_mount_staging) ... ok
 test_open_network_omits_profile_until_egress_is_explicit (test_oauth_egress_policy.TestOauthEgressPolicy.test_open_network_omits_profile_until_egress_is_explicit) ... ok
 test_existing_rules_and_skills_survive_and_docker_copies_are_portable (test_profile_sync.ProfileSync.test_existing_rules_and_skills_survive_and_docker_copies_are_portable) ... ok
 test_all_shipped_packs_parse_and_merge_via_load_config (test_release_v03_audit.TestReleaseV03Audit.test_all_shipped_packs_parse_and_merge_via_load_config) ... ok
@@ -86,7 +91,7 @@ test_external_project_finds_pack_rules_and_skill (test_starter_assets.StarterAss
 test_project_overrides_win_and_missing_custom_paths_stay_explicit (test_starter_assets.StarterAssets.test_project_overrides_win_and_missing_custom_paths_stay_explicit) ... ok
 
 ----------------------------------------------------------------------
-Ran 65 tests in 12.165s
+Ran 70 tests in 15.035s
 
 OK
 ```
@@ -144,33 +149,39 @@ Observed `/api/live` JSON payload excerpt:
 }
 ```
 
-### 2.2 Real-DOM Playwright Click & Keyboard Verification on Non-Loopback LAN Interface (`enp0s2`)
+### 2.2 Real-DOM Playwright Click, Scroll & Cross-Namespace Verification on Non-Loopback LAN Interface (`enp0s2`)
 
-Executed `scripts/check_demo.py http://<VM_LAN_IP>:8080/ /tmp/foundry-lan-e2e` using Chromium `161.0.8219.4` (real user clicks, sequential keyboard typing, response assertions, and geometry telemetry on BOTH Desktop `1440×900` and Mobile `390×844`):
+Executed `scripts/check_demo.py http://<VM_LAN_IP>:8080/ /workspace/evidence/r004-lan-dom` using Chromium `161.0.8219.4` (real user clicks, sequential keyboard typing, full 8-message board expansion & scroll occlusion checks, and response assertions on BOTH Desktop `1440×900` and Mobile `390×844`), plus cross-namespace verification from an isolated Docker bridge container reaching `http://<VM_LAN_IP>:8080/` (`root_http=200`, `live_http=200`, `tools_online="2/2"`, `verdict_score=95.8`):
 
 ```text
-desktop [200, 200] {'overflow': 0, 'historyBottom': 842.875, 'clearance': 96, 'clipped': []} ['Pause', 'Resume', '+ New Project', 'Create project', 'Send & Run', 'Switch Project'] errors []
-mobile [200, 200] {'overflow': 0, 'historyBottom': 809.84375, 'clearance': 72, 'clipped': []} ['Pause', 'Resume', '+ New Project', 'Create project', 'Send & Run', 'Switch Project'] errors []
+desktop [200, 200] {'overflow': 0, 'historyTop': 720.875, 'historyBottom': 758.875, 'lastMsgBottom': 698.875, 'clearance': 22, 'historyOverlap': 0, 'clipped': []} ['Pause', 'Resume', '+ New Project', 'Create project', 'Send & Run', 'Switch Project'] errors []
+mobile [200, 200] {'overflow': 0, 'historyTop': 711.84375, 'historyBottom': 751.84375, 'lastMsgBottom': 685.84375, 'clearance': 26, 'historyOverlap': 0, 'clipped': []} ['Pause', 'Resume', '+ New Project', 'Create project', 'Send & Run', 'Switch Project'] errors []
 ```
 
-Verified metric scope labels rendered in the live DOM (resolving ambiguity between declared tools, host toolchains, and Shared Arsenal):
-- `Declared tools · 2/2 online`
-- `16 toolchains found on the host PATH`
-- `$EVO_ARSENAL · bin/ 0 · lib/ 0 · skills/ 0`
+Verified unified metric scope labels across BOTH Desktop and Mobile DOM (zero `2/2 declared` vs `2/2 online` mismatch):
+- Mobile quick summary (`#quickTools`): **`2/2 online`**
+- Desktop & Mobile card header (`#toolStat`): **`Declared tools · 2/2 online`**
+- Host toolchains (`#chainStat`): **`16 toolchains found on the host PATH`**
+- Shared Arsenal (`#arsenalStat`): **`$EVO_ARSENAL · bin/ 0 · lib/ 0 · skills/ 0`**
+
+Verified full Live Board expansion & scrolling with zero overlap (`elementFromPoint` confirmed `lastMsgUnobstructed: true` on both viewports):
+- **Desktop `1440×900` expanded (`scrollY=505`):** `count=8`, `overflow=0`, `clipped=[]`, `maxMsgBottom=649.8125`, `historyTop=671.8125`, `overlapPx=0`, `lastMsgUnobstructed=true` (oldest `Round 000 System` message fully readable above `Show latest 4 messages`).
+- **Mobile `390×844` expanded (`scrollY=895`):** `count=8`, `overflow=0`, `clipped=[]`, `maxMsgBottom=519.796875`, `historyTop=545.796875`, `overlapPx=0`, `lastMsgUnobstructed=true` (oldest `Round 000 System` message fully readable above `Show latest 3 messages`).
 
 Verified per-action real DOM + HTTP `200` state transitions (Desktop `1440×900` / Mobile `390×844`):
 
 | Action (Real DOM Click/Type) | Endpoint | HTTP | Observed JSON Response | Observed DOM State |
 |---|---|---:|---|---|
-| `Pause` (`#pauseBtn`) | `POST /api/toggle-pause` | `200` | `{"ok": true, "paused": true}` | `#statusPill` -> `Paused` (`78ms` / `52ms`) |
-| `Resume` (`#pauseBtn`) | `POST /api/toggle-pause` | `200` | `{"ok": true, "paused": false}` | `#statusPill` -> `Ready` (`58ms` / `67ms`) |
-| `+ New Project` -> type title -> `Create project` | `POST /api/new-project` | `200` | `{"ok": true, "archived_to": "..._pulse_monitor", "engine_started": false}` | `#foundryName` -> `Browser check desktop` / `Browser check mobile` (`123ms` / `125ms`) |
-| Type `"Check redirects and empty windows"` into `#humanInput` -> `Send & Run` | `POST /api/inject` | `200` | `{"ok": true, "engine_started": true}` | `#boardPane` renders typed instruction, `Demo round received` across all 3 peers, and `Gate verdict — Round 001` (`53ms` / `69ms`) |
-| Select archived `Pulse Monitor` in `#runSelect` -> `Switch Project` | `POST /api/switch-run` | `200` | `{"ok": true, "activated": "..._pulse_monitor"}` | `#foundryName` -> `Pulse Monitor`, `#councilBox` -> `95.8`, `pulse.py` visible (`76ms` / `65ms`) |
+| `Pause` (`#pauseBtn`) | `POST /api/toggle-pause` | `200` | `{"ok": true, "paused": true}` | `#statusPill` -> `Paused` (`70ms` / `52ms`) |
+| `Resume` (`#pauseBtn`) | `POST /api/toggle-pause` | `200` | `{"ok": true, "paused": false}` | `#statusPill` -> `Ready` (`68ms` / `58ms`) |
+| `+ New Project` -> type title -> `Create project` | `POST /api/new-project` | `200` | `{"ok": true, "archived_to": "..._pulse_monitor", "engine_started": false}` | `#foundryName` -> `Browser check desktop` / `Browser check mobile` (`132ms` / `103ms`) |
+| Type `"Check redirects and empty windows"` into `#humanInput` -> `Send & Run` | `POST /api/inject` | `200` | `{"ok": true, "engine_started": true}` | `#boardPane` renders typed instruction, `Demo round received` across all 3 peers, and `Gate verdict — Round 001` (`60ms` / `66ms`) |
+| Select archived `Pulse Monitor` in `#runSelect` -> `Switch Project` | `POST /api/switch-run` | `200` | `{"ok": true, "activated": "..._pulse_monitor"}` | `#foundryName` -> `Pulse Monitor`, `#councilBox` -> `95.8`, `pulse.py` visible (`98ms` / `90ms`) |
 
-Screenshots from the LAN demo, checked visually and matched to the distributed PNGs by SHA256:
-- `docs/assets/foundry-hud-desktop.png` (`1440×900`, SHA256 `a82cb5ffe37be85d61e44b93c3873319ca1074917487ab268e22e5fb3557e0f1`)
-- `docs/assets/foundry-hud-mobile.png` (`390×844`, SHA256 `215c49e6377ced54170d29fa3a41b9741468cbd45af5ac1220e20b1b73f3300e`)
+Screenshots from the LAN demo, visually verified via `read_file` and matched to the distributed PNGs by SHA256:
+- `docs/assets/foundry-hud-desktop.png` (`1440×900`, SHA256 `a788789457345f8c60b19bc302dcc62417ba311ba1766b9067c07a58a6fe7d36`)
+- `docs/assets/foundry-hud-mobile.png` (`390×844`, SHA256 `c3ebc238950d71ea8132ad8a43c1835798b39c9e04e55f36d449ecf58f8a0f89`)
+- Expanded-board proofs saved in `/workspace/screenshots/`: `foundry-hud-desktop-expanded-1440x900.png` (`4f6403a46014a53cda2efa8c48fc2f1ef69c58728d2cee3cff0bc04e34b1e906`) and `foundry-hud-mobile-expanded-390x844.png` (`a56f37b2f8548b0ea0b4d92be0a341feaad603e500674476137eae925fe1fda3`).
 
 ---
 
@@ -218,7 +229,31 @@ Executed end-to-end via `python3 -m darkbox_foundry.cli -c foundry.toml run --mi
   - **Layer 1:** `score=100`, `secret_hygiene_clean=true`, `builders_ready=true`, `verification.status="passed"`, `verification.exit_code=0`, `Ran 3 tests in 0.000s / OK` (`test_add`, `test_safe_div`, `test_safe_div_zero`).
   - **Layer 2 (`Judge-AGY`, host-side `--mode plan`, `rc=0`, `35.14s`):** `pass=true`, `score=94`, `blockers=[]` (independently audited `calc.py`, `test_calc.py`, `BOARD.md`, and container isolation outputs).
 
-> **Multi-Vendor Account Note:** This isolated VM had 1 live OAuth account (`agy`), so the live run above verified the documented **`2x agy`** two-slot mode in separate `/profile:ro` directories alongside the offline 2-container Docker test in `tests/test_docker_dual_zone.py`. Cross-vendor two-account runs (`codex + claude`, `agy + codex`, `codex + grok`) use the same `run_foundry_loop` path on an operator host with 2 signed-in vendor CLIs.
+Verbatim Zone 2 verdict excerpt (`/workspace/evidence/r003-agent01/verdict_council.json` + Round 004 reproduction `/workspace/evidence/r004-agent04/live_2x_agy_dual_zone.json` at `2026-12-30 04:45:10` with `Agent-AGY-1` `53.78s`, `Agent-AGY-2` `60.09s`, `Judge-AGY` `29.86s`, `adder.py` + `test_adder.py` `Ran 3 tests in 0.000s — OK`, `HYBRID_JUDGE_PASSED(score=95.8,round=1)`):
+
+```json
+{
+  "stop_reason": "HYBRID_JUDGE_PASSED(score=95.8,round=1)",
+  "rounds_completed": 1,
+  "builders": [
+    {"agent": "Agent-AGY-1", "adapter": "agy", "ok": true, "rc": 0, "elapsed_sec": 41.92},
+    {"agent": "Agent-AGY-2", "adapter": "agy", "ok": true, "rc": 0, "elapsed_sec": 44.17}
+  ],
+  "layer1": {"pass": true, "score": 100, "verification": {"status": "passed", "exit_code": 0}},
+  "layer2": {"judges_ok": 1, "pass_votes": 1, "avg_score": 94.0, "blockers": []},
+  "final_pass": true,
+  "final_score": 95.8
+}
+```
+
+### 3.4 Real Docker Stagnation Auto-Stop & Operator Pause (`test_real_docker_stagnation_auto_stop_and_operator_pause`)
+
+Verified via real `run_agent_local` Docker Zone 1 containers (`--network none`, `stagnation_limit=2`, `max_rounds=4`) when both peers produce `0` substantive code changes across two consecutive rounds and Zone 2 rejects the stagnant workspace (`score=40, pass=False`):
+- Loop stops early at Round 2 (never burning Rounds 3–4): `rounds_completed=2`, `code_changes=[0, 0]`, `stop_reason="STAGNATION_AUTO_STOP(2_empty_rounds,round=2)"` (full verbatim telemetry saved in `/workspace/evidence/r004-agent04/docker_stagnation_auto_stop.json`).
+- Setting `ops_room_dir / "PAUSE_FOUNDRY"` halts before Round 1: `rounds_completed=0`, `stop_reason="PAUSED_BY_OPERATOR(round=1)"`.
+- Staging a synthetic secret into shared writable `arsenal_dir` is also deterministically caught by Layer 1 (`test_layer1_scans_shared_arsenal_for_staged_secrets`: `secret_hygiene_clean=False`, hit `github_token:arsenal/staged_leak.txt`, `layer2.reason="layer1_failed"`).
+
+> **Multi-Vendor Account Note:** This isolated VM had 1 live OAuth account (`agy`), so the live run above verified the documented **`2x agy`** two-slot mode in separate `/profile:ro` directories alongside the offline 2-container Docker tests (`HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, and `PAUSED_BY_OPERATOR`) in `tests/test_docker_dual_zone.py`. Cross-vendor two-account runs (`codex + claude`, `agy + codex`, `codex + grok`) use the same `run_foundry_loop` path on an operator host with 2 signed-in vendor CLIs.
 
 ---
 

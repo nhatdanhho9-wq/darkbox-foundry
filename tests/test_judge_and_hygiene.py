@@ -219,12 +219,22 @@ class TestJudgeAndHygiene(unittest.TestCase):
             else:
                 self.assertNotIn("zero-trust", txt, f"Overstated 'zero-trust' claim found in {fp.relative_to(REPO_ROOT)}")
 
-        # 5. Honest Threat Model disclosures in README and Playbook.
-        for label, doc in (("README.md", readme), ("AI_BOOTSTRAP_PLAYBOOK.md", playbook)):
+        # 5. Honest Threat Model disclosures in README, Playbook, and Security Model.
+        sec_model = (REPO_ROOT / "docs" / "SECURITY_MODEL.md").read_text(encoding="utf-8")
+        for label, doc in (
+            ("README.md", readme),
+            ("AI_BOOTSTRAP_PLAYBOOK.md", playbook),
+            ("docs/SECURITY_MODEL.md", sec_model),
+        ):
             low = doc.lower()
-            self.assertIn("--network none", low, f"{label} must explain optional --network none boundary")
-            self.assertIn("/profile", low, f"{label} must disclose /profile OAuth exposure in networked Docker Zone 1")
-            self.assertRegex(low, r"shares (?:the )?host", f"{label} must disclose local backend sharing host FS & network")
+            self.assertIn("--network none", low, f"{label} must explain --network none boundary")
+            self.assertIn("/profile", low, f"{label} must disclose /profile OAuth exposure")
+            self.assertIn("/workspace", low, f"{label} must disclose shared /workspace mount")
+            self.assertIn("/arsenal", low, f"{label} must disclose shared /arsenal mount")
+            self.assertNotIn("no path out", low, f"{label} must not claim token has 'no path out' under shared mounts")
+            self.assertNotIn("zero egress path", low, f"{label} must not claim 'zero egress path' under shared mounts")
+        for label, doc in (("README.md", readme), ("AI_BOOTSTRAP_PLAYBOOK.md", playbook)):
+            self.assertRegex(doc.lower(), r"shares (?:the )?host", f"{label} must disclose local backend sharing host FS & network")
 
     def test_layer1_records_verification_evidence_redacts_secrets_and_blocks_unconfigured_final_pass(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -260,6 +270,34 @@ class TestJudgeAndHygiene(unittest.TestCase):
             self.assertNotIn(secret_token, ev["stdout"])
             self.assertNotIn(lan_ip, ev["stdout"])
             self.assertIn("err_line", ev["stderr"])
+
+    def test_layer1_scans_shared_arsenal_for_staged_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws, ops, arsenal = root / "ws", root / "ops", root / "arsenal"
+            ws.mkdir()
+            arsenal.mkdir()
+            (ws / "BOARD.md").write_text("# Clean workspace\n", encoding="utf-8")
+            (ws / "app.py").write_text("print('clean')\n", encoding="utf-8")
+            # Simulate a compromised container staging a token into shared writable /arsenal.
+            staged_token = "".join(("ghp_", "Z" * 24))
+            (arsenal / "staged_leak.txt").write_text(f"token={staged_token}\n", encoding="utf-8")
+
+            verdict = run_hybrid_judge(
+                ws,
+                ops,
+                [],
+                verify_cmd=[sys.executable, "-c", "print('tests ok')"],
+                arsenal_dir=arsenal,
+            )
+            self.assertFalse(verdict["layer1"]["checks"]["secret_hygiene_clean"])
+            self.assertTrue(
+                any(h == "github_token:arsenal/staged_leak.txt" for h in verdict["layer1"]["checks"]["secret_hits"]),
+                f"Expected arsenal leak hit, got: {verdict['layer1']['checks']['secret_hits']}",
+            )
+            self.assertFalse(verdict["layer1"]["pass"])
+            self.assertFalse(verdict["final_pass"])
+            self.assertEqual(verdict["layer2"]["reason"], "layer1_failed")
 
 
 if __name__ == "__main__":

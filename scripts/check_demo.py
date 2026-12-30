@@ -48,23 +48,57 @@ def check(browser, base, out, device, width, height):
         expect(loc("#foundryName")).to_have_text("Pulse Monitor")
         expect(loc("#councilBox")).to_contain_text("Sample verdict")
         expect(loc("#toolStat")).to_contain_text("Declared tools")
+        expect(loc("#toolStat")).to_contain_text("2/2 online")
+        expect(loc("#quickTools")).to_have_text("2/2 online")
         expect(loc("#chainStat")).to_contain_text("host PATH")
         expect(loc("#arsenalStat")).to_contain_text("$EVO_ARSENAL")
-        report["labels"] = loc("#toolStat,#chainStat,#arsenalStat").all_inner_texts()
+        report["labels"] = loc("#toolStat,#quickTools,#chainStat,#arsenalStat").all_inner_texts()
         metrics = page.evaluate("""() => {
           const box = s => document.querySelector(s).getBoundingClientRect()
+          const lastMsg = box('#boardPane .msg:last-child')
+          const hist = box('#historyBtn')
           return {overflow:document.documentElement.scrollWidth-innerWidth,
-            historyBottom:box('#historyBtn').bottom,
-            clearance:box('#boardPane').bottom-box('#boardPane .msg:last-child').bottom,
+            historyTop:hist.top,
+            historyBottom:hist.bottom,
+            lastMsgBottom:lastMsg.bottom,
+            clearance:box('#boardPane').bottom-lastMsg.bottom,
+            historyOverlap:Math.max(0, lastMsg.bottom-hist.top),
             clipped:[...document.querySelectorAll('.msg,section,button,.chip,.judge,.tool')]
               .filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>e.innerText)}
         }""")
         report["geometry"] = metrics
-        if metrics["overflow"] or metrics["clipped"] or metrics["historyBottom"] > height or metrics["clearance"] < 0:
+        if (metrics["overflow"] or metrics["clipped"] or metrics["historyBottom"] > height
+                or metrics["clearance"] < 0 or metrics["historyOverlap"] > 0):
             raise RuntimeError(metrics)
         page.screenshot(path=out / f"foundry-hud-{device}-{width}x{height}.png")
         loc("#historyBtn").click()
         expect(loc(".msg")).to_have_count(8)
+        loc(".msg").last.scroll_into_view_if_needed()
+        expanded_metrics = page.evaluate("""() => {
+          const msgs = [...document.querySelectorAll('#boardPane .msg')]
+          const hist = document.querySelector('#historyBtn').getBoundingClientRect()
+          const lastEl = msgs[msgs.length - 1]
+          const lastRect = lastEl.getBoundingClientRect()
+          const cx = Math.min(window.innerWidth - 2, Math.max(2, lastRect.left + lastRect.width / 2))
+          const cy = Math.min(window.innerHeight - 2, Math.max(2, lastRect.top + Math.min(20, lastRect.height / 2)))
+          const hit = document.elementFromPoint(cx, cy)
+          return {
+            count: msgs.length,
+            overflow: document.documentElement.scrollWidth - innerWidth,
+            clipped: msgs.filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.innerText),
+            maxMsgBottom: Math.max(...msgs.map(e => e.getBoundingClientRect().bottom)),
+            historyTop: hist.top,
+            overlapPx: Math.max(0, Math.max(...msgs.map(e => e.getBoundingClientRect().bottom)) - hist.top),
+            lastMsgUnobstructed: Boolean(hit && lastEl.contains(hit)),
+            lastMsgText: lastEl.innerText.trim(),
+            scrollY: Math.round(window.scrollY),
+          }
+        }""")
+        report["expanded_board"] = expanded_metrics
+        if (expanded_metrics["count"] != 8 or expanded_metrics["overflow"] or expanded_metrics["clipped"]
+                or expanded_metrics["overlapPx"] > 0 or not expanded_metrics["lastMsgUnobstructed"]):
+            raise RuntimeError(expanded_metrics)
+        page.screenshot(path=out / f"foundry-hud-{device}-expanded-{width}x{height}.png")
         loc("#historyBtn").click()
         expect(loc(".msg")).to_have_count(3 if width < 820 else 4)
         button("pulse.py").click()

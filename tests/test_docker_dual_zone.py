@@ -234,6 +234,90 @@ class TestDockerDualZone(unittest.TestCase):
             self.assertEqual(verdict["layer2"]["judges_ok"], 2)
             self.assertEqual(verdict["layer2"]["pass_votes"], 2)
 
+    def test_real_docker_stagnation_auto_stop_and_operator_pause(self) -> None:
+        ready, reason = _docker_sandbox_ready()
+        if not ready:
+            self.skipTest(reason)
+
+        with tempfile.TemporaryDirectory(prefix="foundry-docker-stag-") as td:
+            root = pathlib.Path(td)
+            ws, runs, arsenal, ops = root / "ws", root / "runs", root / "arsenal", root / "ops"
+            prof1, prof2, jprof = root / "p1", root / "p2", root / "jp"
+            for d in (ws, ws / "inbox", runs, arsenal, ops, prof1, prof2, jprof):
+                d.mkdir(parents=True, exist_ok=True)
+            if os.geteuid() == 0:
+                for d in (root, ws, ws / "inbox", arsenal, prof1, prof2):
+                    os.chmod(d, 0o777)
+
+            # Builders make zero substantive code changes on every round to exercise STAGNATION_AUTO_STOP.
+            noop_script = (
+                "import os, pathlib, re, sys; "
+                "assert os.geteuid() != 0; "
+                "m = re.search(r'Round\\s+(\\d+)', sys.argv[-1]); "
+                "rnd = int(m.group(1)) if m else 1; "
+                "agent = sys.argv[1]; "
+                "pathlib.Path(f'/workspace/inbox/r{rnd:03d}_{agent.lower()}.md').write_text("
+                "f'{agent} round {rnd}: no code delta produced.\\n', encoding='utf-8'); "
+                "print(f'{agent} r{rnd} noop')"
+            )
+            fail_judge_script = (
+                "import json; "
+                "print(json.dumps({'pass': False, 'score': 40, "
+                "'blockers': ['no substantive code progress'], 'strengths': [], "
+                "'summary': 'Stagnant workspace rejected.'}))"
+            )
+            builders = [
+                AgentSpec("Agent-Noop-1", "custom", str(prof1), binary="python3", custom_args=["-c", noop_script, "Agent-Noop-1", "{prompt}"]),
+                AgentSpec("Agent-Noop-2", "custom", str(prof2), binary="python3", custom_args=["-c", noop_script, "Agent-Noop-2", "{prompt}"]),
+            ]
+            judges = [
+                AgentSpec("Judge-Stag", "custom", str(jprof), binary=sys.executable, custom_args=["-c", fail_judge_script, "{prompt}"]),
+            ]
+
+            res = run_foundry_loop(
+                workspace_dir=ws,
+                runs_archive_dir=runs,
+                arsenal_dir=arsenal,
+                ops_room_dir=ops,
+                builders=builders,
+                judges=judges,
+                verify_cmd=[sys.executable, "-c", "print('baseline ok')"],
+                run_title="Real Docker Stagnation Auto-Stop Audit",
+                max_rounds=4,
+                stagnation_limit=2,
+                consensus_quorum=2,
+                pass_threshold=85,
+                stagger_sec=0.0,
+                backend="docker",
+                docker_image=DOCKER_IMAGE,
+                docker_network="none",
+                probe_capabilities=False,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["rounds_completed"], 2, f"Expected early stagnation stop at round 2: {res}")
+            self.assertEqual(res["stop_reason"], "STAGNATION_AUTO_STOP(2_empty_rounds,round=2)")
+            self.assertEqual([r["code_changes"] for r in res["rounds"]], [0, 0])
+            self.assertFalse(res["rounds"][-1]["judge_pass"])
+
+            # Operator pause flag in Zone 2 ops_room_dir halts loop before executing round 1.
+            (ops / "PAUSE_FOUNDRY").write_text("paused_for_test\n", encoding="utf-8")
+            paused = run_foundry_loop(
+                workspace_dir=ws,
+                runs_archive_dir=runs,
+                arsenal_dir=arsenal,
+                ops_room_dir=ops,
+                builders=builders,
+                judges=judges,
+                max_rounds=3,
+                stagger_sec=0.0,
+                backend="docker",
+                docker_image=DOCKER_IMAGE,
+                docker_network="none",
+                probe_capabilities=False,
+            )
+            self.assertEqual(paused["rounds_completed"], 0)
+            self.assertEqual(paused["stop_reason"], "PAUSED_BY_OPERATOR(round=1)")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -97,10 +97,25 @@ def run_layer1_checks(
     timeout_sec: int = 120,
     *,
     check_private_ips: bool = True,
+    arsenal_dir: Optional[pathlib.Path] = None,
 ) -> Dict[str, Any]:
-    """Run deterministic 0-token checks: secret/LAN-IP hygiene + optional verification command."""
+    """Run deterministic 0-token checks: secret/LAN-IP hygiene (workspace + optional arsenal) + verification command."""
     hygiene = scan_secret_hygiene(workspace_dir, check_private_ips=check_private_ips)
-    score = 50 if hygiene["clean"] else 0
+    hits = list(hygiene["hits"])
+    if arsenal_dir is not None and arsenal_dir.is_dir():
+        try:
+            same_dir = arsenal_dir.resolve() == workspace_dir.resolve()
+        except OSError:
+            same_dir = False
+        if not same_dir:
+            ars_hyg = scan_secret_hygiene(arsenal_dir, check_private_ips=check_private_ips)
+            for h in ars_hyg["hits"]:
+                label, _, rel = h.partition(":")
+                hits.append(f"{label}:arsenal/{rel}" if rel else f"arsenal:{h}")
+                if len(hits) >= 20:
+                    break
+    hygiene_clean = len(hits) == 0
+    score = 50 if hygiene_clean else 0
     verify_ok = None
     verify_tail = "not configured"
     evidence = {"status": "not_configured", "exit_code": None, "stdout": "", "stderr": ""}
@@ -133,12 +148,12 @@ def run_layer1_checks(
 
     return {
         "ok": True,
-        "pass": bool(hygiene["clean"] and verify_ok is not False),
+        "pass": bool(hygiene_clean and verify_ok is not False),
         "verification": evidence,
         "score": score,
         "checks": {
-            "secret_hygiene_clean": hygiene["clean"],
-            "secret_hits": hygiene["hits"],
+            "secret_hygiene_clean": hygiene_clean,
+            "secret_hits": hits,
             "verify_cmd_pass": verify_ok,
         },
         "verify_tail": verify_tail,
@@ -227,7 +242,7 @@ def run_hybrid_judge(
         pending.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
         pending.replace(dest)
 
-    l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd)
+    l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd, arsenal_dir=arsenal_dir)
     if builder_results is not None:
         l1["builders"] = sorted(builder_results, key=lambda r: r["agent"])
         successful = {r["agent"] for r in builder_results if r["ok"] and r["rc"] == 0}

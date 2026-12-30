@@ -1,56 +1,34 @@
 # DarkBox Foundry v0.3.0 — AI Bootstrap Playbook
 
-> **Audience:** Any developer, operator, or non-expert who wants to hand this repository to their own AI assistant (**Antigravity (`agy`)**, **Claude Code (`claude`)**, **OpenAI Codex (`codex`)**, **xAI Grok (`grok`)**, or **OpenCode**) so the AI can audit the host machine, install DarkBox Foundry, configure `>= 2` CLI slots, attach custom tools/environments, and run a verified end-to-end test loop from scratch.
->
-> **Zero external Python runtime dependencies.** Pure Python `>= 3.11` stdlib. MIT licensed.
->
-> **BYOS Responsibility:** DarkBox Foundry orchestrates your locally installed and authenticated vendor CLIs. BYOS users remain responsible for vendor CLI terms and rate limits, including each vendor's Terms of Service and subscription rate limits.
->
-> **Shared Arsenal:** `$EVO_ARSENAL` is the environment name of the local persistent tools directory (`arsenal_dir` in `foundry.toml`, default `./evo-arsenal`, mounted at `/arsenal` in Docker). It holds `bin/`, `lib/`, and `skills/`. It is not a private network address.
-
----
+> **Audience:** Developers or operators handing this repo to an AI assistant (`agy`, `claude`, `codex`, `grok`, or `opencode`) to audit the host, configure `>= 2` CLI slots, attach custom tools/environments, and run a verified loop.
+> **Zero external Python runtime deps** (`Python >= 3.11` stdlib, MIT). **BYOS:** users remain responsible for vendor CLI Terms of Service and rate limits. **Shared Arsenal:** `arsenal_dir` (default `./evo-arsenal`, mounted at `/arsenal` in Docker, exported as `$EVO_ARSENAL`) stores persistent local `bin/`, `lib/`, and `skills/`.
 
 ## Copy-Paste Handoff Prompt (Give This to Your AI)
 
 ```text
-Read AI_BOOTSTRAP_PLAYBOOK.md in this repository and execute Phases 0 through 6 step-by-step on this machine.
-Rules:
-1. Run real shell commands and quote real observed output at every phase — never assume or skip checks.
-2. Pause and ask me ONLY if interactive browser OAuth login (`codex login`, `claude login`, `grok login`, `agy login`), Docker daemon start, or hardware permission (GPU/USB) is required.
+Read AI_BOOTSTRAP_PLAYBOOK.md and execute Phases 0-6 on this machine.
+1. Run real commands and quote observed output at every phase.
+2. Pause ONLY for interactive OAuth login (`codex/claude/grok/agy login`), Docker daemon start, or GPU/USB permissions.
 3. Prefer `--backend docker` when Docker is available; fall back to `--backend local` only if Docker cannot run.
-4. Do not claim setup complete until `py_compile`, `unittest`, `doctor`, `capabilities`, and either `demo` or a real 2-slot smoke run pass with exit code 0 (using `python3 -m darkbox_foundry.cli ...`, or `foundry ...` after `python3 -m pip install --no-build-isolation --no-deps -e .`).
+4. Confirm `py_compile`, `unittest`, `doctor`, `capabilities`, and either `demo` or a 2-slot smoke run exit 0 (`python3 -m darkbox_foundry.cli ...`, or `foundry ...` after `pip install --no-build-isolation --no-deps -e .`).
 ```
 
----
+## Architecture Briefing & Honest Threat Model
 
-## Architecture Briefing (Read First Before Running Commands)
+DarkBox Foundry is a **Dual-Zone Multi-CLI Agent Factory** with explicit, audited boundaries (not overstated "zero-trust" marketing):
 
-DarkBox Foundry is a **Dual-Zone Isolated Multi-CLI Agent Factory** built around five strict engineering invariants (with an explicit, honest threat model — not overstated "zero-trust" marketing):
-
-1. **Minimum `>= 2` CLI Slots (Core Principle):**
-   - Running a single AI CLI inside an orchestrator defeats peer collaboration, cross-auditing, and independent adversarial verification.
-   - `foundry run` enforces `>= 2` `[[builders]]` slots by default (returning `MIN_CLI_SLOTS_REQUIRED`, exit code `2` if `< 2`, unless explicitly overridden with `--allow-single-slot`).
-   - Recommended combinations: **`2x agy`** (two separate profile dirs), **`agy + codex`**, **`claude + codex`**, **`codex + grok`**, or 3–5 mixed vendors.
-   - Zero AI credentials yet? Run **`python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080`** (or **`foundry demo`** after editable install) for a credential-free Live Web HUD preview.
-2. **Dual-Zone Isolation & Honest Threat Model:**
-   - **Zone 1 (Build Sandbox):** Parallel peer builder CLIs edit `/workspace`, coordinate via `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` + git-committed every round), and share a persistent Shared Arsenal directory (`arsenal_dir` in `foundry.toml`, mounted at `/arsenal` in Docker and exported as `$EVO_ARSENAL` for historical compatibility).
-     - In **Docker mode (`--backend docker`)**, containers run as a non-root user (image default UID `10001`, matching the caller's non-root UID and GID on Linux) with `--cap-drop=ALL` and `--security-opt=no-new-privileges`, mounting **only** `/workspace`, `/arsenal`, the agent's isolated OAuth `/profile` directory, and explicitly declared `[environment]` items. The Docker adapter explicitly refuses to mount host `$HOME` directly so `~/.ssh`, `~/.aws`, `~/.gnupg`, and `.gitconfig` stay off-limits.
-     - **Honest Boundaries (Do Not Confuse With Air-Gapped Zero-Trust):**
-       - **`--network none` is the default (`docker_network = "none"`).** The container has no egress. `/profile` is mounted read-only in that mode, so the token has no path out. Cloud vendor CLIs that must reach an API need `docker_network = "bridge"` **and** `allow_oauth_egress = true`.
-       - **Open network does not mount `/profile` unless `allow_oauth_egress = true`.** With that flag, `/profile` is read-only and a prompt can still read the token and send it out. Use a dedicated low-privilege account, and never store `~/.ssh`, `~/.aws`, or GitHub push tokens in the profile.
-       - **`--backend local` is NOT a filesystem or network sandbox:** It separates `HOME`/`CODEX_HOME` profile directories only and shares host files and network access. Use it only in trusted repos or dev machines without Docker.
-   - **Zone 2 (Host Verification & Judge Council):** Runs on the host **outside** the Zone 1 container (`ops_room_dir` is never mounted into Zone 1), invoking vendor CLI review modes with `read_only=True` flags where supported (`codex -s read-only`, `claude --permission-mode plan`, `grok --permission-mode plan`, `agy --mode plan`).
-     - **Layer 1 (Deterministic, 0 tokens):** `scan_secret_hygiene()` blocks private keys, API/GitHub/Slack/AWS tokens, and private LAN/CGNAT IPv4 leaks (RFC 1918 & RFC 6598 private ranges), executes `--verify-cmd`, and records exit code, redacted stdout/stderr, and status inside the persisted verdict JSON.
-     - **Layer 2 (Multi-Vendor AI Judge Council):** Runs independent Judges in parallel, reads `BOARD.md` + `CAPABILITY_MAP.md` + up to 2 UI screenshots (`-i` for multimodal judges like Codex), computes `final_score = 0.30 * Layer1 + 0.70 * CouncilAvg`, and writes structured verdicts to `release-ops/verdicts/*.json`.
-3. **3-Layer Pluggable Environments & Custom Tools:**
-   - `[environment]` controls GPU (`--gpus all`), `extra_mounts`, `extra_ports`, `extra_hosts`, `extra_env`, and `extra_skill_dirs`.
-   - `[[tools]]` declares custom CLIs, HTTP services, databases, RPC nodes, GPUs, or ADB devices probed via `check_cmd` into `online` / `offline`.
-   - `packs/` ships ready-to-use TOML profiles merged via `--pack` or `[foundry] packs = [...]`.
-   - Discovery writes `/workspace/CAPABILITY_MAP.md`, feeds a concise summary into Zone 1 builder & Zone 2 judge prompts, and exposes live tool status in `/api/live` and the Web HUD.
-4. **Archive-First Workspace + Persistent Shared Arsenal:**
-   - Starting a new run (`--new-run` or HUD `+ New Project`) **never** runs `rm -rf`; it atomically moves the current workspace into `darkbox-runs/<YYYYMMDD_HHMMSS>_<label>/` so any project can be restored in `< 0.1s` via `foundry switch-run`.
-   - The Shared Arsenal directory (`arsenal_dir`, default `./evo-arsenal`, exported to agents as `$EVO_ARSENAL` for backwards compatibility with earlier DarkBox Foundry toolchains; layout: `bin/`, `lib/`, `skills/`, `CATALOG.md`) persists across **all** runs; newly added skills are auto-synced across every configured vendor CLI after every round.
-5. **Repository Module Map:**
+1. **Minimum `>= 2` CLI Slots:** Single-CLI runs defeat peer cross-auditing. `foundry run` enforces `>= 2` `[[builders]]` (`MIN_CLI_SLOTS_REQUIRED`, exit `2` unless `--allow-single-slot`), e.g. `2x agy`, `agy + codex`, `claude + codex`, or `codex + grok`. Use `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` (`foundry demo` after editable install) for 0-credential HUD preview.
+2. **Zone 1 (Build Sandbox — `adapters.py`, `sandbox.py`):** Parallel builders edit `/workspace`, write `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` + git-committed per round), and share `/arsenal` (`$EVO_ARSENAL`).
+   - **Docker mode (`--backend docker`):** Runs non-root (UID `10001`, or caller's non-root UID:GID on Linux) with `--cap-drop=ALL --security-opt=no-new-privileges`; mounts only `/workspace`, `/arsenal`, isolated `/profile`, and declared `[environment]` items; refuses host `$HOME` or its parents (blocking `~/.ssh`, `~/.aws`, `~/.gnupg`).
+   - **`--network none` (default):** Disables direct container network egress (`lo` only) with `/profile:ro`. **Staging caveat:** `/workspace` (`rw`) and `/arsenal` (`rw`) remain shared writable host mounts, so a compromised container reading `/profile:ro` could still stage token bytes into `/workspace` or `/arsenal` for later exfiltration. Layer 1 `scan_secret_hygiene()` scans **both** `/workspace` and `/arsenal` for known tokens/keys/LAN IPs, but obfuscated staging remains a residual risk — use dedicated low-privilege accounts and review diffs before pushing.
+   - **Open network (`docker_network = "bridge"`):** Omits `/profile` (`FOUNDRY_OAUTH_MOUNT=denied`) unless `allow_oauth_egress = true` is explicitly set (mounts `/profile:ro`, copies to ephemeral `/tmp/foundry-home`, and permits both direct network egress and shared-mount staging).
+   - **`--backend local`:** NOT a filesystem or network sandbox — isolates `HOME`/`CODEX_HOME` only and shares the host filesystem and network.
+3. **Zone 2 (Host Verification & Judge Council — `judge.py`):** Runs on the host **outside** Zone 1 (`cwd = ops_room_dir`, never mounted into Zone 1) with vendor read-only modes (`codex -s read-only`, `claude`/`grok --permission-mode plan`, `agy --mode plan`; `opencode` lacks a native read-only flag).
+   - **Layer 1 (0 tokens):** Scans `/workspace` + `/arsenal` for PEM keys, API/GitHub/AWS/Slack/Google tokens, and private RFC 1918/6598 IPs; runs `--verify-cmd` capturing `status`, `exit_code`, and redacted `stdout`/`stderr` (unconfigured verify caps at `50/100` and cannot pass alone).
+   - **Layer 2 (AI Council):** Parallel host Judges audit `BOARD.md`, `CAPABILITY_MAP.md`, workspace files, and up to 2 screenshots (`-i` on Codex); `final_score = 0.30*L1 + 0.70*CouncilAvg`. Loop auto-stops on `HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, or `PAUSED_BY_OPERATOR`.
+4. **Pluggable Environments & Custom Tools (`capabilities.py`, `packs/`):** `[environment]` sets `gpu` (`--gpus all`), `extra_mounts`, `extra_ports`, `extra_hosts`, `extra_env`, `extra_skill_dirs`; `[[tools]]` probes `online`/`offline` via `check_cmd` into `/workspace/CAPABILITY_MAP.md`, agent/judge prompts, and `/api/live`.
+5. **Archive-First Workspace + Shared Arsenal (`workspace.py`, `skill_sync.py`):** `--new-run` / HUD `+ New Project` atomically archives into `darkbox-runs/` (zero `rm -rf`; `<0.1s` restore via `switch-run`), keeping Shared Arsenal (`arsenal_dir` / `$EVO_ARSENAL`) intact and auto-syncing rules/skills across all 5 vendor CLIs.
+6. **Repository Module Map:**
 
 | Path | Responsibility |
 |---|---|

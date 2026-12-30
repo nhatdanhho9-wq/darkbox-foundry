@@ -74,8 +74,9 @@ def normalize_docker_network(docker_network: Optional[str]) -> str:
 def oauth_mount_mode(docker_network: Optional[str], allow_oauth_egress: bool) -> str:
     """`ro` mounts the profile read-only. `denied` leaves it off the container.
 
-    Network `none` has no egress path, so a read-only profile cannot phone the token home.
-    Any other network mounts the profile only when `allow_oauth_egress` is explicit.
+    Network `none` blocks direct container network egress, but `/workspace` and `/arsenal`
+    remain shared writable mounts where a compromised container could stage secrets.
+    Any open network mounts `/profile` only when `allow_oauth_egress` is explicitly enabled.
     """
     if normalize_docker_network(docker_network) == "none" or allow_oauth_egress:
         return "ro"
@@ -110,7 +111,10 @@ def describe_isolation(
     network = normalize_docker_network(docker_network)
     mount = oauth_mount_mode(network, allow_oauth_egress)
     if network == "none":
-        note = "Docker network is none. The OAuth profile is mounted read-only and has no egress path."
+        note = (
+            "Docker network is none (direct network egress blocked) with /profile mounted read-only; "
+            "/workspace and /arsenal remain shared writable mounts, so Layer 1 hygiene scans both on the host."
+        )
     elif mount == "denied":
         note = "Docker network is open and allow_oauth_egress is false, so the OAuth profile is not mounted."
     else:
@@ -148,8 +152,9 @@ def build_command_and_env(
 
     When `backend == "docker"` and `read_only == False` (Zone 1 build turn), wraps
     execution in an unprivileged container (`--cap-drop=ALL`, `--security-opt=no-new-privileges`).
-    Default `--network none`. The OAuth profile is mounted read-only only when that network
-    has no egress, or when `allow_oauth_egress=True` is set on an open network.
+    Default `--network none` blocks direct container egress (note: `/workspace` and `/arsenal`
+    remain shared writable mounts). `/profile` is mounted read-only under `--network none`
+    or when `allow_oauth_egress=True` is explicitly set on an open network.
     Refuses to mount host `$HOME` directly so `~/.ssh`, `~/.aws`, and `~/.gnupg` stay off-limits.
     Zone 2 (`read_only=True`) stays on the host and is not wrapped in this container.
     """

@@ -52,8 +52,26 @@ class TestOauthEgressPolicy(unittest.TestCase):
         closed = describe_isolation(backend="docker")
         self.assertEqual(closed["network"], "none")
         self.assertEqual(closed["oauth_mount"], "ro")
+        self.assertIn("/workspace", closed["note"])
+        self.assertIn("/arsenal", closed["note"])
+        self.assertNotIn("no path out", closed["note"].lower())
         opened = describe_isolation(backend="docker", docker_network="bridge", allow_oauth_egress=False)
         self.assertEqual(opened["oauth_mount"], "denied")
+
+    def test_network_none_docs_and_notes_disclose_shared_mount_staging(self) -> None:
+        closed = describe_isolation(backend="docker", docker_network="none")
+        note_low = closed["note"].lower()
+        self.assertIn("/workspace", note_low)
+        self.assertIn("/arsenal", note_low)
+        self.assertNotIn("has no egress path", note_low)
+        self.assertNotIn("has no path out", note_low)
+
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
+        for rel in ("AI_BOOTSTRAP_PLAYBOOK.md", "README.md", "docs/SECURITY_MODEL.md"):
+            txt = (repo_root / rel).read_text(encoding="utf-8").lower()
+            self.assertNotIn("has no path out", txt, f"{rel} still claims token has no path out under --network none")
+            self.assertIn("/workspace", txt, f"{rel} missing /workspace shared-mount disclosure")
+            self.assertIn("/arsenal", txt, f"{rel} missing /arsenal shared-mount disclosure")
 
 
 if __name__ == "__main__":

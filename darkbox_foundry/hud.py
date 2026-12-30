@@ -60,10 +60,11 @@ textarea{resize:vertical;min-height:62px;padding:8px}
 textarea::placeholder,input::placeholder{color:#979db2}
 #humanInput{border:none;padding:1px 3px;min-height:55px;margin-bottom:8px}
 #extraRounds{background:var(--sink);font-weight:500;color:#d4d7e4;padding:0 6px}
-#boardPane{padding-top:10px;padding-bottom:76px;overflow:visible}
-.msg:last-child{margin-bottom:20px}
-#historyBtn{display:flex;width:100%;min-height:48px;border:0;border-top:1px solid #8d80c4;border-radius:0 0 14px 14px;color:#ffffff;background:#4a3f72;font-size:15px;font-weight:700}
-#historyBtn:hover{background:#433a64}
+#boardPane{padding-top:10px;padding-bottom:14px;overflow:visible}
+.msg:last-child{margin-bottom:8px}
+.board-foot{padding:0 20px 16px}
+#historyBtn{display:flex;width:100%;min-height:38px;border:1px solid #393e50;border-radius:8px;color:#d6ccff;background:#1b1f2d;font-size:13px;font-weight:600}
+#historyBtn:hover{background:#252a3c;border-color:#5b538a}
 #historyBtn[hidden]{display:none}
 .round-title{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:13px;font-weight:600;margin:15px 0}
 .round-title:after{content:"";background:var(--line);height:1px;flex:1}
@@ -101,7 +102,7 @@ dialog label{display:block;margin:15px 0 6px}
 dialog form>.flex{justify-content:end;margin-top:18px}
 #fileModal{width:min(920px,94vw)}
 pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;max-height:65vh;overflow:auto}
-#notice{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);max-width:92vw;background:#303548;color:white;border-radius:10px;padding:10px 18px;box-shadow:0 5px 22px #0005}
+#notice{position:fixed;top:14px;right:16px;z-index:40;max-width:min(420px,92vw);pointer-events:none;background:#303548;color:white;border:1px solid #49506a;border-radius:10px;padding:10px 16px;box-shadow:0 5px 22px #0006}
 #notice:empty{display:none}
 @media(max-width:1020px){
  .wrap{padding:0 2vw}.grid{gap:14px;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
@@ -116,8 +117,9 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  h1{font-size:22px}.summary{gap:14px}
  .head{min-height:40px;padding:6px 12px}
  .stack{display:contents}
- #boardPane{padding-top:6px;padding-bottom:56px;overflow:visible;max-height:none}
- #historyBtn{font-size:16px;min-height:52px;color:#ffffff;background:#4a3f72}
+ #boardPane{padding-top:6px;padding-bottom:10px;overflow:visible;max-height:none}
+ .board-foot{padding:0 12px 12px}
+ #historyBtn{font-size:14px;min-height:40px;color:#d6ccff;background:#1b1f2d}
  .capbar .chip{font-family:inherit;font-size:15px;padding:4px 8px}
  .sub,small,.round-title,.tool p,.judge .sub,#fileCount,#toolStat,#arsenalStat,#backendPill,.status{font-size:15px;color:#f7f8ff;font-weight:600}
  #workspace{order:2}
@@ -181,7 +183,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
     </div>
    </form>
    <div class="pad" id="boardPane" role="region" aria-label="Messages">Loading BOARD.md…</div>
-   <button id="historyBtn" aria-controls="boardPane" aria-expanded="false" hidden></button>
+   <div class="board-foot"><button id="historyBtn" aria-controls="boardPane" aria-expanded="false" hidden></button></div>
   </section>
   <section id="workspace"><div class="head spread"><h2><i data-icon="files"></i>Workspace files</h2><span class="sub" id="fileCount"></span></div>
    <div class="pad"><div id="galleryBox" class="chips"></div><div class="chips" id="filesBox"></div></div>
@@ -261,7 +263,7 @@ function board(md){
   history.hidden=count<=limit;
   history.setAttribute('aria-expanded',String(expanded));
   const more=Math.max(0,count-limit);
-  history.textContent=expanded?'Show fewer messages':`↓ ${more} more message${more===1?' is':'s are'} below — show ${more===1?'it':'them'}`;
+  history.textContent=expanded?`Show latest ${limit} messages`:`Show all ${count} messages (${more} older)`;
   let remaining=expanded?count:limit;
   $('boardPane').innerHTML=groups.map(g=>{
     if(!remaining||!g.messages.length)return '';
@@ -342,7 +344,7 @@ function render(d){
     strip.innerHTML='<b>Declared tools</b>'+(chips.join('')||'<span class="chip">none declared</span>');
   }
   const count=tools.length ? `${caps.tools_online}/${tools.length} online` : 'None';
-  $('quickTools').textContent=tools.length ? caps.tools_online+'/'+tools.length+' declared' : 'None';
+  $('quickTools').textContent=count;
   $('quickTools').className=caps.tools_online===tools.length?'good':'warn';
   $('toolStat').textContent='Declared tools · '+count;
   $('chainStat').textContent=`${chains.length} toolchains found on the host PATH`;
