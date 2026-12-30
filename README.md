@@ -113,6 +113,8 @@ Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.
 
 ### Connecting Accounts & Live Co-Pilot (Web UI Wizard + Host/Docker Modes)
 
+If `foundry up` opens the disposable demo, exit with Ctrl+C and run `foundry serve` in the same directory. Visit http://127.0.0.1:8787/ to connect real accounts. A failover slot backs up one builder and does not count as a second peer.
+
 Click **`Accounts & Roles`** in the HUD header (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to configure all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth logins safely (never touches `~/.ssh` or `~/.aws`), run 1-click Codex `Device Login` (`codex login --device-auth` with live verification link + 9-char code polling), checkbox-assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Operator Co-Pilot**, append `+ Add Failover Slot`, and click **Save Roles to foundry.toml** to hot-reload immediately (interactive preview only in `demo` mode).
 
 **Operator Co-Pilot** respects your configured `judge_backend`: `"host"` runs read-only directly on the host over an empty scratch directory (so `agy`, `codex`, `claude`, and `grok` work out-of-the-box without Docker); `"docker"` runs in a disposable `:ro` container using `docker_image`, `docker_network`, and `allow_oauth_egress`. Treat Co-Pilot questions and board context as data shared with the chosen vendor; see [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).

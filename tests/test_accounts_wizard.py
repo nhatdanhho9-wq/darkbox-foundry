@@ -199,6 +199,112 @@ class AccountsWizard(unittest.TestCase):
         self.assertNotIn("PRIVATE-SSH-KEY", blob)
         self.assertNotIn("aws_secret_access_key", blob)
 
+    def test_real_codex_device_login_subprocess_ansi_and_slot_guard(self):
+        import subprocess
+        import sys
+        import time
+        from darkbox_foundry import accounts
+
+        sample = (
+            "\x1b[1mOpen \x1b[36mhttps://auth.openai.com/codex/device\x1b[0m\n"
+            "Enter code: \x1b[1;32mW7K2-9PQ4X\x1b[0m\n"
+        )
+        self.assertEqual(
+            accounts.parse_device_auth_output(sample),
+            ("https://auth.openai.com/codex/device", "W7K2-9PQ4X"),
+        )
+        for bad in ("~", "~/.darkbox-profiles/../escape", "/tmp/outside-root"):
+            with self.assertRaises(ValueError):
+                accounts.resolve_isolated_slot_dir(
+                    bad, adapter="codex", profiles_root=self.profiles, home_dir=self.home
+                )
+
+        fake_codex = self.root / "fake_codex.py"
+        fake_codex.write_text(
+            "import os, pathlib, sys, time\n"
+            "assert sys.argv[1:3] == ['login', '--device-auth']\n"
+            "print('Open https://auth.openai.com/codex/device', flush=True)\n"
+            "print('Enter code: ABCD-12345', flush=True)\n"
+            "time.sleep(0.12)\n"
+            "home = pathlib.Path(os.environ['CODEX_HOME'])\n"
+            "home.mkdir(parents=True, exist_ok=True)\n"
+            "(home / 'auth.json').write_text('{\"access_token\":\"codex-device-9999\"}', encoding='utf-8')\n"
+            "print('Logged in', flush=True)\n",
+            encoding="utf-8",
+        )
+
+        def fake_popen(cmd, **kwargs):
+            return subprocess.Popen([sys.executable, str(fake_codex), *cmd[1:]], **kwargs)
+
+        dev_mgr = accounts.DeviceLoginManager(
+            profiles_root=self.profiles,
+            home_dir=self.home,
+            which_fn=lambda name: f"/usr/bin/{name}" if name == "codex" else None,
+            popen_fn=fake_popen,
+        )
+        base = self.serve(backend="local", config_path=self.cfg, device_manager=dev_mgr)
+        target_slot = str(self.profiles / "codex-slot-2")
+        code, dev = self.call(
+            base,
+            "/api/accounts/connect",
+            {"action": "device_login", "adapter": "codex", "slot_dir": target_slot},
+        )
+        self.assertEqual(code, 200, dev)
+        sess = dev["session"]
+        self.assertEqual(sess["verification_url"], "https://auth.openai.com/codex/device")
+        self.assertEqual(sess["user_code"], "ABCD-12345")
+        logged_in = bool(sess["logged_in"])
+        for _ in range(30):
+            if logged_in:
+                break
+            time.sleep(0.05)
+            _, polled = self.call(base, f"/api/accounts?session_id={sess['session_id']}")
+            logged_in = bool((polled.get("session") or {}).get("logged_in"))
+        self.assertTrue(logged_in, "Codex device login did not poll to logged_in")
+        self.assertTrue((self.profiles / "codex-slot-2" / "auth.json").is_file())
+
+    def test_hot_reloaded_copilot_works_after_accounts_save(self):
+        from unittest.mock import patch
+        from darkbox_foundry import advisor
+        from darkbox_foundry.adapters import ExecResult
+
+        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")
+        code, saved = self.call(
+            base,
+            "/api/accounts/save",
+            {
+                "copilot_adapter": "codex",
+                "vendors": [
+                    {
+                        "adapter": "codex",
+                        "builder": True,
+                        "judge": True,
+                        "profile_dirs": ["~/.darkbox-profiles/codex-main"],
+                    },
+                    {
+                        "adapter": "agy",
+                        "builder": True,
+                        "judge": True,
+                        "profile_dirs": ["~/.darkbox-profiles/agy-main"],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(code, 200, saved)
+
+        seen = []
+
+        def fake_exec(spec, prompt, cwd, **kwargs):
+            seen.append((spec.adapter, kwargs.get("judge_backend")))
+            return ExecResult(True, 0, "Host Co-Pilot hot-reloaded cleanly.", "", 0.02, False, [])
+
+        with patch.object(advisor, "run_agent_local", fake_exec):
+            code, cp = self.call(base, "/api/copilot", {"message": "Verify hot reload"})
+        self.assertEqual(code, 200, cp)
+        self.assertEqual(cp["label"], "codex")
+        self.assertEqual(cp["reply"], "Host Co-Pilot hot-reloaded cleanly.")
+        self.assertEqual(seen, [("codex", "host")])
+
 
 if __name__ == "__main__":
     unittest.main()
