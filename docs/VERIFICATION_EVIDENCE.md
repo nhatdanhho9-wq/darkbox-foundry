@@ -1,5 +1,20 @@
 # DarkBox Foundry 0.4.1 verification
 
+## Round 008
+
+Linux on lab-box passed compilation, the installer check and all 150 tests in 44.992 seconds with zero skips. The repository scan with private IP detection returned zero hits.
+
+Chromium in Docker connected to a disposable demo across the container network. Both runs opened the Pulse preview, created a project, sent a build request, used Ask and sent the plan to the board. The browser then selected the archived Pulse project and clicked **Switch Project**. The HUD restored Pulse Monitor, its 95.8 score and its pulse.py file. Both viewports had zero horizontal overflow, zero board overlap and no browser errors.
+
+| Viewport | Before clicking | POST /api/switch-run | Restored HUD | Local configuration |
+| --- | --- | --- | --- | --- |
+| 1440×900 | [Browser check desktop](assets/switch-before-desktop.png) | HTTP 200 in 96 ms | [Pulse Monitor](assets/switch-after-desktop.png) | [Saved roles](assets/live-roles-desktop.png) |
+| 390×844 | [Browser check mobile](assets/switch-before-mobile.png) | HTTP 200 in 74 ms | [Pulse Monitor](assets/switch-after-mobile.png) | [Saved roles](assets/live-roles-mobile.png) |
+
+The demo test toggled an individual backup and verified that the login count changed and recovered. It checked the role totals, the No Co-Pilot label and 14 px commands. After scrolling, the [entire AGY card](assets/agy-mobile.png) and its builder control were within the mobile viewport. A separate local HUD saved and reloaded real TOML on both screens, preserving the environment setting and four distinct Codex directories. **HUD idle** describes the worker. The local screenshots show zero of five selected profiles with detected logins.
+
+The two-peer fixture served Alpha + Beta after a simulated quota error and scored 97.2. Only one authenticated slot was detected by doctor in this session. Switching between distinct signed-in accounts, a new authenticated AGY trial after `d6ca33a`, and native Windows 11 and macOS runs remain unverified here.
+
 ## Round 007
 
 The unmodified `192b3ba` baseline ran 147 tests in 43.038s. With the role separation, AGY detection and trial prompt changes in `d6ca33a`, Linux with Python 3.12 and Docker reported `Ran 150 tests in 43.584s`, `OK`, zero skips. Compilation passed. The repository scan with `check_private_ips=True` returned `{'clean': True, 'hits': []}`.

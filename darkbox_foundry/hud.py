@@ -117,7 +117,9 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 #accountsModal input[type="radio"]:checked{border-color:#fff;background:radial-gradient(circle at center,#241b3d 0 4px,#d9ccff 5px)}
 #accountsModal input:disabled{border-color:#c5d0e4;background:#2a3144;opacity:1}
 #accountsModal label{white-space:nowrap}
-.short-role{display:none}
+#accountsSummary{font-size:13px;line-height:1.4}
+.acc-cmd code{font-size:14px}
+#accountsModal .acc-body{overscroll-behavior:contain;scroll-padding-block:8px}
 #accountsModeBadge{max-width:100%;overflow-wrap:anywhere}
 .acc-head>div,.acc-card,.slot-row{min-width:0}
 .acc-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;background:var(--sink);border:1px solid var(--line);border-radius:10px}
@@ -149,14 +151,23 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 @media(max-width:460px){
  #accountsModal .acc-wrap{max-height:90dvh}
  #accountsModal .acc-head,#accountsModal .acc-foot,#accountsModal .acc-body{padding:8px 10px;gap:6px}
- #accountsSubtitle,.acc-roles .long-role,.long-role,#accountsSummary,#accountsModal .acc-bar p{display:none}
- .short-role{display:inline}
+ #accountsSubtitle,.acc-roles .long-role,.long-role,#accountsModal .acc-bar p{display:none}
+ #accountsModal .acc-foot .spread{display:grid;grid-template-columns:auto 1fr}
+ #accountsModal .acc-foot .spread>div:first-child{display:contents}
+ #accountsModal .acc-foot .spread>div:last-child{justify-self:end}
+ #accountsSummary{grid-column:1/-1;grid-row:1;font-size:12px}
+ #accountsModal .acc-bar{padding:8px}
+ #accountsModal .acc-bar button{font-size:12px;min-height:34px;padding:0 8px}
+ #accountsModal .acc-body{scrollbar-gutter:stable}
+ #accountsList{display:grid;gap:32px;min-width:0}
+ #accountsList .acc-top::after{content:attr(data-position);color:var(--muted);font-size:12px}
+ #accountsModal .acc-card{scroll-margin-block:4px}
  #accountsModalTitle{font-size:16px;margin:0}
  #accountsModal .acc-head{display:flex;align-items:center;justify-content:space-between}
  #accountsModal .acc-head .flex,#accountsModal .acc-foot .flex{gap:6px;flex-wrap:nowrap}
  #accountsModal .acc-foot{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
- #accountsModal .acc-foot .spread{display:flex;flex:1;align-items:center;gap:6px;min-width:0}
- #saveHint{margin:0;font-size:12px;line-height:1.3}
+ #accountsModal .acc-foot .spread{gap:5px}
+ #profileStatus,#saveHint{margin:0;font-size:12px;line-height:1.3}
  #accountsModal .acc-foot button{white-space:nowrap}
  #accountsModal .acc-head button,#accountsModal .acc-foot button{min-height:32px;padding:0 8px;font-size:12px}
  #accountsModal label{font-size:12px;gap:5px;min-height:26px}
@@ -164,6 +175,10 @@ dialog form>.flex{justify-content:end;margin-top:18px}
  .acc-roles,.slot-row{gap:4px 10px}
  .acc-roles{padding:5px 8px}
  .slot-row .slot-pill{flex-basis:100%;width:100%}
+}
+@media(max-width:375px){
+ #accountsModal .acc-foot .spread{grid-template-columns:1fr}
+ #accountsModal .acc-foot .spread>div:last-child{justify-self:stretch;justify-content:space-between}
 }
 pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;max-height:65vh;overflow:auto}
 #notice{position:fixed;top:14px;right:16px;z-index:40;max-width:min(420px,92vw);pointer-events:none;background:#303548;color:white;border:1px solid #49506a;border-radius:10px;padding:10px 16px;box-shadow:0 5px 22px #0006}
@@ -348,7 +363,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
     <button type="button" id="closeAccountsBtn">Close</button>
    </div>
   </div>
-  <div class="acc-body">
+  <div class="acc-body" tabindex="0" role="region" aria-label="CLI accounts">
    <div class="acc-bar">
     <div>
      <b>1-Click $HOME OAuth Import</b>
@@ -364,11 +379,12 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
    <div id="accountsList" class="stack"></div>
   </div>
   <div class="acc-foot">
+   <p id="profileStatus" role="status"></p>
    <p class="sub" id="saveHint">Writes foundry.toml and reloads the roster.</p>
    <div class="spread">
     <div class="flex">
-     <label><input type="radio" name="copilotVendor" value="" id="copilotNoneRadio" aria-label="No Co-Pilot"> <span class="long-role">No Co-Pilot</span><span class="short-role">None</span></label>
-     <span class="sub" id="accountsSummary"></span>
+     <label><input type="radio" name="copilotVendor" value="" id="copilotNoneRadio" aria-label="No Co-Pilot"> No Co-Pilot</label>
+     <span class="sub" id="accountsSummary" aria-live="polite"></span>
     </div>
     <div class="flex">
      <button type="button" id="cancelAccountsBtn">Cancel</button>
@@ -529,7 +545,7 @@ function render(d){
   $('foundryName').textContent=name||d.name;
   $('backendPill').textContent=d.backend==='demo'?'Demo':d.backend;
   if(d.worker_error && latest.worker_error!==d.worker_error)tell(d.worker_error);
-  $('statusPill').textContent=d.paused?'Paused':d.running?'Running':'Ready';
+  $('statusPill').textContent=d.paused?'Paused':d.running?'Running':'HUD idle';
   $('statusPill').className=d.paused?'status warn':'status';
   $('pauseBtn').textContent=d.paused?'Resume':'Pause';
   const runs=d.runs.archived_runs, select=$('runSelect');
@@ -710,6 +726,13 @@ function updateAccountsSummary(){
   const count=role=>accountsDraft.vendors.reduce((n,v)=>n+(v.roles[role]?(v.peer_counts[role]||1):0),0);
   const bs=count('builder'), js=count('judge');
   const cp=accountsDraft.copilot_adapter||'None';
+  const selected=accountsDraft.vendors.flatMap(v=>Object.entries(v.role_profiles)
+    .filter(([role])=>v.roles[role])
+    .flatMap(([,paths])=>paths.map(path=>v.slots.some(s=>s.path===path&&s.authenticated))));
+  const loggedIn=selected.filter(Boolean).length;
+  const login=$('profileStatus');
+  login.textContent=selected.length ? (accountsDraft.demo?'Demo · ':'')+loggedIn+'/'+selected.length+' selected profiles with login' : 'No profiles selected';
+  login.className=loggedIn<selected.length?'warn':'';
   $('accountsSummary').textContent=`Selected: ${bs} builder${bs===1?'':'s'} · ${js} judge${js===1?'':'s'} · Co-Pilot: ${cp}`;
   $('copilotNoneRadio').checked=!accountsDraft.copilot_adapter;
   if(bs<2){
@@ -773,7 +796,7 @@ function renderAccountsModal(){
         <span class="acc-cmd"><code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`
       :`<span class="acc-cmd">Terminal login: <code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`;
     return `<div class="acc-card" data-vendor="${esc(v.adapter)}">
-      <div class="acc-top">
+      <div class="acc-top" data-position="CLI ${idx+1} of ${d.vendors.length}${idx+1<d.vendors.length?' ↓':''}">
         <div class="acc-name"><b>${esc(v.label)}</b><code>${esc(v.adapter)}</code>${connBadge}</div>
         <span class="sub">${esc(srcBits.join(' · '))}</span>
       </div>
@@ -827,6 +850,7 @@ function renderAccountsModal(){
         inp.checked=true;
         showAccBanner('Keep one profile for each selected role, or turn off the role above.','warn');
       }else v.role_profiles[role]=pool.filter(p=>p!==path);
+      updateAccountsSummary();
     };
   }
   for(const btn of $('accountsList').querySelectorAll('button[data-add-slot]')){
@@ -959,6 +983,7 @@ async function startCodexDeviceLogin(vendor){
 $('accountsBtn').onclick=async()=>{
   accountsDraft=null;
   $('accountsModal').showModal();
+  $('accountsList').parentElement.scrollTop=0;
   await loadAccounts(false);
 };
 $('closeAccountsBtn').onclick=$('cancelAccountsBtn').onclick=()=>{stopDevicePoll();$('accountsModal').close();};

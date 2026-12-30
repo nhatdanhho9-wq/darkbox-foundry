@@ -100,7 +100,11 @@ Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.
 
 If `foundry up` opens the disposable demo, exit with Ctrl+C and run `foundry serve` in the same directory. Visit http://127.0.0.1:8787/ to connect real accounts. A failover slot backs up one builder and does not count as a second peer.
 
-Click **`Accounts & Roles`** in the HUD header (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to configure all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth logins safely (never touches `~/.ssh` or `~/.aws`), run 1-click Codex `Device Login` (`codex login --device-auth` with live verification link + 9-char code polling), checkbox-assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Operator Co-Pilot**, append `+ Add Failover Slot`, and click **Save Roles to foundry.toml** to hot-reload immediately (interactive preview only in `demo` mode).
+Click **`Accounts & Roles`** in the HUD header (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to configure all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth logins safely (never touches `~/.ssh` or `~/.aws`), run 1-click Codex `Device Login` (`codex login --device-auth` with live verification link + one-time code polling), checkbox-assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Operator Co-Pilot**, append `+ Add Failover Slot`, and click **Save Roles to foundry.toml** to hot-reload immediately (interactive preview only in `demo` mode).
+
+**HUD idle** means no round is running. Check the login count in **Accounts & Roles** before starting a build. It counts selected profile folders with detected login files. Multiple folders can belong to the same account. On mobile, scroll down through the five CLI cards to see the other vendors.
+
+Docker starts offline. For trusted cloud builds only, set `docker_network = "bridge"` and `allow_oauth_egress = true` under `[foundry]`. This gives the container network access and read-only access to the selected profile. **Open Live App** starts `preview_cmd` only with `backend = "local"`. For Docker, provide a running app and a reachable preview URL.
 
 Each profile belongs to one role. Pick a role before clicking **+ Add Failover Slot**. If several peers use the same CLI, the first remaining peer in that role gets the backup. Use separate logins for independent review. The wizard separates shared folders in older configurations for you to review before saving. **Preview only** changes the demo only.
 
@@ -284,7 +288,7 @@ python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-pr
 ```
 
 - **Linux + Docker release verification (`v0.4.1`):** All unit, Windows 11 concurrency/compat, Accounts & Roles wizard, host/Docker Co-Pilot, partial `builders_ready`, `blind_user_trial`, `preview_cmd`, Dual-Docker enclave, real loopback OpenSSH (`sshd`), and HTTP tests pass with `0 skipped`; see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
-- **Browser acceptance (`scripts/check_demo.py`):** Exercises Desktop (`1440×900`) and Mobile (`390×844`) Chromium views (4-stage pipeline, 6 live agent cards, **Accounts & Roles** wizard modal, sample `pulse.png` gallery, `Open Live App` popup, interactive Co-Pilot + `Send Plan → Team Board`, `overflow=0`, `overlapPx=0`, green `#22C55E` Ready dot, `errors=[]`).
+- **Browser acceptance (`scripts/check_demo.py`):** Exercises Desktop (`1440×900`) and Mobile (`390×844`) Chromium views (4-stage pipeline, 6 live agent cards, **Accounts & Roles** wizard modal, sample `pulse.png` gallery, `Open Live App` popup, interactive Co-Pilot + `Send Plan → Team Board`, `overflow=0`, `overlapPx=0`, green `#22C55E` HUD idle dot, `errors=[]`).
 - **Built-in Layer 1 Release Hygiene (`darkbox_foundry/judge.py`):** Blocks Zone 2 promotion on leaked private keys, cloud/vendor tokens, staged/obfuscated profile credentials, or RFC 1918 / RFC 6598 private LAN IP addresses.
 
 ## License
