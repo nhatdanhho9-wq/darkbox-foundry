@@ -577,7 +577,8 @@ async function refresh(){
 }
 async function post(path,data={}){
   try{
-    const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const url=path.startsWith('/')?path:'/api/'+path;
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     const result=await r.json();
     if(!result.ok)throw Error(result.error||r.statusText);
     await refresh();
@@ -847,7 +848,7 @@ async function loadAccounts(preserveDraft=false){
 }
 async function importHomeLogin(adapter=''){
   showAccBanner('Importing $HOME OAuth session(s)…');
-  const res=await post('accounts/connect',{action:'import_home',adapter});
+  const res=await post('/api/accounts/connect',{action:'import_home',adapter});
   if(res){
     if(res.accounts) mergeAccountStatusPreservingDraft(res.accounts);
     renderAccountsModal();
@@ -859,7 +860,7 @@ async function startCodexDeviceLogin(vendor){
   const unauth=(vendor.profile_dirs||[]).find(p=>!(vendor.slots||[]).find(s=>s.path===p&&s.authenticated));
   const slot=unauth||(vendor.profile_dirs&&vendor.profile_dirs[0])||'~/.darkbox-profiles/codex-main';
   showAccBanner('Starting Codex Device Login…');
-  const res=await post('accounts/connect',{action:'device_login',adapter:'codex',slot_dir:slot});
+  const res=await post('/api/accounts/connect',{action:'device_login',adapter:'codex',slot_dir:slot});
   if(!res||!res.session)return;
   renderDeviceBox(res.session);
   showAccBanner('Complete sign-in in your browser using the verification link and one-time code below.','good');
@@ -912,12 +913,12 @@ $('saveAccountsBtn').onclick=async()=>{
       focus:v.focus,
     })),
   };
-  const res=await post('accounts/save',payload);
+  const res=await post('/api/accounts/save',payload);
   $('saveAccountsBtn').disabled=false;
   if(res){
     stopDevicePoll();
     $('accountsModal').close();
-    tell(res.message||'Saved roles to foundry.toml.');
+    tell(res.message||'Saved Accounts & Roles to foundry.toml.');
   }
 };
 refresh();

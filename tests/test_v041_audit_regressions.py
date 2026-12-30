@@ -148,6 +148,22 @@ class TestV041AuditRegressions(unittest.TestCase):
             txt = (REPO_ROOT / fname).read_text(encoding="utf-8")
             self.assertIn("v0.4.1", txt, f"{fname} should carry v0.4.1 release header")
 
+    def test_hud_exposes_accounts_wizard_endpoints_and_labels(self) -> None:
+        from darkbox_foundry.hud import HUD_HTML
+
+        for marker in (
+            "Accounts &amp; Roles",
+            "Accounts & Roles",
+            "/api/accounts",
+            "/api/accounts/connect",
+            "/api/accounts/save",
+            "Import $HOME Login",
+            "Device Login",
+            "Save Roles to foundry.toml",
+            "https://auth.openai.com/codex/device",
+        ):
+            self.assertIn(marker, HUD_HTML, f"HUD_HTML missing {marker!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
