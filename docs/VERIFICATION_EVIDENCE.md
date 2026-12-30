@@ -2,7 +2,7 @@
 
 ## Round 007
 
-The unmodified `192b3ba` baseline ran 147 tests in 43.038s. After the role separation changes, Linux with Python 3.12 and Docker reported `Ran 149 tests in 45.386s`, `OK`, zero skips. Compilation passed. The repository scan with `check_private_ips=True` returned `{'clean': True, 'hits': []}`.
+The unmodified `192b3ba` baseline ran 147 tests in 43.038s. After the role separation changes, Linux with Python 3.12 and Docker reported `Ran 149 tests in 45.445s`, `OK`, zero skips. Compilation passed. The repository scan with `check_private_ips=True` returned `{'clean': True, 'hits': []}`.
 
 Chromium in a separate Docker network namespace reached the host at 1440×900 and 390×844. On a **local HUD with a disposable home**, both browsers selected Codex and AGY builders, a Codex judge and a Codex Co-Pilot, added a builder backup, clicked **Save Roles to foundry.toml** and reloaded. Both saves returned HTTP 200 and `saved_to_disk=true`. Independent TOML reads confirmed the environment section survived. The mobile header and footer occupied 15.4% of the dialog. Both sizes had zero horizontal overflow and all three per-slot role controls on one line.
 
@@ -17,7 +17,9 @@ Chromium in a separate Docker network namespace reached the host at 1440×900 an
 
 In a separate **signed-in host** check, `codex login status` returned `Logged in using ChatGPT`. Chromium clicked Ask at 390×844 and displayed the 182-character Codex response (HTTP 200). A Council run on the Pulse sample passed Layer 1 at 100. Codex returned a valid negative verdict in 19.74s. AGY and Grok exited 1 without a login in that environment. The Council failed. This was an existing session, not a completed new device authorization.
 
-The **demo** browser run exercised Device Login, Preview only (not written), roster reload, Ask, Send Plan and Open Live App on both screens. Board history clearance was 22 px and 26 px with no overlap or browser errors. A separate local two-peer fixture served `Alpha + Beta` after the round and closed its preview port on shutdown. Native Windows 11 and signed-in multi-vendor release approval remain unverified.
+A separate authenticated AGY run saved two builders, two judges and one Co-Pilot with no shared profiles. The Pomodoro preview rendered “25:00” and the host Co-Pilot returned HTTP 200. Layer 1 reported 2/2 builders and 100 points. The technical judge passed with 95 but the trialist cast no valid vote, so the round failed at 96.5. In a separate Pulse trial AGY returned a valid negative verdict (45) because the README omitted launch instructions. The live Codex device flow reached `awaiting_auth`. Its CLI emitted a ten-character code, which the HUD preserved verbatim.
+
+The **demo** browser run exercised Device Login, Preview only, roster reload, Ask, Send Plan and Open Live App on both screens. Board history clearance was 22 px and 26 px with no overlap or browser errors. A separate local two-peer fixture served `Alpha + Beta` after the round and closed its preview port on shutdown. Native Windows 11 and signed-in multi-vendor release approval remain unverified.
 
 ## Earlier 0.4.0 verification
 
