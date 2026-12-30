@@ -12,6 +12,7 @@ Wheel installs include all four packs, the example rules and the verification sk
 
 ## Operational decisions
 
+- Docker Zone 1 defaults to `--network none`. `/profile` is mounted read-only only on that closed network, or when `allow_oauth_egress = true` on an open network. Local mode shares the host filesystem and network.
 - Keep the HUD on a trusted interface. It has operator controls and no user authentication.
 - Skill sync preserves conflicting originals as hidden backups. Docker uses real copies because host symlink targets can be outside the container.
 - A failed verification replaces previous Council results in the HUD. Project changes through the HUD archive the previous verdicts separately from the build workspace.
@@ -22,3 +23,10 @@ Wheel installs include all four packs, the example rules and the verification sk
 Run `python3 -m py_compile darkbox_foundry/*.py tests/*.py` and `python3 -m unittest discover -s tests -v` from the checkout. The release was exercised on Python 3.12 with Chromium at 1440×900 and 390×844. Check the selected vendor CLIs inside the sandbox and validate the chosen accounts before starting a production mission. See AI_BOOTSTRAP_PLAYBOOK.md. No public deployment or submission is recorded.
 
 The installed wheel reported version 0.3.0. In a network-disabled sandbox, the default Docker image reported UID 10001, Codex CLI 0.180.0 and Claude Code 2.1.358. The browser checks covered both requested viewport sizes and a separate Docker client reached the demo on port 8080.
+
+
+### Browser and gate checks
+
+Run `python3 scripts/check_demo.py "$DEMO_URL" "$HOME/foundry-browser-proof"` against an idle demo. Both Chromium viewports completed pause, resume, project creation, keyboard entry, Send & Run and archive restore across a separate network namespace. The output includes private HTTP bodies and browser traces. The dashboard distinguishes host probes, host PATH and Arsenal contents.
+
+Unconfigured commands earn no verification points. Empty unittest discovery and failed peer participation prevent promotion. A fast review by a single member of a larger Council is provisional. The offline Docker integration (`tests/test_docker_dual_zone.py`) and a live `2x agy` Docker Zone 1 (`allow_oauth_egress=true`, `/profile:ro`, UID `10001`, `CapEff=0`) + independent host Zone 2 `Judge-AGY` (`--mode plan`) run both passed (`HYBRID_JUDGE_PASSED(score=95.8,round=1)`); cross-vendor two-account live runs require 2 signed-in vendor accounts on the operator host.

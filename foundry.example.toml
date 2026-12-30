@@ -7,7 +7,8 @@
 name = "my-darkbox-foundry"
 backend = "docker"  # "docker" (real Zone 1 isolation via Dockerfile.sandbox) or "local"
 docker_image = "darkbox-foundry-sandbox:latest"
-docker_network = "bridge"  # set "none" for strict offline/air-gapped builds
+docker_network = "none"  # no egress by default. "bridge" requires allow_oauth_egress = true to mount /profile
+allow_oauth_egress = false  # true mounts /profile read-only while the container network is open
 workspace_dir = "./workspace"
 runs_archive_dir = "./darkbox-runs"
 arsenal_dir = "./evo-arsenal"

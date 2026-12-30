@@ -12,7 +12,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from .adapters import AgentSpec, ExecResult, run_agent_local
+from .adapters import AgentSpec, ExecResult, describe_isolation, run_agent_local
 from .capabilities import EnvironmentConfig, ToolSpec, discover_capabilities, write_capability_map
 from .doctor import validate_cli_slots
 from .hud import HUD_HTML
@@ -76,6 +76,14 @@ def _collect_workspace_state(
         if vs:
             try:
                 latest_verdict = json.loads(vs[-1].read_text(encoding="utf-8"))
+                # Keep a bounded transcript in the HTTP body. The verdict file keeps the full log.
+                layer = latest_verdict.get("layer1") or {}
+                evidence = layer.get("verification")
+                if isinstance(evidence, dict):
+                    for key in ("stdout", "stderr"):
+                        raw = str(evidence.get(key) or "")
+                        if len(raw) > 1800:
+                            evidence[key] = raw[:400] + "\n…\n" + raw[-1200:]
             except Exception:
                 pass
 
@@ -110,7 +118,8 @@ def create_hud_server(
     rules_file: Optional[pathlib.Path] = None,
     skills_dir: Optional[pathlib.Path] = None,
     docker_image: str = "darkbox-foundry-sandbox:latest",
-    docker_network: str = "bridge",
+    docker_network: str = "none",
+    allow_oauth_egress: bool = False,
     env_config: Optional[EnvironmentConfig | Dict[str, Any]] = None,
     tools: Sequence[ToolSpec | Dict[str, Any]] = (),
     config_dir: Optional[pathlib.Path] = None,
@@ -188,6 +197,7 @@ def create_hud_server(
                     backend=backend,
                     docker_image=docker_image,
                     docker_network=docker_network,
+                    allow_oauth_egress=allow_oauth_egress,
                     stagger_sec=0.0 if executor is not run_agent_local else 2.0,
                     env_config=env_config, tools=tools, config_dir=config_dir,
                     executor=executor,
@@ -234,10 +244,20 @@ def create_hud_server(
                 )
                 data["running"] = _running()
                 data["worker_error"] = worker_state.get("error", "")
+                data["isolation"] = describe_isolation(
+                    backend=backend,
+                    docker_network=docker_network,
+                    allow_oauth_egress=allow_oauth_egress,
+                )
                 caps = _capabilities()
                 data["capabilities"] = {
                     "generated_at": caps["generated_at"], "tools_online": caps["tools_online"],
                     "tools_total": caps["tools_total"], "toolchains_count": caps["toolchains_count"],
+                    "scopes": {
+                        "tools_online": "Declared [[tools]] probes that passed check_cmd or an endpoint. Not host toolchains.",
+                        "toolchains_count": "Compilers and runtimes found on the host PATH. Not the container image and not arsenal bin/.",
+                        "arsenal_binaries": "Files in arsenal_dir/bin ($EVO_ARSENAL/bin). Independent of the toolchain count.",
+                    },
                     "toolchains": [{"name": c["name"], "status": c["status"]} for c in caps["toolchains"]],
                     "tools": [{k: t[k] for k in ("name", "kind", "description", "status", "latency_ms")}
                               for t in caps["tools"]],

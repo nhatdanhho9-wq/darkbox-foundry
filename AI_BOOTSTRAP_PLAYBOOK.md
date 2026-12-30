@@ -25,17 +25,22 @@ Rules:
 
 ## Architecture Briefing (Read First Before Running Commands)
 
-DarkBox Foundry is a **Zero-Trust Dual-Zone Multi-CLI Agent Factory** built around five strict engineering invariants:
+DarkBox Foundry is a **Dual-Zone Isolated Multi-CLI Agent Factory** built around five strict engineering invariants (with an explicit, honest threat model — not overstated "zero-trust" marketing):
 
 1. **Minimum `>= 2` CLI Slots (Core Principle):**
    - Running a single AI CLI inside an orchestrator defeats peer collaboration, cross-auditing, and independent adversarial verification.
    - `foundry run` enforces `>= 2` `[[builders]]` slots by default (returning `MIN_CLI_SLOTS_REQUIRED`, exit code `2` if `< 2`, unless explicitly overridden with `--allow-single-slot`).
    - Recommended combinations: **`2x agy`** (two separate profile dirs), **`agy + codex`**, **`claude + codex`**, **`codex + grok`**, or 3–5 mixed vendors.
    - Zero AI credentials yet? Run **`python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080`** (or **`foundry demo`** after editable install) for a credential-free Live Web HUD preview.
-2. **Zero-Trust Dual-Zone Boundary:**
-   - **Zone 1 (Dirty Build Sandbox):** Parallel peer builder CLIs edit `/workspace`, coordinate via `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` + git-committed every round), and share a persistent Shared Arsenal directory (`arsenal_dir` in `foundry.toml`, mounted at `/arsenal` in Docker and exported as `$EVO_ARSENAL` for historical compatibility). In Docker mode (`--backend docker`), containers run as a non-root user (image default UID `10001`, matching the caller’s non-root UID and GID on Linux) with `--cap-drop=ALL` and `--security-opt=no-new-privileges`, mounting **only** workspace, arsenal, isolated OAuth profile dir, and explicitly declared `[environment]` items — **never** host `~/.ssh`, `~/.aws`, `~/.gnupg`, or `.gitconfig`.
-   - **Zone 2 (Clean Judge & Release Enclave):** Runs **outside** the build sandbox in `read_only=True` mode.
-     - **Layer 1 (Deterministic, 0 tokens):** `scan_secret_hygiene()` blocks private keys, API/GitHub/Slack/AWS tokens, and private LAN/CGNAT IPv4 leaks (RFC 1918 & RFC 6598 private ranges), plus executes `--verify-cmd`.
+2. **Dual-Zone Isolation & Honest Threat Model:**
+   - **Zone 1 (Build Sandbox):** Parallel peer builder CLIs edit `/workspace`, coordinate via `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` + git-committed every round), and share a persistent Shared Arsenal directory (`arsenal_dir` in `foundry.toml`, mounted at `/arsenal` in Docker and exported as `$EVO_ARSENAL` for historical compatibility).
+     - In **Docker mode (`--backend docker`)**, containers run as a non-root user (image default UID `10001`, matching the caller's non-root UID and GID on Linux) with `--cap-drop=ALL` and `--security-opt=no-new-privileges`, mounting **only** `/workspace`, `/arsenal`, the agent's isolated OAuth `/profile` directory, and explicitly declared `[environment]` items. The Docker adapter explicitly refuses to mount host `$HOME` directly so `~/.ssh`, `~/.aws`, `~/.gnupg`, and `.gitconfig` stay off-limits.
+     - **Honest Boundaries (Do Not Confuse With Air-Gapped Zero-Trust):**
+       - **`--network none` is the default (`docker_network = "none"`).** The container has no egress. `/profile` is mounted read-only in that mode, so the token has no path out. Cloud vendor CLIs that must reach an API need `docker_network = "bridge"` **and** `allow_oauth_egress = true`.
+       - **Open network does not mount `/profile` unless `allow_oauth_egress = true`.** With that flag, `/profile` is read-only and a prompt can still read the token and send it out. Use a dedicated low-privilege account, and never store `~/.ssh`, `~/.aws`, or GitHub push tokens in the profile.
+       - **`--backend local` is NOT a filesystem or network sandbox:** It separates `HOME`/`CODEX_HOME` profile directories only and shares host files and network access. Use it only in trusted repos or dev machines without Docker.
+   - **Zone 2 (Host Verification & Judge Council):** Runs on the host **outside** the Zone 1 container (`ops_room_dir` is never mounted into Zone 1), invoking vendor CLI review modes with `read_only=True` flags where supported (`codex -s read-only`, `claude --permission-mode plan`, `grok --permission-mode plan`, `agy --mode plan`).
+     - **Layer 1 (Deterministic, 0 tokens):** `scan_secret_hygiene()` blocks private keys, API/GitHub/Slack/AWS tokens, and private LAN/CGNAT IPv4 leaks (RFC 1918 & RFC 6598 private ranges), executes `--verify-cmd`, and records exit code, redacted stdout/stderr, and status inside the persisted verdict JSON.
      - **Layer 2 (Multi-Vendor AI Judge Council):** Runs independent Judges in parallel, reads `BOARD.md` + `CAPABILITY_MAP.md` + up to 2 UI screenshots (`-i` for multimodal judges like Codex), computes `final_score = 0.30 * Layer1 + 0.70 * CouncilAvg`, and writes structured verdicts to `release-ops/verdicts/*.json`.
 3. **3-Layer Pluggable Environments & Custom Tools:**
    - `[environment]` controls GPU (`--gpus all`), `extra_mounts`, `extra_ports`, `extra_hosts`, `extra_env`, and `extra_skill_dirs`.
@@ -144,8 +149,8 @@ Run `foundry doctor` first. Unlike naive tools that fail against empty profile d
 | Adapter | Binary | `$HOME` OAuth Paths Inspected | Isolated Profile Target | Interactive Login Command |
 |---|---|---|---|---|
 | `codex` | `codex` | `~/.codex/auth.json`, `~/.codex/credentials.json`, `$CODEX_HOME/auth.json` | `~/.darkbox-profiles/codex-main` | `codex login` |
-| `claude` | `claude` | `~/.claude/.credentials.json`, `~/.claude.json`, `~/.claude/settings.json` | `~/.darkbox-profiles/claude-main` | `claude login` |
-| `grok` | `grok` | `~/.grok/auth.json`, `~/.grok/user-settings.json`, `~/.grok/credentials.json` | `~/.darkbox-profiles/grok-main` | `grok login` |
+| `claude` | `claude` | `~/.claude/.credentials.json`, `~/.claude.json` | `~/.darkbox-profiles/claude-main` | `claude login` |
+| `grok` | `grok` | `~/.grok/auth.json`, `~/.grok/credentials.json` | `~/.darkbox-profiles/grok-main` | `grok login` |
 | `agy` | `agy` | `~/.gemini/antigravity-cli`, `~/.gemini/oauth_creds.json`, `~/.gemini/google_accounts.json` | `~/.darkbox-profiles/agy-main` | `agy login` |
 | `opencode` | `opencode` | `~/.local/share/opencode/auth.json`, `~/.config/opencode/auth.json` | `~/.darkbox-profiles/opencode-main` | `opencode auth login` |
 
@@ -304,7 +309,9 @@ Verify with `python3 -m unittest -v`. Emit `STATUS: MISSION_COMPLETE` only after
 EOF
 ```
 
-**AI Action — Launch `foundry run` with Co-Hosted Live HUD (`--serve 8787`):**
+**Before starting the smoke loop**, check each CLI with its own account. File detection cannot verify an active login. Docker defaults to offline execution. For cloud builders, add `--docker-network bridge --allow-oauth-egress` to the following command only with the account owner's approval for network access to the mounted profile. Keep credentials out of test output.
+
+**Launch the smoke loop and dashboard together**
 
 ```bash
 python3 -m darkbox_foundry.cli -c foundry.toml run \

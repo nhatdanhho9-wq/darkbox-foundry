@@ -89,7 +89,7 @@ class TestDoctorAndCliV03(unittest.TestCase):
                 self.assertEqual(by_ad[ad]["auth_source"], "home")
                 self.assertTrue(by_ad[ad]["home_auth_detected"])
 
-            # Codex should point straight to ~/.codex (safe in both local & docker)
+            # Local Codex can reuse ~/.codex while Docker needs a dedicated mount.
             self.assertEqual(pathlib.Path(by_ad["codex"]["recommended_profile_dir"]).resolve(), (fake_home / ".codex").resolve())
             # Local auto-config reuses $HOME OAuth sessions rather than empty profile dirs
             toml_local = generate_auto_config(rep, project_name="home-auth-test", backend="local")
@@ -231,7 +231,7 @@ class TestDoctorAndCliV03(unittest.TestCase):
             self.assertTrue((proot / "codex-main" / "auth.json").is_file())
             self.assertTrue((proot / "claude-main" / ".claude" / ".credentials.json").is_file())
 
-            # Zero-Trust guarantee: .ssh and .aws must never appear inside profiles_root
+            # Credential boundary guarantee: .ssh and .aws must never appear inside profiles_root
             all_names = {p.name for p in proot.rglob("*")}
             self.assertNotIn(".ssh", all_names)
             self.assertNotIn("id_rsa", all_names)
@@ -408,6 +408,72 @@ class TestDoctorAndCliV03(unittest.TestCase):
             self.assertTrue(rep_inst["cli_entrypoint_installed"])
             self.assertEqual(rep_inst["cli_command"], "foundry")
             self.assertTrue(rep_inst["demo_command"].startswith("foundry demo"))
+
+    def test_doctor_does_not_misclassify_synced_skill_dirs_as_oauth_login(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            fake_home = root / "home"
+            fake_home.mkdir()
+            proot = root / "profiles"
+            # Populate synced rules/skills directories WITHOUT any actual OAuth credential files
+            (proot / "grok-main" / ".grok" / "skills" / "demo").mkdir(parents=True)
+            (proot / "grok-main" / ".grok" / "AGENTS.md").write_text("# rules\n", encoding="utf-8")
+            (proot / "agy-main" / ".gemini" / "config" / "skills" / "demo").mkdir(parents=True)
+            (fake_home / ".claude").mkdir(parents=True)
+            (fake_home / ".claude" / "CLAUDE.md").write_text("# rules\n", encoding="utf-8")
+            (proot / "opencode-main" / ".config" / "opencode").mkdir(parents=True)
+            (proot / "opencode-main" / ".config" / "opencode" / "AGENTS.md").write_text("# rules\n", encoding="utf-8")
+
+            fake_bins = {
+                "claude": "/usr/local/bin/claude",
+                "grok": "/usr/local/bin/grok",
+                "agy": "/usr/local/bin/agy",
+                "opencode": "/usr/local/bin/opencode",
+            }
+            rep = run_doctor(
+                profiles_root=proot,
+                home_dir=fake_home,
+                env={},
+                which_fn=lambda b: fake_bins.get(b),
+                probe_versions=False,
+                probe_docker_image=False,
+            )
+            self.assertEqual(rep["detected_slots"], 0)
+            self.assertEqual(rep["authenticated_vendors"], [])
+            for v in rep["vendors"]:
+                self.assertFalse(v["auth_detected"], f"False OAuth hit on synced skills dir for {v['adapter']}")
+
+    def test_doctor_detects_agy_unified_oauth_token_and_docker_blocks_parent_of_home(self) -> None:
+        from darkbox_foundry.adapters import build_command_and_env
+
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            fake_home = root / "home"
+            tok = fake_home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified"
+            tok.parent.mkdir(parents=True)
+            tok.write_text('{"token":"active"}\n', encoding="utf-8")
+
+            rep = run_doctor(
+                profiles_root=root / "profiles",
+                home_dir=fake_home,
+                env={},
+                which_fn=lambda b: "/usr/local/bin/agy" if b == "agy" else None,
+                probe_versions=False,
+                probe_docker_image=False,
+            )
+            self.assertEqual(rep["detected_slots"], 1)
+            self.assertEqual(rep["authenticated_vendors"], ["agy"])
+            agy_v = next(v for v in rep["vendors"] if v["adapter"] == "agy")
+            self.assertTrue(agy_v["auth_detected"])
+            self.assertEqual(agy_v["auth_source"], "home")
+            self.assertEqual(pathlib.Path(agy_v["auth_path"]).resolve(), tok.resolve())
+
+            # Docker Zone 1 must refuse both $HOME and any parent directory containing $HOME.
+            parent_of_home = pathlib.Path.home().resolve().parent
+            spec = AgentSpec("Agent-Codex", "codex", str(parent_of_home), model="gpt-6.3-astra")
+            with self.assertRaises(ValueError) as ctx:
+                build_command_and_env(spec, "work", root / "ws", read_only=False, backend="docker")
+            self.assertIn("$HOME", str(ctx.exception))
 
 
 if __name__ == "__main__":

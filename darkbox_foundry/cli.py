@@ -99,6 +99,13 @@ def _parse_specs(items: List[Dict[str, Any]]) -> List[AgentSpec]:
     ]
 
 
+def _cfg_bool(fcfg: Dict[str, Any], key: str) -> bool:
+    val = fcfg.get(key, False)
+    if isinstance(val, str):
+        return val.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(val)
+
+
 def _resolve_paths(cfg: Dict[str, Any], cfg_dir: pathlib.Path) -> Dict[str, pathlib.Path]:
     f = cfg.get("foundry") or {}
 
@@ -147,7 +154,8 @@ def _build_hud_server(
         "rules_file": paths["rules_file"],
         "skills_dir": paths["skills_dir"],
         "docker_image": str(fcfg.get("docker_image") or DEFAULT_DOCKER_IMAGE),
-        "docker_network": str(fcfg.get("docker_network") or "bridge"),
+        "docker_network": str(fcfg.get("docker_network") or "none"),
+        "allow_oauth_egress": _cfg_bool(fcfg, "allow_oauth_egress"),
     }
     return create_hud_server(
         **kwargs, env_config=env_cfg, tools=tools, config_dir=config_dir,
@@ -158,7 +166,7 @@ def _build_hud_server(
 def main(argv: List[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="foundry",
-        description="DarkBox Foundry — Zero-Trust Dual-Zone Multi-CLI Agent Factory",
+        description="DarkBox Foundry — Dual-Zone Multi-CLI Agent Factory",
     )
     ap.add_argument("-V", "--version", action="version", version=f"darkbox-foundry {__version__}")
     ap.add_argument("-c", "--config", default="foundry.toml", help="Path to foundry TOML config")
@@ -196,6 +204,8 @@ def main(argv: List[str] | None = None) -> int:
     p_run.add_argument("--serve-host", default="127.0.0.1", help="Bind host when --serve is specified (default: 127.0.0.1)")
     p_run.add_argument("--pack", action="append", default=[], help="Merge one or more environment pack TOML files")
     p_run.add_argument("--allow-single-slot", action="store_true", help="Override the minimum >= 2 CLI slots guardrail")
+    p_run.add_argument("--docker-network", default="", help="Override Docker network. Default is none (no egress).")
+    p_run.add_argument("--allow-oauth-egress", action="store_true", help="Mount /profile read-only even when the Docker network is not none.")
 
     p_demo = sub.add_parser("demo", help="Explore a disposable Live HUD with sample reviews and no AI credentials")
     p_demo.add_argument("--host", default="127.0.0.1")
@@ -406,7 +416,8 @@ def main(argv: List[str] | None = None) -> int:
                 round_timeout_sec=int(fcfg.get("round_timeout_sec", 900)),
                 backend=args.backend or str(fcfg.get("backend") or "local"),
                 docker_image=str(fcfg.get("docker_image") or DEFAULT_DOCKER_IMAGE),
-                docker_network=str(fcfg.get("docker_network") or "bridge"),
+                docker_network=args.docker_network or str(fcfg.get("docker_network") or "none"),
+                allow_oauth_egress=bool(args.allow_oauth_egress) or _cfg_bool(fcfg, "allow_oauth_egress"),
                 env_config=env_cfg,
                 tools=tools,
                 config_dir=cfg_path.parent,

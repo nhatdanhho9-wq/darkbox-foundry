@@ -557,6 +557,7 @@ def render_capability_map_markdown(capabilities: Mapping[str, Any]) -> str:
         "# Capability Map (`CAPABILITY_MAP.md`)",
         f"- Generated: `{generated_at}`",
         f"- Declared Tools: `{online}/{len(tools)} online` | Detected Toolchains: `{len(toolchains)}` | GPU Passthrough: `{'enabled' if env_info.get('gpu') else 'disabled'}`",
+        "- **Count scopes:** `online` is only declared `[[tools]]` probes. Toolchain count is host `$PATH` compilers. Arsenal `bin/` is files in `$EVO_ARSENAL/bin`. These three numbers are separate.",
         "",
         "## 1. Declared Custom Tools (`[[tools]]`)",
     ]

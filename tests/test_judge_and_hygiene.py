@@ -140,6 +140,8 @@ class TestJudgeAndHygiene(unittest.TestCase):
             for p in captured_prompts:
                 self.assertIn("CAPABILITY MAP EXCERPT:", p)
                 self.assertIn("playwright-browser", p)
+                self.assertIn("WORKSPACE FILES", p)
+                self.assertIn("BOARD.md", p)
             self.assertEqual(len(list((ops / "verdicts").glob("*.json"))), 1)
 
     def test_repository_itself_passes_zero_leak_hygiene(self) -> None:
@@ -196,6 +198,68 @@ class TestJudgeAndHygiene(unittest.TestCase):
             self.assertTrue(asset.is_file(), f"README references missing screenshot asset: {rel}")
             header = asset.read_bytes()[:8]
             self.assertEqual(header, b"\x89PNG\r\n\x1a\n", f"Asset {rel} is not a valid PNG file")
+
+        # 4. Honest security boundaries: no overstated "Zero-Trust" marketing claims in code/metadata/rules/docs.
+        for fp in (
+            REPO_ROOT / "README.md",
+            REPO_ROOT / "AI_BOOTSTRAP_PLAYBOOK.md",
+            REPO_ROOT / "pyproject.toml",
+            REPO_ROOT / "rules" / "AGENTS.example.md",
+            REPO_ROOT / "darkbox_foundry" / "__init__.py",
+            REPO_ROOT / "darkbox_foundry" / "cli.py",
+            REPO_ROOT / "darkbox_foundry" / "doctor.py",
+            REPO_ROOT / "darkbox_foundry" / "adapters.py",
+        ):
+            txt = fp.read_text(encoding="utf-8", errors="ignore").lower()
+            if fp.name in ("README.md", "AI_BOOTSTRAP_PLAYBOOK.md"):
+                # Docs explicitly disclaim "zero-trust" marketing; ensure they never claim to BE zero-trust.
+                self.assertNotIn("is a **zero-trust", txt)
+                self.assertNotIn("**zero-trust dual-zone", txt)
+                self.assertNotIn("zero-trust dual-zone multi-cli", txt)
+            else:
+                self.assertNotIn("zero-trust", txt, f"Overstated 'zero-trust' claim found in {fp.relative_to(REPO_ROOT)}")
+
+        # 5. Honest Threat Model disclosures in README and Playbook.
+        for label, doc in (("README.md", readme), ("AI_BOOTSTRAP_PLAYBOOK.md", playbook)):
+            low = doc.lower()
+            self.assertIn("--network none", low, f"{label} must explain optional --network none boundary")
+            self.assertIn("/profile", low, f"{label} must disclose /profile OAuth exposure in networked Docker Zone 1")
+            self.assertRegex(low, r"shares (?:the )?host", f"{label} must disclose local backend sharing host FS & network")
+
+    def test_layer1_records_verification_evidence_redacts_secrets_and_blocks_unconfigured_final_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws, ops = root / "ws", root / "ops"
+            ws.mkdir()
+            (ws / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+
+            # Without verify_cmd, Layer 1 caps at 50/100 and no-judge final_pass must be False.
+            unconfigured = run_hybrid_judge(ws, ops, [], verify_cmd=None)
+            self.assertEqual(unconfigured["layer1"]["score"], 50)
+            self.assertIsNone(unconfigured["layer1"]["checks"]["verify_cmd_pass"])
+            self.assertEqual(unconfigured["layer1"]["verification"]["status"], "not_configured")
+            self.assertIsNone(unconfigured["layer1"]["verification"]["exit_code"])
+            self.assertFalse(unconfigured["final_pass"])
+
+            # With verify_cmd, exit_code + stdout/stderr are recorded and secrets/LAN IPs are redacted.
+            secret_token = "".join(("ghp_", "A" * 24))
+            lan_ip = ".".join(("10", "222", "0", "10"))
+            cmd = [
+                sys.executable,
+                "-c",
+                f"import sys; print('ok_test_case token={secret_token} ip={lan_ip}'); sys.stderr.write('err_line\\n')",
+            ]
+            verified = run_hybrid_judge(ws, ops, [], verify_cmd=cmd)
+            self.assertTrue(verified["final_pass"])
+            self.assertEqual(verified["layer1"]["score"], 100)
+            ev = verified["layer1"]["verification"]
+            self.assertEqual(ev["status"], "passed")
+            self.assertEqual(ev["exit_code"], 0)
+            self.assertIn("ok_test_case", ev["stdout"])
+            self.assertIn("[redacted]", ev["stdout"])
+            self.assertNotIn(secret_token, ev["stdout"])
+            self.assertNotIn(lan_ip, ev["stdout"])
+            self.assertIn("err_line", ev["stderr"])
 
 
 if __name__ == "__main__":

@@ -4,9 +4,8 @@ Runs configured multi-vendor CLI builders (`codex`, `grok`, `claude`, `agy`, `op
 in parallel rounds over a shared `BOARD.md`, syncs new Arsenal skills after every round,
 invokes Zone 2 Hybrid Judge feedback, and auto-stops cleanly on:
   1. Hybrid Judge PASS (Layer 1 + AI Council quorum >= pass_threshold)
-  2. Consensus `STATUS: MISSION_COMPLETE` (when no Judge blocks it)
-  3. Stagnation (N consecutive rounds with 0 substantive code changes)
-  4. Max Rounds safety cap
+  2. Stagnation (N consecutive rounds with 0 substantive code changes)
+  3. Max Rounds safety cap
 """
 from __future__ import annotations
 
@@ -90,7 +89,8 @@ def run_foundry_loop(
     stagger_sec: float = 2.0,
     backend: str = "local",
     docker_image: str = "darkbox-foundry-sandbox:latest",
-    docker_network: str = "bridge",
+    docker_network: str = "none",
+    allow_oauth_egress: bool = False,
     env_config: Optional[Union[EnvironmentConfig, Dict[str, Any]]] = None,
     tools: Sequence[Union[ToolSpec, Dict[str, Any]]] = (),
     config_dir: Optional[pathlib.Path] = None,
@@ -158,6 +158,7 @@ def run_foundry_loop(
                     "backend": backend,
                     "docker_image": docker_image,
                     "docker_network": docker_network,
+                    "allow_oauth_egress": allow_oauth_egress,
                     "env_config": eff_env_cfg,
                     "config_dir": config_dir,
                 })
@@ -188,7 +189,9 @@ def run_foundry_loop(
         code_changes = int(merge_res["code_changes"])
         stagnant = 0 if code_changes > 0 else (stagnant + 1)
 
-        jmode = "council" if (len(votes) >= consensus_quorum or rnd >= max_rounds) else "fast"
+        reached_stagnation = stagnation_limit > 0 and rnd >= 2 and stagnant >= stagnation_limit
+        final_review = backend == "demo" or len(votes) >= consensus_quorum or rnd >= max_rounds or reached_stagnation
+        jmode = "council" if final_review else "fast"
         judge_res = run_hybrid_judge(
             workspace_dir,
             ops_room_dir,
@@ -198,6 +201,8 @@ def run_foundry_loop(
             mode=jmode,
             arsenal_dir=arsenal_dir,
             executor=executor,
+            builder_results=turn_results,
+            demo=backend == "demo",
         )
         verdict_msg = (
             f"PASS={judge_res['final_pass']} | Score={judge_res['final_score']}/100 | mode={jmode}\n"
@@ -212,6 +217,7 @@ def run_foundry_loop(
             "round": rnd,
             "ok_agents": sum(1 for t in turn_results if t["ok"]),
             "total_agents": len(builders),
+            "agents": judge_res["layer1"]["builders"],
             "code_changes": code_changes,
             "complete_votes": votes,
             "judge_pass": judge_res["final_pass"],
@@ -221,10 +227,7 @@ def run_foundry_loop(
         if judge_res["final_pass"]:
             stop_reason = f"HYBRID_JUDGE_PASSED(score={judge_res['final_score']},round={rnd})"
             break
-        if len(votes) >= consensus_quorum and not judges and judge_res["layer1"]["pass"]:
-            stop_reason = f"CONSENSUS_MISSION_COMPLETE({len(votes)}/{len(builders)},round={rnd})"
-            break
-        if stagnation_limit > 0 and rnd >= 2 and stagnant >= stagnation_limit:
+        if reached_stagnation:
             stop_reason = f"STAGNATION_AUTO_STOP({stagnant}_empty_rounds,round={rnd})"
             break
 

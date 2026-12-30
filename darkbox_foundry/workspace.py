@@ -20,6 +20,15 @@ import subprocess
 from typing import Any, Dict, List
 
 
+def _git(workspace_dir: pathlib.Path, *args: str, **kwargs: Any) -> subprocess.CompletedProcess:
+    """Run git against workspace_dir safely even across Docker/host UID boundaries."""
+    return subprocess.run(
+        ["git", "-c", f"safe.directory={workspace_dir.resolve()}", *args],
+        cwd=str(workspace_dir),
+        **kwargs,
+    )
+
+
 def _safe_slug(raw: str, default: str = "prev_run") -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(raw or "")).strip("_")
     return cleaned or default
@@ -88,11 +97,11 @@ def init_workspace(
         )
 
     if not (workspace_dir / ".git").is_dir():
-        subprocess.run(["git", "init", "-q"], cwd=str(workspace_dir), check=False)
-        subprocess.run(["git", "config", "user.email", "foundry@darkbox.local"], cwd=str(workspace_dir), check=False)
-        subprocess.run(["git", "config", "user.name", "darkbox-foundry"], cwd=str(workspace_dir), check=False)
-        subprocess.run(["git", "add", "-A"], cwd=str(workspace_dir), check=False)
-        subprocess.run(["git", "commit", "-q", "-m", "init workspace"], cwd=str(workspace_dir), check=False)
+        _git(workspace_dir, "init", "-q", check=False)
+        _git(workspace_dir, "config", "user.email", "foundry@darkbox.local", check=False)
+        _git(workspace_dir, "config", "user.name", "darkbox-foundry", check=False)
+        _git(workspace_dir, "add", "-A", check=False)
+        _git(workspace_dir, "commit", "-q", "-m", "init workspace", check=False)
 
     return {"ok": True, "archived_to": archived_to, "workspace": str(workspace_dir), "arsenal": arsenal_info}
 
@@ -179,15 +188,15 @@ def merge_inbox_and_commit(workspace_dir: pathlib.Path, round_num: int) -> Dict[
             with board.open("a", encoding="utf-8") as fh:
                 fh.write("\n".join(parts) + "\n")
 
-    st = subprocess.run(["git", "status", "--porcelain"], cwd=str(workspace_dir), capture_output=True, text=True).stdout
+    st = _git(workspace_dir, "status", "--porcelain", capture_output=True, text=True).stdout
     code_changes = 0
     for ln in st.splitlines():
         rel = ln[3:].strip().strip('"')
         if rel and rel not in ("BOARD.md", "CAPABILITY_MAP.md") and not rel.startswith("inbox/"):
             code_changes += 1
 
-    subprocess.run(["git", "add", "-A"], cwd=str(workspace_dir), check=False)
-    subprocess.run(["git", "commit", "-q", "-m", f"round {round_num:03d}"], cwd=str(workspace_dir), check=False)
+    _git(workspace_dir, "add", "-A", check=False)
+    _git(workspace_dir, "commit", "-q", "-m", f"round {round_num:03d}", check=False)
     return {
         "ok": True,
         "merged_count": len(merged),

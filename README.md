@@ -12,7 +12,7 @@ Foundry runs your coding tools side by side. You can follow the conversation, gi
 
 ## Quickstart
 
-From a fresh clone, Python 3.11 or newer is enough. No `pip install` and no `foundry` command yet.
+From a fresh clone, use Python 3.11 or newer and Git. No `pip install` and no `foundry` command yet.
 
 ```bash
 cd darkbox-foundry
@@ -69,7 +69,7 @@ Use these estimates for planning. Builds and local models may require more memor
 |---|---|---|---|---|---|---|---|
 | **Demo / UI Preview** (`demo`) | **0** (no logins) | Linux, macOS, Windows 11 / WSL2 | Python `>= 3.11`, Git (`0` pip deps) | 2 cores | 2 GiB | 200 MB | Disposable temp workspace |
 | **Local Mode (Minimum)** (`backend = "local"`) | **`>= 2` CLI slots** | Linux, macOS, Windows 11 / WSL2 | Python `>= 3.11`, Git, vendor CLIs | 4 cores | 8 GiB | 10 GiB | Isolated `HOME`/`CODEX_HOME` profiles; shares host FS & network |
-| **Docker Zone 1 (Recommended)** (`backend = "docker"`) | **`>= 2` CLI slots** (2–4 ideal) | Linux (Ubuntu 22.04+/Debian 12+), macOS (Docker Desktop), Windows 11 WSL2 | Python `>= 3.11`, Git, Docker Engine `>= 24` | 4–8 cores | 16 GiB | 30 GiB | Unprivileged container (`--cap-drop=ALL`, `--security-opt=no-new-privileges`, optional `--network none`); never mounts `~/.ssh` or `~/.aws` |
+| **Docker Zone 1 (Recommended)** (`backend = "docker"`) | **`>= 2` CLI slots** (2–4 ideal) | Linux (Ubuntu 22.04+/Debian 12+), macOS (Docker Desktop), Windows 11 WSL2 | Python `>= 3.11`, Git, Docker Engine `>= 24` | 4–8 cores | 16 GiB | 30 GiB | Unprivileged container (`--cap-drop=ALL`, `--security-opt=no-new-privileges`, default `--network none`); never mounts `~/.ssh` or `~/.aws` |
 | **KVM / Dedicated VM (Heavy Fleet)** | **4–6 multi-vendor slots** | Linux KVM host + isolated Linux guest VM | Python `>= 3.11`, Docker, optional NVIDIA Container Toolkit / USB ADB | 16–32 vCPU | 24–32 GiB | 100+ GiB NVMe | Full kernel + L3 firewall isolation; parallel Rust/Node/Playwright builds |
 
 **Optional Hardware Add-Ons:**
@@ -96,7 +96,7 @@ flowchart LR
         B2 <--> ARS
     end
 
-    subgraph Z2["Zone 2: Clean Judge & Release Enclave (Read-Only into Zone 1)"]
+    subgraph Z2["Zone 2: Host verification and Council review"]
         L1["Layer 1: Deterministic Gate (0 tokens: verify_cmd + secret & LAN-IP scan)"]
         L2["Layer 2: Multi-Vendor AI Judge Council (Code Diff + Vision -i + Red-Team)"]
         HUD["Built-in Live Web HUD (serve / run --serve / demo)"]
@@ -104,50 +104,46 @@ flowchart LR
         L2 --> HUD
     end
 
-    BOARD -. "Read-only code, CAPABILITY_MAP.md & screenshots" .-> L1
+    BOARD -. "Source files, CAPABILITY_MAP.md and screenshots" .-> L1
     L2 -. "[HOST GATE VERDICT] blockers injected" .-> BOARD
 ```
 
 > **What is the Shared Arsenal (`$EVO_ARSENAL`)?** Every workspace shares a persistent local tools directory configured via `arsenal_dir` in `foundry.toml` (default `./evo-arsenal`, mounted at `/arsenal` in Docker and exported to agents as `$EVO_ARSENAL` for backwards compatibility). It holds `bin/` (prepended to `PATH`), `lib/` (prepended to `PYTHONPATH`), and `skills/` so compiled helpers and reusable skills survive across project switches.
 
-### Isolation Modes (Honest Security Boundaries)
+### Isolation Modes & Honest Threat Model
 
-| Mode | Config / Flag | What Is Isolated | Recommended For |
+DarkBox Foundry separates Zone 1 build execution from Zone 2 verification, and explicitly scopes each isolation boundary rather than claiming air-gapped sandboxing when outbound network access and mounted OAuth credentials coexist:
+
+| Mode | Config / Flag | What Is Isolated | Known Trade-Offs & Recommended Use |
 |---|---|---|---|
-| **Docker Zone 1 (Recommended)** | `backend = "docker"` + `Dockerfile.sandbox` | Non-root container (image default UID `10001`, matching the caller’s non-root UID and GID on Linux) (`--cap-drop=ALL`, `--security-opt=no-new-privileges`, optional `docker_network = "none"`); mounts **only** `/workspace`, `/arsenal`, explicit OAuth profile dir, and declared `[environment]` mounts — **never host `~/.ssh`, `~/.aws`, or push tokens** | Daily unattended autonomous loops with `--dangerously-skip-permissions` |
-| **Local Subprocess** | `backend = "local"` | Separate `HOME` / `CODEX_HOME` profile directories; shares host filesystem & network | Fast local iteration inside trusted development repos or machines without Docker |
-| **KVM / Dedicated VM** | Isolated VM + host-side Zone 2 | Full kernel, rootfs, and firewall isolation + optional GPU/ADB passthrough | High-parallelism 4–6 agent factories and untrusted builds |
+| **Docker Zone 1 (Recommended)** | `backend = "docker"` + `Dockerfile.sandbox` | Non-root container (`10001` default, or caller's non-root UID/GID on Linux) with `--cap-drop=ALL` and `--security-opt=no-new-privileges` (`darkbox_foundry/adapters.py`); mounts **only** `/workspace`, `/arsenal`, and declared `[environment]` items — **never** host `~/.ssh`, `~/.aws`, `~/.gnupg`, or Zone 2 `ops_room_dir` | Default `docker_network = "none"` (no egress). `/profile` is mounted read-only only on that closed network, or when `allow_oauth_egress = true` on an open network. An open network without that flag does not mount `/profile`. Setting the flag restores token egress: a prompt can read `/profile` and send it out. |
+| **Local Subprocess** | `backend = "local"` | Separate `HOME` / `CODEX_HOME` profile directories and separate Zone 2 `ops_room_dir` | **Not a filesystem or network sandbox** — builders share the host filesystem and host network. Use only on trusted repos or inside an already-isolated VM. |
+| **KVM / Dedicated VM** | Isolated VM + host-side Zone 2 | Full kernel, rootfs, and L3 firewall isolation + optional GPU/ADB passthrough | High-parallelism 4–6 agent factories and untrusted builds with strict egress firewall rules. |
+
+**How Zone 1 & Zone 2 Enforcement Works in Code:**
+- **Zone 1 (`darkbox_foundry/adapters.py`, `darkbox_foundry/sandbox.py`):** `build_command_and_env()` wraps Docker execution ONLY when `backend == "docker"` and `read_only == False` (`use_docker`), applying `--rm --init --cap-drop=ALL --security-opt=no-new-privileges --network <docker_network>`. `run_foundry_loop()` orchestrates parallel builders, merges `inbox/` into `BOARD.md`, commits per round, and invokes `run_hybrid_judge()` outside the builder loop.
+- **Zone 2 (`darkbox_foundry/judge.py`):** `run_layer1_checks()` scans for leaked secrets/private LAN IPs and runs `verify_cmd`, capturing real `exit_code`, `stdout`, and `stderr` (never granting 100/100 without a passing `verify_cmd`). `run_hybrid_judge()` executes Judges on the host with `cwd=ops_room_dir` (outside `workspace_dir`) and `read_only=True`, passing vendor read-only CLI flags (`codex -s read-only`, `claude --permission-mode plan`, `grok --permission-mode plan`, `agy --mode plan`). Note: host-side read-only mode relies on CLI permission enforcement and separate working directories rather than kernel sandboxing. See [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) for the full threat matrix and code cross-reference.
 
 ---
 
-## Real-World Proof: Why a 3-Vendor Hybrid Judge Beats Python-Only Gates
-
-In a live production benchmark against a real Solana Anchor static analyzer (`SolGuard Studio v2.0`), our deterministic **Layer 1 Hard Gate** scored **`100/100 PASS`** (web live, API healthy, unit tests green, `17` Playwright screenshots, `0` secret leaks). Convening the **Zone 2 3-Vendor AI Judge Council** in parallel (`208.6s`) caught real defects that deterministic checks missed:
-
-| Verification Layer / Judge | Model & Lens | Score | Verdict | Real Defects Caught (`[VERIFIED]` Live Run) |
-|---|---|---:|---|---|
-| **Layer 1 Hard Gate** | Deterministic Python + Secret/Hygiene Scan (`0` tokens) | **100/100** | `PASS` | Web/API HTTP 200, test suite green, `0` leaked keys/tokens |
-| **Judge-AGY** (Vendor 1) | `gemini-4-neon-xhigh` · Product & Distribution | **89/100** | `PASS` | Verified self-serve adoption channels; flagged Rust/Python divergence disclosures |
-| **Judge-Astra** (Vendor 2) | `gpt-6.3-astra` · Code + **Vision `-i`** (`1440x900` + `390x844`) | **78/100** | `FAIL` | Measured mobile header eating **`437/844px`** (editor pushed to `716px`), mid-identifier wrap, and swapped benchmark timings |
-| **Judge-Grok** (Vendor 3) | `grok-4.7` · Adversarial Red-Team & Math | **44/100** | `FAIL` | Caught confusion-matrix sum mismatch (`42+0+0+39 = 81 != 92`) and stale intermediate totals across report drafts |
-| **Weighted Hybrid Gate** | `30% Layer 1 + 70% Council Avg` (`>= 2/3` quorum) | **79.2/100** | **`FAIL`** | **Blocked defective release before publish** — after fixing the mobile header (`437px -> 119px`) and reconciling timings, every defect was independently re-verified |
-
-### Foundry 0.3.0 Release Verification
+## Foundry 0.3.0 Release Verification
 
 | Check | Observed Result |
 |---|---|
 | Python 3.12 stdlib suite | All unit, CLI, security, and HTTP integration tests passed (`0` external runtime deps) |
 | Wheel install | `foundry --version` returned `darkbox-foundry 0.3.0` |
 | Docker Zone 1 sandbox | Non-root UID `10001` with `codex` and `claude` verified on `$PATH` inside `--cap-drop=ALL` container |
-| Docker bind mounts on Linux | A builder running as UID `12345` wrote to the workspace, profile and shared tools directories, each owned by that user with mode `0700`. |
+| Docker bind mounts on Linux | Two offline Python processes ran as custom builders. Each saw its own profile and wrote to the shared workspace. The host ran the resulting tests and separate review processes. |
 | Chromium desktop & mobile | The board left 96 px below the last message at `1440×900` and 72 px at `390×844`. Both views had zero horizontal overflow. The “more messages” control stayed fully inside each viewport. |
 | Live demo HUD (`:8080`) | Project creation, note/Send & Run, file preview, pause/resume, and archive restore verified in Chromium and across network namespaces |
 
-*Note: `foundry demo` displays illustrative Council scores and runs zero paid AI calls.*
+*Note: `foundry demo` displays illustrative Council scores and runs zero paid AI calls. Full verbatim test stdout (`65` tests), HTTP headers/bodies, LAN real-DOM click logs, real Docker 2-slot Dual-Zone execution proof, and auditable `adapters.py`/`sandbox.py`/`judge.py` source excerpts are published in [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md).*
 
 ---
 
 ## Full Production Setup (Dual-Zone Multi-Vendor)
+
+Docker starts offline. Cloud CLIs need a network and a working login in each dedicated profile. For a trusted project with approved access, add `--docker-network bridge --allow-oauth-egress` to the run command below. These options let builders read their profiles and send network requests. Review all configured mounts and use dedicated accounts. The [security model](docs/SECURITY_MODEL.md) describes the limits. Check the [test results](docs/VERIFICATION_EVIDENCE.md) for the difference between the offline Docker test and live vendor coverage.
 
 ```bash
 # 1. (Optional) Install the short `foundry` CLI command in editable mode (0 external runtime deps)
@@ -169,7 +165,7 @@ python3 -m darkbox_foundry.cli -c foundry.toml sync-skills
 # 5. Run the autonomous Dual-Zone loop + Live Web HUD in ONE single terminal!
 python3 -m darkbox_foundry.cli -c foundry.toml run \
   --serve 8787 \
-  --verify-cmd "python3 -m unittest"
+  --verify-cmd "python3 -m unittest discover -v"
 ```
 
 You can also run capabilities discovery, the standalone HUD, or the Judge Council on demand:
@@ -259,6 +255,18 @@ python3 -m darkbox_foundry.cli -c foundry.toml switch-run <archived_run_name>
 All three workflows (**`+ New Project`**, **`Switch Project`**, and **`Send & Run`**) are also available 1-click inside the responsive Desktop & Mobile Live Web HUD.
 
 ---
+
+## Browser verification
+
+Use a disposable demo on a trusted network. The dashboard has no login. The optional browser test needs Playwright and Chromium on the test client. Set `DEMO_URL` to the server’s reachable LAN URL and run the command below from that client. For a local check, use `http://127.0.0.1:8080/`.
+
+```bash
+python3 scripts/check_demo.py "$DEMO_URL" "$HOME/foundry-browser-proof"
+```
+
+Chromium opens a file, expands the board, pauses and resumes the demo, creates a project, types an instruction, clicks **Send & Run**, checks the resulting board text and restores **Pulse Monitor**. It leaves the test projects in the disposable archive. The output directory contains traces, HTTP bodies and screenshots for both screen sizes. Keep it private because it includes live URLs and paths.
+
+See [the orchestrator](darkbox_foundry/sandbox.py), [the judge](darkbox_foundry/judge.py) and [the command builder](darkbox_foundry/adapters.py). Each saved verdict includes verification status, exit code and up to 16,384 characters from each output stream. Review these logs before sharing them. An omitted command earns no verification points. A clean scan alone cannot pass a run without judges. A fast review by one member of a larger Council is provisional.
 
 ## Verification & Zero-Leak Hygiene
 

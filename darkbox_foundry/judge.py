@@ -1,6 +1,6 @@
-"""Zone 2 — Clean Judge & Release Enclave (Hybrid 2-Layer Verification).
+"""Zone 2 — Host verification and Council review.
 
-Runs OUTSIDE the Zone 1 Build Sandbox with read-only inspection:
+Runs on the host. CLI review modes request read-only inspection where supported.
   - Layer 1 (Deterministic, 0 tokens):
       * Secret & private-key leak scanner (blocks PEM keys, GitHub tokens, API keys)
       * Optional custom verification command (`verify_cmd`) returning exit code 0
@@ -84,6 +84,13 @@ def scan_secret_hygiene(
     return {"clean": len(hits) == 0, "hits": hits}
 
 
+def _safe_output(text: str) -> str:
+    """Filter known secrets and private addresses before publishing verification logs."""
+    for _, pattern in SECRET_PATTERNS + PRIVATE_IP_PATTERNS:
+        text = pattern.sub("[redacted]", text)
+    return text
+
+
 def run_layer1_checks(
     workspace_dir: pathlib.Path,
     verify_cmd: Optional[Sequence[str]] = None,
@@ -94,8 +101,9 @@ def run_layer1_checks(
     """Run deterministic 0-token checks: secret/LAN-IP hygiene + optional verification command."""
     hygiene = scan_secret_hygiene(workspace_dir, check_private_ips=check_private_ips)
     score = 50 if hygiene["clean"] else 0
-    verify_ok = True
+    verify_ok = None
     verify_tail = "not configured"
+    evidence = {"status": "not_configured", "exit_code": None, "stdout": "", "stderr": ""}
 
     if verify_cmd:
         try:
@@ -103,23 +111,30 @@ def run_layer1_checks(
                 list(verify_cmd),
                 cwd=str(workspace_dir),
                 capture_output=True,
-                text=True,
+                text=True, errors="replace",
                 timeout=timeout_sec,
             )
-            verify_ok = (proc.returncode == 0)
-            verify_tail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-400:]
-        except subprocess.TimeoutExpired as exc:
+            empty_suite = bool(re.search(r"^Ran 0 tests? in ", proc.stderr, re.MULTILINE))
+            verify_ok = proc.returncode == 0 and not empty_suite
+            status = "no_tests" if empty_suite else "passed" if verify_ok else "failed"
+            evidence.update(status=status, exit_code=proc.returncode,
+                            stdout=_safe_output(proc.stdout)[-16384:], stderr=_safe_output(proc.stderr)[-16384:])
+            verify_tail = (evidence["stdout"] + "\n" + evidence["stderr"]).strip()[-400:]
+        except subprocess.TimeoutExpired:
             verify_ok = False
-            verify_tail = f"timeout>{timeout_sec}s: {exc}"
+            verify_tail = f"timeout>{timeout_sec}s"
+            evidence.update(status="timeout", stderr=verify_tail)
         except OSError as exc:
             verify_ok = False
-            verify_tail = f"exec_error: {exc}"
+            verify_tail = _safe_output(f"exec_error: {exc}")
+            evidence.update(status="exec_error", stderr=verify_tail)
     if verify_ok:
         score += 50
 
     return {
         "ok": True,
-        "pass": bool(hygiene["clean"] and verify_ok),
+        "pass": bool(hygiene["clean"] and verify_ok is not False),
+        "verification": evidence,
         "score": score,
         "checks": {
             "secret_hygiene_clean": hygiene["clean"],
@@ -148,9 +163,9 @@ def parse_judge_json(raw: str) -> Dict[str, Any]:
                         sub = parse_judge_json(inner)
                         if "UNPARSEABLE_JUDGE_JSON" not in sub.get("blockers", []):
                             return sub
-            if isinstance(obj, dict) and ("score" in obj or "pass" in obj):
+            if isinstance(obj, dict) and type(obj.get("pass")) is bool and type(obj.get("score")) in (int, float):
                 return {
-                    "pass": bool(obj.get("pass", False)),
+                    "pass": obj["pass"],
                     "score": max(0, min(100, int(obj.get("score", 0)))),
                     "blockers": [str(x) for x in (obj.get("blockers") or [])],
                     "strengths": [str(x) for x in (obj.get("strengths") or [])],
@@ -190,6 +205,8 @@ def run_hybrid_judge(
     mode: str = "council",
     arsenal_dir: Optional[pathlib.Path] = None,
     executor: Callable[..., ExecResult] = run_agent_local,
+    builder_results: Optional[Sequence[Dict[str, Any]]] = None,
+    demo: bool = False,
 ) -> Dict[str, Any]:
     """Run Layer 1 deterministic checks followed by Layer 2 independent AI Judges."""
     t0 = time.time()
@@ -201,6 +218,8 @@ def run_hybrid_judge(
         rboard.write_text("# Zone 2 — Judge & Release Enclave Board\n\n", encoding="utf-8")
 
     def persist(result: Dict[str, Any]) -> None:
+        if demo:
+            result["demo"] = True
         # Fast and Council checks may finish within one second. Publish only complete JSON.
         stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         dest = verdicts_dir / f"verdict_{stamp}_{mode}.json"
@@ -209,13 +228,21 @@ def run_hybrid_judge(
         pending.replace(dest)
 
     l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd)
+    if builder_results is not None:
+        l1["builders"] = sorted(builder_results, key=lambda r: r["agent"])
+        successful = {r["agent"] for r in builder_results if r["ok"] and r["rc"] == 0}
+        peers_ok = len(successful) >= (1 if len(builder_results) == 1 else 2)
+        l1["checks"]["builders_ready"] = peers_ok
+        if not peers_ok:
+            l1["pass"] = False
+            l1["score"] = 0
     if not l1["pass"] or not judges:
         skipped = {
             "ok": True,
             "mode": mode,
             "layer1": l1,
             "layer2": {"skipped": True, "reason": "layer1_failed" if not l1["pass"] else "no_judges_configured"},
-            "final_pass": bool(l1["pass"] and not judges),
+            "final_pass": bool(l1["pass"] and not judges and l1["checks"]["verify_cmd_pass"]),
             "final_score": float(l1["score"]),
             "elapsed_sec": round(time.time() - t0, 2),
         }
@@ -231,19 +258,38 @@ def run_hybrid_judge(
     if (workspace_dir / "CAPABILITY_MAP.md").is_file():
         cap_map_excerpt = (workspace_dir / "CAPABILITY_MAP.md").read_text(encoding="utf-8", errors="ignore")[:3000]
     shots = _collect_screenshots(workspace_dir, limit=2)
+    ws_files: List[str] = []
+    if workspace_dir.is_dir():
+        ws_files = sorted(
+            p.relative_to(workspace_dir).as_posix()
+            for p in workspace_dir.rglob("*")
+            if p.is_file()
+            and not any(part in SKIP_DIRS or part.startswith(".") for part in p.relative_to(workspace_dir).parts)
+        )
 
     schema_hint = (
         'Return ONLY one valid JSON object: '
         '{"pass": true/false, "score": 0-100, "blockers": ["..."], "strengths": ["..."], "summary": "concise verdict"}'
     )
 
+    # Keep the detailed streams in the verdict. Send only the bounded tail to reviewers.
+    summary = {k: v for k, v in l1.items() if k != "verification"}
+    summary["verification"] = {k: l1["verification"][k] for k in ("status", "exit_code")}
+
     def _run_one(spec: AgentSpec) -> Dict[str, Any]:
         focus = spec.focus or "adversarial code, security, and product quality audit"
         cap_section = f"CAPABILITY MAP EXCERPT:\n{cap_map_excerpt}\n\n" if cap_map_excerpt else ""
+        files_section = (
+            f"WORKSPACE FILES ({len(ws_files)}): {', '.join(ws_files[:40])}\n\n"
+            if ws_files
+            else ""
+        )
         prompt = (
             f"You are an INDEPENDENT ZONE-2 JUDGE (`{spec.id}`, focus: `{focus}`).\n"
-            f"Inspect the workspace read-only (`{workspace_dir}`). Do not inflate scores; flag real blockers.\n\n"
-            f"LAYER 1 RESULT: {json.dumps(l1, ensure_ascii=False)}\n\n"
+            f"Inspect the workspace read-only (`{workspace_dir}`). Read files directly using read-only file-reading tools; "
+            f"do NOT run shell commands or modify any workspace files. Do not inflate scores; flag real blockers.\n\n"
+            f"LAYER 1 RESULT: {json.dumps(summary, ensure_ascii=False)}\n\n"
+            f"{files_section}"
             f"{cap_section}"
             f"RECENT BOARD.MD:\n{board_tail}\n\n{schema_hint}"
         )
@@ -280,7 +326,9 @@ def run_hybrid_judge(
     ]
 
     final_score = round(0.30 * float(l1["score"]) + 0.70 * avg_ai, 1)
-    final_pass = bool(l1["pass"] and sum(passes) >= quorum and avg_ai >= pass_threshold)
+    # A fast review is advisory when the loop has a larger Council available.
+    provisional = builder_results is not None and len(selected) < len(judges)
+    final_pass = bool(not provisional and l1["pass"] and sum(passes) >= quorum and avg_ai >= pass_threshold)
 
     out = {
         "ok": True,
@@ -288,6 +336,7 @@ def run_hybrid_judge(
         "mode": mode,
         "layer1": l1,
         "layer2": {
+            "provisional": provisional,
             "judges_ok": len(valid),
             "judges_total": len(selected),
             "pass_votes": sum(passes),

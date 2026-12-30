@@ -65,6 +65,69 @@ def detect_rate_limit(stdout: str, stderr: str) -> bool:
     return any(m in low for m in RATE_LIMIT_MARKERS)
 
 
+def normalize_docker_network(docker_network: Optional[str]) -> str:
+    """Default is `none` (no egress). An empty value does not fall open to bridge."""
+    raw = "" if docker_network is None else str(docker_network).strip().lower()
+    return raw or "none"
+
+
+def oauth_mount_mode(docker_network: Optional[str], allow_oauth_egress: bool) -> str:
+    """`ro` mounts the profile read-only. `denied` leaves it off the container.
+
+    Network `none` has no egress path, so a read-only profile cannot phone the token home.
+    Any other network mounts the profile only when `allow_oauth_egress` is explicit.
+    """
+    if normalize_docker_network(docker_network) == "none" or allow_oauth_egress:
+        return "ro"
+    return "denied"
+
+
+def describe_isolation(
+    *,
+    backend: str,
+    docker_network: Optional[str] = None,
+    allow_oauth_egress: bool = False,
+    read_only: bool = False,
+) -> Dict[str, Any]:
+    """Honest boundary for the HUD and doctor. Local mode shares the host."""
+    kind = (backend or "local").strip().lower()
+    if kind == "demo":
+        return {
+            "backend": "demo",
+            "network": "none",
+            "oauth_mount": "absent",
+            "filesystem": "disposable-temp",
+            "note": "Demo never starts a vendor CLI and does not read host credentials.",
+        }
+    if kind != "docker":
+        return {
+            "backend": "local",
+            "network": "host-shared",
+            "oauth_mount": "host-profile",
+            "filesystem": "host-shared",
+            "note": "Local backend shares the host filesystem and host network. It is not a container boundary.",
+        }
+    network = normalize_docker_network(docker_network)
+    mount = oauth_mount_mode(network, allow_oauth_egress)
+    if network == "none":
+        note = "Docker network is none. The OAuth profile is mounted read-only and has no egress path."
+    elif mount == "denied":
+        note = "Docker network is open and allow_oauth_egress is false, so the OAuth profile is not mounted."
+    else:
+        note = (
+            "allow_oauth_egress is true: /profile is mounted read-only while the container has a network. "
+            "A prompt can still read the token and send it out."
+        )
+    return {
+        "backend": "docker",
+        "network": network,
+        "oauth_mount": mount,
+        "filesystem": "container",
+        "workspace_mount": "ro" if read_only else "rw",
+        "note": note,
+    }
+
+
 def build_command_and_env(
     spec: AgentSpec,
     prompt: str,
@@ -76,21 +139,30 @@ def build_command_and_env(
     base_env: Optional[Dict[str, str]] = None,
     backend: str = "local",
     docker_image: str = "darkbox-foundry-sandbox:latest",
-    docker_network: str = "bridge",
+    docker_network: str = "none",
+    allow_oauth_egress: bool = False,
     env_config: Optional[Union[EnvironmentConfig, Dict[str, Any]]] = None,
     config_dir: Optional[pathlib.Path] = None,
 ) -> tuple[List[str], Dict[str, str]]:
     """Return `(argv, env)` tailored to the chosen vendor CLI without shell quoting.
 
     When `backend == "docker"` and `read_only == False` (Zone 1 build turn), wraps
-    execution in an unprivileged container (`--cap-drop=ALL`, `--security-opt=no-new-privileges`)
-    mounting ONLY workspace, persistent arsenal, the agent's isolated OAuth profile,
-    and explicitly declared `[environment]` overrides (GPU, extra mounts/ports/hosts/env).
-    Never mounts host `~/.ssh`, `~/.aws`, or production tokens implicitly.
+    execution in an unprivileged container (`--cap-drop=ALL`, `--security-opt=no-new-privileges`).
+    Default `--network none`. The OAuth profile is mounted read-only only when that network
+    has no egress, or when `allow_oauth_egress=True` is set on an open network.
+    Refuses to mount host `$HOME` directly so `~/.ssh`, `~/.aws`, and `~/.gnupg` stay off-limits.
+    Zone 2 (`read_only=True`) stays on the host and is not wrapped in this container.
     """
     adapter = spec.adapter.strip().lower()
     prof = pathlib.Path(spec.profile_dir).expanduser().resolve()
     use_docker = (backend.strip().lower() == "docker" and not read_only)
+    home_res = pathlib.Path.home().resolve()
+    if use_docker and (prof == home_res or home_res.is_relative_to(prof)):
+        raise ValueError(
+            "Refusing to mount host $HOME (or a parent directory containing $HOME) directly into Docker Zone 1 `/profile` "
+            "(would expose ~/.ssh, ~/.aws, and ~/.gnupg). Use an isolated profile_dir "
+            "via `foundry doctor --seed-profiles`."
+        )
     eff_cwd = pathlib.Path("/workspace") if use_docker else cwd
     eff_prof = pathlib.Path("/profile") if use_docker else prof
     eff_env_cfg = parse_environment_config(env_config)
@@ -111,16 +183,22 @@ def build_command_and_env(
     def _wrap(cmd_inner: List[str]) -> tuple[List[str], Dict[str, str]]:
         if not use_docker:
             return cmd_inner, env
+        network = normalize_docker_network(docker_network)
+        mount_oauth = oauth_mount_mode(network, allow_oauth_egress) == "ro"
         dcmd = [
             "docker", "run", "--rm", "--init",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
-            "--network", docker_network or "bridge",
+            "--network", network,
             "-w", "/workspace",
             "-v", f"{cwd.resolve()}:/workspace",
-            "-v", f"{prof}:/profile",
-            "-e", "HOME=/profile",
         ]
+        if mount_oauth:
+            dcmd.extend(["-v", f"{prof}:/profile:ro", "-e", "HOME=/profile"])
+            if allow_oauth_egress and network != "none":
+                dcmd.extend(["-e", "FOUNDRY_OAUTH_EGRESS=opt-in"])
+        else:
+            dcmd.extend(["-e", "HOME=/tmp/foundry-no-oauth", "-e", "FOUNDRY_OAUTH_MOUNT=denied"])
         # Bind mounts retain Linux ownership. Never forward a root UID or group.
         if sys.platform == "linux" and os.geteuid() and os.getegid():
             dcmd.extend(["--user", f"{os.geteuid()}:{os.getegid()}"])
@@ -135,9 +213,9 @@ def build_command_and_env(
         for k, v in sorted(eff_env_cfg.extra_env.items()):
             if k != "HOME":
                 dcmd.extend(["-e", f"{k}={v}"])
-        if adapter == "codex":
+        if mount_oauth and adapter == "codex":
             dcmd.extend(["-e", "CODEX_HOME=/profile"])
-        if adapter == "agy":
+        if mount_oauth and adapter == "agy":
             dcmd.extend([
                 "-e", "XDG_CONFIG_HOME=/profile/.config",
                 "-e", "XDG_DATA_HOME=/profile/.local/share",
@@ -153,7 +231,22 @@ def build_command_and_env(
         if cmd_inner and cmd_inner[-1] == "-":
             dcmd.append("-i")
         dcmd.append(docker_image)
-        dcmd.extend(cmd_inner)
+        if mount_oauth and allow_oauth_egress and network != "none" and adapter != "custom":
+            # Keep host /profile strictly read-only while giving real vendor CLIs a writable
+            # container-ephemeral HOME (/tmp/foundry-home) for session logs & caches.
+            ephemeral_boot = (
+                'mkdir -p /tmp/foundry-home && cp -a /profile/. /tmp/foundry-home/ 2>/dev/null || true; '
+                'export HOME=/tmp/foundry-home; '
+                'if [ -n "${CODEX_HOME:-}" ]; then export CODEX_HOME=/tmp/foundry-home; fi; '
+                'if [ -n "${XDG_CONFIG_HOME:-}" ]; then '
+                'export XDG_CONFIG_HOME=/tmp/foundry-home/.config '
+                'XDG_DATA_HOME=/tmp/foundry-home/.local/share '
+                'XDG_CACHE_HOME=/tmp/foundry-home/.cache; fi; '
+                'exec "$@"'
+            )
+            dcmd.extend(["sh", "-c", ephemeral_boot, "--", *cmd_inner])
+        else:
+            dcmd.extend(cmd_inner)
         return dcmd, dict(base_env if base_env is not None else os.environ)
 
     if adapter == "codex":
@@ -181,7 +274,7 @@ def build_command_and_env(
         if spec.reasoning_effort:
             cmd.extend(["--reasoning-effort", spec.reasoning_effort])
         if read_only:
-            cmd.extend(["--permission-mode", "plan", "--always-approve"])
+            cmd.extend(["--permission-mode", "plan"])
         else:
             cmd.extend(["--permission-mode", "bypassPermissions", "--always-approve"])
         cmd.extend(["-p", prompt])
@@ -246,7 +339,8 @@ def run_agent_local(
     timeout_sec: int = 900,
     backend: str = "local",
     docker_image: str = "darkbox-foundry-sandbox:latest",
-    docker_network: str = "bridge",
+    docker_network: str = "none",
+    allow_oauth_egress: bool = False,
     env_config: Optional[Union[EnvironmentConfig, Dict[str, Any]]] = None,
     config_dir: Optional[pathlib.Path] = None,
 ) -> ExecResult:
@@ -261,6 +355,7 @@ def run_agent_local(
         backend=backend,
         docker_image=docker_image,
         docker_network=docker_network,
+        allow_oauth_egress=allow_oauth_egress,
         env_config=env_config,
         config_dir=config_dir,
     )

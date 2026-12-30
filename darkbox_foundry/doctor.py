@@ -41,7 +41,7 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
         "focus": "code_and_vision",
         "auth_hint": ".codex/auth.json",
         "profile_auth_paths": ("auth.json", "credentials.json", ".codex/auth.json"),
-        "home_auth_paths": (".codex/auth.json", ".codex/credentials.json", ".codex/config.toml", "auth.json"),
+        "home_auth_paths": (".codex/auth.json", ".codex/credentials.json", "auth.json"),
         "login_cmd": "codex login",
         "install_hint": "npm install -g @openai/codex",
     },
@@ -56,16 +56,13 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
             ".claude/credentials.json",
             ".claude/oauth_tokens.json",
             ".claude.json",
-            ".claude/settings.json",
         ),
         "home_auth_paths": (
             ".claude/.credentials.json",
             ".claude/credentials.json",
             ".claude/oauth_tokens.json",
             ".claude.json",
-            ".claude/settings.json",
             ".config/claude/credentials.json",
-            ".claude",
         ),
         "login_cmd": "claude login",
         "install_hint": "npm install -g @anthropic-ai/claude-code",
@@ -78,18 +75,12 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
         "auth_hint": ".grok/auth.json",
         "profile_auth_paths": (
             ".grok/auth.json",
-            ".grok/user-settings.json",
             ".grok/credentials.json",
-            ".grok/settings.json",
-            ".grok",
         ),
         "home_auth_paths": (
             ".grok/auth.json",
-            ".grok/user-settings.json",
             ".grok/credentials.json",
-            ".grok/settings.json",
             ".config/grok/auth.json",
-            ".grok",
         ),
         "login_cmd": "grok login",
         "install_hint": "Install Grok CLI from xAI CLI distribution",
@@ -99,18 +90,22 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
         "binary": "agy",
         "default_model": "gemini-4-neon-xhigh",
         "focus": "product_and_comms",
-        "auth_hint": ".gemini/antigravity-cli",
+        "auth_hint": ".gemini/antigravity-cli/antigravity-oauth-token-unified",
         "profile_auth_paths": (
-            ".gemini/antigravity-cli",
+            ".gemini/antigravity-cli/antigravity-oauth-token-unified",
+            ".gemini/antigravity-cli/auth.json",
+            ".gemini/antigravity-cli/session.json",
+            ".gemini/antigravity-cli/oauth_creds.json",
             ".gemini/oauth_creds.json",
             ".gemini/google_accounts.json",
-            ".gemini/config",
         ),
         "home_auth_paths": (
-            ".gemini/antigravity-cli",
+            ".gemini/antigravity-cli/antigravity-oauth-token-unified",
+            ".gemini/antigravity-cli/auth.json",
+            ".gemini/antigravity-cli/session.json",
+            ".gemini/antigravity-cli/oauth_creds.json",
             ".gemini/oauth_creds.json",
             ".gemini/google_accounts.json",
-            ".gemini/config",
         ),
         "login_cmd": "agy login",
         "install_hint": "Install Google Antigravity CLI (`agy`)",
@@ -124,14 +119,10 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
         "profile_auth_paths": (
             ".local/share/opencode/auth.json",
             ".config/opencode/auth.json",
-            ".config/opencode/opencode.json",
-            ".config/opencode",
         ),
         "home_auth_paths": (
             ".local/share/opencode/auth.json",
             ".config/opencode/auth.json",
-            ".config/opencode/opencode.json",
-            ".config/opencode",
         ),
         "login_cmd": "opencode auth login",
         "install_hint": "npm install -g opencode-ai",
@@ -150,13 +141,9 @@ def _probe_version(binary_path: str) -> str:
 
 def _path_indicates_auth(path: pathlib.Path) -> bool:
     try:
-        if path.is_file():
-            return True
-        if path.is_dir():
-            return any(path.iterdir())
+        return path.is_file() and path.stat().st_size > 0
     except OSError:
         return False
-    return False
 
 
 def _find_first_auth(base: pathlib.Path, rel_paths: Sequence[str]) -> Optional[pathlib.Path]:
@@ -182,7 +169,7 @@ def _detect_vendor_auth(
     home_hit: Optional[pathlib.Path] = None
     if adapter == "codex" and env.get("CODEX_HOME"):
         codex_home = pathlib.Path(env["CODEX_HOME"]).expanduser()
-        home_hit = _find_first_auth(codex_home, ("auth.json", "credentials.json", "config.toml"))
+        home_hit = _find_first_auth(codex_home, ("auth.json", "credentials.json"))
     if home_hit is None:
         home_hit = _find_first_auth(home_dir, item["home_auth_paths"])
 
@@ -204,7 +191,7 @@ def _detect_vendor_auth(
         auth_source = "home"
         auth_path = str(home_hit)
         if adapter == "codex" and home_hit.parent.resolve() != home_dir.resolve():
-            # `~/.codex` contains only Codex auth/config — safe for BOTH local and Docker mounts
+            # The local CLI can reuse its own home. Docker gets a dedicated mount.
             recommended_profile_dir = str(home_hit.parent)
         else:
             # Reuse host `$HOME` directly in local mode so existing OAuth sessions work immediately
@@ -283,7 +270,7 @@ def seed_profiles_from_home(
     """Copy ONLY vendor OAuth config/auth files from `$HOME` into isolated profiles.
 
     Strictly never copies `~/.ssh`, `~/.aws`, `~/.gnupg`, or `.gitconfig`, keeping
-    Docker Zone 1 container mounts zero-trust while eliminating "Not logged in" errors.
+    Docker Zone 1 profile mounts separated from host credentials while eliminating "Not logged in" errors.
     """
     home = (home_dir or pathlib.Path.home()).expanduser().resolve()
     proot = (profiles_root or (home / ".darkbox-profiles")).expanduser().resolve()
@@ -454,7 +441,6 @@ def run_doctor(
         docker_status = probe_fn(docker_path, docker_image)
 
     installed_count = len(ready_adapters)
-    meets_min_installed = installed_count >= min_cli_slots or detected_auth_slots >= min_cli_slots
     dual_zone_ready = detected_auth_slots >= min_cli_slots
 
     diagnostics: List[Dict[str, str]] = []
@@ -510,7 +496,8 @@ def run_doctor(
             "code": "HOME_OAUTH_DETECTED",
             "message": f"Detected existing $HOME OAuth sessions for: {', '.join(home_only_vendors)}.",
             "action": (
-                "Local backend reuses these sessions automatically; for zero-trust Docker isolation, "
+                "Local backend reuses these sessions automatically (shares host filesystem & network); "
+                "for isolated Docker Zone 1 profile mounts, "
                 f"run `{cli_cmd} doctor --seed-profiles` to copy only vendor OAuth dirs into ~/.darkbox-profiles/ (never ~/.ssh or ~/.aws)."
             ),
         })
@@ -551,7 +538,7 @@ def run_doctor(
                 "level": "ok",
                 "code": "DOCKER_SANDBOX_READY",
                 "message": f"Zone 1 Docker sandbox image `{docker_image}` is built and ready ({docker_status['docker_image_id']}).",
-                "action": "Ready for hardened `--backend docker` runs.",
+                "action": "Default docker_network is none (no egress, /profile mounted read-only). Set docker_network=\"bridge\" and allow_oauth_egress=true only when a vendor CLI must call its API. That remounts /profile read-only and opens token egress.",
             })
 
     return {
@@ -571,7 +558,7 @@ def run_doctor(
         "installed_vendors": ready_adapters,
         "authenticated_vendors": authenticated_adapters,
         "detected_slots": detected_auth_slots,
-        "meets_min_slots": meets_min_installed,
+        "meets_min_slots": dual_zone_ready,
         "dual_zone_ready": dual_zone_ready,
         "demo_ready": True,
         "demo_command": f"{cli_cmd} demo --host 127.0.0.1 --port 8080",
@@ -591,8 +578,6 @@ def _select_profile_for_backend(vendor: Mapping[str, Any], backend: str) -> Tupl
     if auth_src == "profile":
         return iso_prof, ""
     if auth_src == "home":
-        if ad == "codex" and rec_prof != pathlib.Path.home().as_posix():
-            return rec_prof, "# reuses existing ~/.codex OAuth session safely"
         if backend == "local":
             return rec_prof, "# reuses existing $HOME OAuth session (zero 'Not logged in' friction)"
         return iso_prof, "# run `foundry doctor --seed-profiles` once to copy $HOME OAuth into this isolated Docker profile"
@@ -659,7 +644,7 @@ def generate_auto_config(
         else (
             f"# NOTE: Single vendor installed; generated 2x `{installed[0]['adapter']}` slots to uphold the >= {min_cli_slots} CLI slots architecture."
             if len(installed) < min_cli_slots
-            else f"# Detected {len(installed)} vendor CLI(s): {', '.join(str(v['adapter']) for v in installed)} (>= {min_cli_slots} slots satisfied)."
+            else f"# Detected {len(installed)} vendor CLI(s): {', '.join(str(v['adapter']) for v in installed)} (verify >= {min_cli_slots} signed-in slots before running)."
         )
     )
 
@@ -670,7 +655,8 @@ def generate_auto_config(
         f'name = "{project_name}"',
         f'backend = "{eff_backend}"  # "docker" for hardened Zone 1 container isolation, or "local"',
         f'docker_image = "{docker_image}"',
-        'docker_network = "bridge"  # use "none" for strict air-gapped offline builds',
+        'docker_network = "none"  # default: no egress. Set "bridge" only together with allow_oauth_egress = true',
+        "allow_oauth_egress = false  # true mounts /profile read-only while the container network is open",
         'workspace_dir = "./workspace"',
         'runs_archive_dir = "./darkbox-runs"',
         'arsenal_dir = "./evo-arsenal"',
@@ -710,7 +696,7 @@ def generate_auto_config(
             lines.append('reasoning_effort = "high"')
         lines.append("")
 
-    lines.append("# Zone 2: Independent Read-Only Hybrid Judges")
+    lines.append("# Zone 2: Host judges request read-only or plan mode where available")
     for judge_id, v, pdir, note in judge_entries:
         ad = str(v["adapter"])
         lines.extend([

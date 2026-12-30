@@ -143,7 +143,8 @@ class TestDarkBoxFoundry(unittest.TestCase):
                 out = json.dumps({"pass": passed, "score": score, "blockers": [] if passed else ["minor note"], "strengths": ["clean"], "summary": "verified"})
                 return ExecResult(ok=True, rc=0, stdout=out, stderr="", elapsed_sec=0.1, rate_limited=False, cmd=[])
 
-            ok_res = run_hybrid_judge(ws, ops, judges, pass_threshold=85, mode="council", executor=fake_exec)
+            ok_res = run_hybrid_judge(ws, ops, judges, pass_threshold=85, mode="council", executor=fake_exec,
+                                      verify_cmd=[sys.executable, "-c", "assert open('BOARD.md').read().startswith('# Board')"])
             self.assertTrue(ok_res["final_pass"])
             self.assertEqual(ok_res["layer2"]["pass_votes"], 2)
             self.assertGreaterEqual(ok_res["final_score"], 90.0)

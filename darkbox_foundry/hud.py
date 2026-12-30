@@ -89,7 +89,9 @@ code{font: .92em var(--mono);color:#d4c7ff;background:#26243a;padding:1px 4px;bo
 .tool p{font-size:13px;color:var(--muted)}
 .chips{display:flex;gap:7px;flex-wrap:wrap}
 .chip{border-radius:6px;border:1px solid #343947;background:var(--sink);font:13px/1.5 var(--mono);padding:4px 8px;color:#d4d8e7;max-width:100%;min-height:0}
-#chainBox:not(:empty),#arsenalDetail{margin-top:14px}
+#capLegend{margin-bottom:10px}
+#chainStat{margin:14px 0 8px;border-top:1px solid var(--line);padding-top:10px}
+#arsenalDetail:not(:empty){margin-top:14px}
 #rosterBox{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 #rosterBox p{margin-top:5px}
 #galleryBox img{width:120px;max-width:100%;height:76px;object-fit:cover;border-radius:6px;margin-bottom:10px}
@@ -190,7 +192,7 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
    <div class="pad" id="councilBox"></div>
   </section>
   <section id="capabilities"><div class="head spread"><h2><i data-icon="box"></i>Capabilities &amp; Tools</h2><span class="sub" id="toolStat"></span></div>
-   <div class="pad"><div id="toolsBox"></div><div id="chainBox" class="chips"></div></div>
+   <div class="pad"><p class="sub" id="capLegend">Declared [[tools]], host PATH toolchains, and $EVO_ARSENAL bin/ are three separate counts. Online means that tool's check passed.</p><div id="toolsBox"></div><p id="chainStat" class="sub"></p><div id="chainBox" class="chips"></div></div>
   </section>
   <section><div class="head spread"><h2><i data-icon="team"></i>Team &amp; Arsenal</h2><span class="sub" id="arsenalStat"></span></div>
    <div class="pad"><div id="rosterBox"></div><div class="sub" id="arsenalDetail"></div></div>
@@ -277,26 +279,32 @@ function board(md){
 }
 function council(v){
   const l=v.layer2||{}, passed=v.final_pass;
-  $('quickScore').textContent=v.layer1?(passed?'Pass ':'Fail ')+v.final_score:'Pending';
-  $('quickScore').className=v.layer1?(passed?'good':'bad'):'';
-  $('councilPill').className=passed?'good':'bad';
-  $('councilPill').textContent=v.layer1?(passed?'PASS':'FAIL'):'';
+  const state=l.provisional?'Review':passed?'Pass':'Fail';
+  const tone=l.provisional?'warn':passed?'good':'bad';
+  $('quickScore').textContent=v.layer1?state+' '+v.final_score:'Pending';
+  $('quickScore').className=v.layer1?tone:'';
+  $('councilPill').className=tone;
+  $('councilPill').textContent=v.layer1?state.toUpperCase():'';
   if(!v.layer1){
     $('councilBox').textContent='No review yet. Run a round to see the verdict.';
     return;
   }
   const score=Math.min(100,Math.max(0,Number(v.final_score)||0));
   const label=l.skipped?'Review skipped':`${Number(l.pass_votes)||0} of ${Number(l.judges_total)||0} approved`;
+  const check=v.layer1.verification;
+  const evidence=check?.status==='no_tests'?'No tests discovered':check?.status==='not_configured'?'No verification command':
+    check?.exit_code!=null?'Verification exit '+check.exit_code:check?.status;
+  const detail=l.provisional?'Council pending':l.reason||v.mode;
   $('councilBox').innerHTML=`
     <div class="summary">
-      <div class="score ${passed?'good':'bad'}">
+      <div class="score ${tone}">
         <svg viewBox="0 0 100 100" fill="none" stroke-width="7" aria-label="Score out of 100">
           <circle cx="50" cy="50" r="44" stroke="#303544"/>
           <circle cx="50" cy="50" r="44" stroke="currentColor" stroke-linecap="round" pathLength="100" stroke-dasharray="${score} 100" transform="rotate(-90 50 50)"/>
         </svg><strong>${score}</strong>
       </div>
       <div><div class="vote">${label}</div><div class="sub">Layer 1 · ${esc(v.layer1.score)}/100 &nbsp; Council · ${esc(l.avg_score??'—')}/100</div>
-      <small>${v.demo?'Sample verdict':esc(l.reason||v.mode)}</small></div>
+      <small>${v.demo?'Sample verdict':esc([detail,evidence].filter(Boolean).join(' · '))}</small></div>
     </div>`+
     (l.judges||[]).map(j=>{
       const r=j.verdict||{}, ok=j.ok!==false&&r.pass;
@@ -331,19 +339,21 @@ function render(d){
   const strip=$('capStrip');
   if(strip){
     const chips=tools.slice(0,2).map(t=>`<span class="chip">${esc(t.name)} · ${esc(t.status)}</span>`);
-    strip.innerHTML='<b>Capabilities</b>'+(chips.join('')||'<span class="chip">none declared</span>');
+    strip.innerHTML='<b>Declared tools</b>'+(chips.join('')||'<span class="chip">none declared</span>');
   }
-  $('quickTools').textContent=caps.tools_online+'/'+tools.length+' online';
+  const count=tools.length ? `${caps.tools_online}/${tools.length} online` : 'None';
+  $('quickTools').textContent=tools.length ? caps.tools_online+'/'+tools.length+' declared' : 'None';
   $('quickTools').className=caps.tools_online===tools.length?'good':'warn';
-  $('toolStat').textContent=`${chains.length} toolchains`;
+  $('toolStat').textContent='Declared tools · '+count;
+  $('chainStat').textContent=`${chains.length} toolchains found on the host PATH`;
   $('toolsBox').innerHTML=tools.map(t=>
     `<div class="tool"><div><b>${esc(t.name)}</b><p>${esc(t.description||t.kind)}</p></div>
     <span class="status ${t.status==='online'?'':'warn'}">${esc(t.status)}</span></div>`).join('')||'<small>No custom tools configured.</small>';
-  $('chainBox').innerHTML=chains.map(c=>`<span class="chip" title="${esc(c.version)}">${esc(c.name)}</span>`).join('');
+  $('chainBox').innerHTML=chains.map(c=>`<span class="chip">${esc(c.name)}</span>`).join('');
   $('rosterBox').innerHTML=['builders','judges'].map((k,i)=>
     `<div><b>${i?'Judges':'Builders'} (${d[k].length})</b>`+d[k].map(a=>`<p>${esc(a.id)} <small>${esc(a.model||a.adapter)}</small></p>`).join('')+'</div>').join('');
   const a=d.arsenal;
-  $('arsenalStat').textContent=`${a.bin.length} binaries · ${a.lib.length} libraries · ${a.skills.length} skills`;
+  $('arsenalStat').textContent=`$EVO_ARSENAL · bin/ ${a.bin.length} · lib/ ${a.lib.length} · skills/ ${a.skills.length}`;
   $('arsenalDetail').textContent=[...a.bin,...a.lib,...a.skills].join(', ');
   $('fileCount').textContent=d.files.length+' listed';
   if(JSON.stringify(d.files)!==JSON.stringify(latest.files)){
