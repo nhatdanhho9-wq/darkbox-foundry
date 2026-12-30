@@ -472,6 +472,34 @@ def run_layer1_checks(
     }
 
 
+_AUTH_FAILURE_RE = re.compile(
+    r"authentication (?:required|failed|timed out)|please visit the url to log in|error: authentication",
+    re.IGNORECASE,
+)
+
+
+def recover_judge_verdict(stdout: str, stderr: str) -> Dict[str, Any]:
+    """Parse a Zone 2 reply from stdout, then stderr. Never return raw CLI text.
+
+    Some vendor CLIs exit 0 and leave the answer on stderr, or print an auth
+    prompt there while stdout stays empty. Those cases must not become a vote.
+    """
+    out = stdout or ""
+    err = stderr or ""
+    if _AUTH_FAILURE_RE.search(err) and not out.strip():
+        return {"pass": False, "score": 0, "blockers": ["JUDGE_AUTH_REQUIRED"], "strengths": [], "summary": "JUDGE_AUTH_REQUIRED"}
+    verdict = parse_judge_json(out)
+    if "UNPARSEABLE_JUDGE_JSON" not in verdict.get("blockers", []):
+        return verdict
+    if err.strip():
+        verdict = parse_judge_json(err)
+        if "UNPARSEABLE_JUDGE_JSON" not in verdict.get("blockers", []):
+            return verdict
+    if not out.strip():
+        return {"pass": False, "score": 0, "blockers": ["JUDGE_EMPTY_OUTPUT"], "strengths": [], "summary": "JUDGE_EMPTY_OUTPUT"}
+    return {"pass": False, "score": 0, "blockers": ["UNPARSEABLE_JUDGE_JSON"], "strengths": [], "summary": "UNPARSEABLE_JUDGE_JSON"}
+
+
 def parse_judge_json(raw: str) -> Dict[str, Any]:
     """Balanced-brace JSON extractor (immune to prose or multiple `{...}` blocks)."""
     txt = (raw or "").strip()
@@ -681,9 +709,16 @@ def run_hybrid_judge(
         if not res.ok or res.rc != 0:
             reason = "JUDGE_RATE_LIMITED" if res.rate_limited else f"JUDGE_EXIT:{res.rc}"
             return unavailable(reason, res.rc, res.elapsed_sec, bool(imgs))
-        verdict = parse_judge_json(res.stdout)
-        if "UNPARSEABLE_JUDGE_JSON" in verdict["blockers"]:
-            return unavailable("UNPARSEABLE_JUDGE_JSON", res.rc, res.elapsed_sec, bool(imgs))
+        verdict = recover_judge_verdict(res.stdout, res.stderr)
+        code = (verdict.get("blockers") or [""])[0]
+        if (
+            code in {"JUDGE_AUTH_REQUIRED", "JUDGE_EMPTY_OUTPUT", "UNPARSEABLE_JUDGE_JSON"}
+            and verdict.get("blockers") == [code]
+            and verdict.get("summary") == code
+            and not verdict.get("pass")
+            and verdict.get("score") == 0
+        ):
+            return unavailable(code, res.rc, res.elapsed_sec, bool(imgs))
         pipeline.agent(spec, "judges", "done", bool(imgs))
         return {
             "judge": spec.id,

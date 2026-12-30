@@ -6,7 +6,7 @@ import tempfile
 import tomllib
 import unittest
 
-from darkbox_foundry.adapters import AgentSpec
+from darkbox_foundry.adapters import AgentSpec, ExecResult
 from darkbox_foundry.doctor import generate_auto_config, run_doctor
 from darkbox_foundry.judge import parse_judge_json, run_hybrid_judge, run_layer1_checks
 from darkbox_foundry.sandbox import run_foundry_loop
@@ -101,6 +101,34 @@ class GateEvidence(unittest.TestCase):
         votes = partial["layer2"]
         self.assertEqual((votes["pass_votes"], votes["judges_ok"], votes["quorum_needed"]), (1, 1, 2))
         self.assertEqual(votes["avg_score"], 94)
+
+    def test_stderr_verdict_counts_and_auth_prompt_does_not_vote(self) -> None:
+        payload = '{"pass": true, "score": 96, "blockers": [], "strengths": ["ok"], "summary": "ship"}'
+        auth = "Authentication required. Please visit the URL to log in:\nhttps://example.invalid/oauth\n"
+
+        def fake_exec(spec, prompt, cwd, **kwargs):
+            if spec.id == "StderrJson":
+                return ExecResult(True, 0, "", payload, 0.1, False, [])
+            return ExecResult(True, 0, "   ", auth, 0.1, False, [])
+
+        judges = [
+            AgentSpec("StderrJson", "custom", str(self.root / "stderr-json"), binary="x"),
+            AgentSpec("NeedsAuth", "custom", str(self.root / "needs-auth"), binary="x"),
+        ]
+        result = run_hybrid_judge(self.ws, self.ops, judges, verify_cmd=[sys.executable, "-V"], executor=fake_exec)
+        layer = result["layer2"]
+        self.assertEqual((layer["pass_votes"], layer["judges_ok"], layer["judges_total"]), (1, 1, 2))
+        self.assertEqual(layer["avg_score"], 96.0)
+        self.assertIn("[NeedsAuth] JUDGE_AUTH_REQUIRED", layer["blockers"])
+        blob = json.dumps(result)
+        self.assertNotIn("example.invalid", blob)
+        self.assertNotIn("private raw output", blob)
+
+        alone = run_hybrid_judge(
+            self.ws, self.ops, judges[:1], verify_cmd=[sys.executable, "-V"], executor=fake_exec,
+        )
+        self.assertTrue(alone["final_pass"])
+        self.assertEqual(alone["final_score"], 97.2)
 
     def test_string_false_cannot_cast_a_yes_vote(self):
         self.assertFalse(parse_judge_json('{"pass":"false","score":100}')["pass"])
