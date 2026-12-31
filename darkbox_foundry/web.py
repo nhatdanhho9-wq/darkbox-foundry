@@ -36,6 +36,7 @@ from .ssh_backend import SSHConfig
 from .workspace import (
     ensure_arsenal,
     import_project,
+    import_uploaded_project,
     init_workspace,
     inject_board_note,
     list_runs,
@@ -770,8 +771,9 @@ def create_hud_server(
             if mcp.oauth and mcp.oauth.handle_post(self, parsed.path):
                 return
             try:
+                max_body = 60_000_000 if parsed.path == "/api/new-project-upload" else 100_000
                 n = int(self.headers.get("Content-Length") or 0)
-                if not 0 <= n <= 100_000:
+                if not 0 <= n <= max_body:
                     raise ValueError
                 body = json.loads(self.rfile.read(n) or b"{}")
                 if not isinstance(body, dict):
@@ -859,12 +861,17 @@ def create_hud_server(
                 )
                 return
             with worker_lock:
-                if parsed.path in ("/api/new-project", "/api/judge") and _running():
+                if parsed.path in ("/api/new-project", "/api/new-project-upload", "/api/judge", "/api/start") and _running():
                     self._send(409, b'{"ok":false,"error":"Wait for the current run to finish."}', "application/json")
                     return
-                starts_run = body.get("auto_run") and (
-                    parsed.path == "/api/inject"
-                    or (parsed.path == "/api/new-project" and str(body.get("goal") or "").strip())
+                starts_run = (
+                    parsed.path == "/api/start"
+                    or (
+                        body.get("auto_run") and (
+                            parsed.path == "/api/inject"
+                            or (parsed.path in ("/api/new-project", "/api/new-project-upload") and str(body.get("goal") or "").strip())
+                        )
+                    )
                 )
                 if starts_run and not _running():
                     slots = validate_cli_slots(builders_list, judges_list, judge_backend=judge_backend)
@@ -1313,10 +1320,19 @@ def create_hud_server(
                 started = _launch_background_rounds(rounds) if body.get("auto_run") else False
                 self._send(200, json.dumps({"ok": True, "engine_started": started}).encode("utf-8"), "application/json")
                 return
-            if parsed.path == "/api/new-project":
+            if parsed.path == "/api/start":
+                if pause_file.exists():
+                    pause_file.unlink()
+                started = _launch_background_rounds(rounds)
+                self._send(200, json.dumps({"ok": True, "engine_started": started, "rounds": rounds}).encode("utf-8"), "application/json")
+                return
+            if parsed.path in ("/api/new-project", "/api/new-project-upload"):
                 title = str(body.get("title") or "").strip()
                 goal = str(body.get("goal") or "").strip()
                 source = str(body.get("source") or "").strip()
+                zip_b64 = body.get("zip_b64")
+                uploaded_files = body.get("files")
+                is_upload = parsed.path == "/api/new-project-upload" or zip_b64 is not None or uploaded_files is not None
                 raw_vcmd = body.get("verify_cmd")
                 parsed_vcmd: Optional[List[str]] = None
                 if raw_vcmd:
@@ -1341,18 +1357,55 @@ def create_hud_server(
                 if not title:
                     self._send(400, b'{"ok":false,"error":"missing_title"}', "application/json")
                     return
-                if source:
+                if is_upload:
                     if backend == "demo":
                         self._send(400, b'{"ok":false,"error":"Importing projects is disabled in demo mode."}', "application/json")
                         return
-                    if not self._trusted_operator():
-                        self._send(401, b'{"ok":false,"error":"Local access or a valid Bearer token required."}', "application/json")
+                    import base64 as _b64
+                    preview.stop()
+                    try:
+                        if zip_b64 is not None:
+                            zraw = _b64.b64decode(str(zip_b64), validate=True)
+                            res = import_uploaded_project(
+                                workspace_dir, runs_archive_dir, arsenal_dir,
+                                zip_bytes=zraw, archive_label=_infer_current_slug(),
+                                run_title=title, agent_count=len(builders_list),
+                            )
+                        else:
+                            if not isinstance(uploaded_files, list) or not uploaded_files:
+                                raise ValueError("Select at least one file to upload.")
+                            pairs = []
+                            for item in uploaded_files:
+                                if not isinstance(item, dict) or not item.get("path"):
+                                    continue
+                                pairs.append((str(item["path"]), _b64.b64decode(str(item.get("b64") or ""), validate=True)))
+                            res = import_uploaded_project(
+                                workspace_dir, runs_archive_dir, arsenal_dir,
+                                files=pairs, archive_label=_infer_current_slug(),
+                                run_title=title, agent_count=len(builders_list),
+                            )
+                    except (ValueError, TypeError) as exc:
+                        preview.start()
+                        self._send(400, json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False).encode("utf-8"), "application/json")
+                        return
+                    except OSError as exc:
+                        preview.start()
+                        self._send(500, json.dumps({"ok": False, "error": f"Upload import failed ({type(exc).__name__})."}).encode("utf-8"), "application/json")
+                        return
+                elif source:
+                    if backend == "demo":
+                        self._send(400, b'{"ok":false,"error":"Importing projects is disabled in demo mode."}', "application/json")
+                        return
+                    is_https_url = source.lower().startswith("https://")
+                    if not is_https_url and not self._trusted_operator():
+                        self._send(401, b'{"ok":false,"error":"Server folder paths require local access or a valid Bearer token (use Upload Folder/.zip or https:// GitHub URL instead)."}', "application/json")
                         return
                     preview.stop()
                     try:
                         res = import_project(
                             workspace_dir, runs_archive_dir, arsenal_dir, source,
                             archive_label=_infer_current_slug(), run_title=title, agent_count=len(builders_list),
+                            allow_local_paths=self._trusted_operator(),
                         )
                     except ValueError as exc:
                         preview.start()

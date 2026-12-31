@@ -200,11 +200,22 @@ def run_foundry_loop(
                 })
             res = run_with_failover(executor, spec, prompt, workspace_dir,
                                     on_slot=lambda s: pipeline.agent(s, "builders"), **exec_kwargs)
-            pipeline.agent(spec, "builders", "done" if res.ok else "failed")
+            benched = bool(not res.ok and res.rc == 75 and res.rate_limited)
+            pipeline.agent(spec, "builders", "done" if res.ok else ("benched" if benched else "failed"))
             inbox_path = workspace_dir / "inbox" / f"r{rnd:03d}_{spec.id.lower()}.md"
             if res.ok and res.stdout.strip() and not inbox_path.is_file():
                 inbox_path.write_text(res.stdout.strip()[-2400:] + "\n", encoding="utf-8")
-            return {**spec.slots(), "agent": spec.id, "adapter": spec.adapter, "ok": res.ok, "rc": res.rc, "elapsed_sec": res.elapsed_sec, "rate_limited": res.rate_limited}
+            return {
+                **spec.slots(),
+                "agent": spec.id,
+                "adapter": spec.adapter,
+                "ok": res.ok,
+                "rc": res.rc,
+                "elapsed_sec": res.elapsed_sec,
+                "rate_limited": res.rate_limited,
+                "benched": benched,
+                "bench_reason": res.stderr if benched else "",
+            }
 
         turn_results: List[Dict[str, Any]] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(builders))) as ex:

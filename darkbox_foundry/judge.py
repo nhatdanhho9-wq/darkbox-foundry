@@ -850,13 +850,26 @@ def run_hybrid_judge(
         sorted_builders = sorted(builder_results, key=lambda r: r["agent"])
         l1["builders"] = sorted_builders
         successful = {r["agent"] for r in sorted_builders if r.get("ok") and r.get("rc") == 0}
-        failed_agents = [r["agent"] for r in sorted_builders if not (r.get("ok") and r.get("rc") == 0)]
+        benched_agents = [r["agent"] for r in sorted_builders if r.get("benched")]
+        failed_agents = [
+            r["agent"]
+            for r in sorted_builders
+            if not (r.get("ok") and r.get("rc") == 0) and not r.get("benched")
+        ]
         staging_refused = any(r.get("rc") == 42 for r in sorted_builders)
         total_builders = len(sorted_builders)
+        active_builders = max(0, total_builders - len(benched_agents))
         l1["checks"]["builders_ready"] = f"{len(successful)}/{total_builders}"
         l1["checks"]["builders_succeeded"] = len(successful)
         l1["checks"]["builders_total"] = total_builders
+        if benched_agents:
+            l1["checks"]["builders_benched"] = len(benched_agents)
         warnings = list(l1.get("warnings") or [])
+        if benched_agents:
+            warnings.append(
+                f"AUTO_BENCHED_QUOTA: {', '.join(benched_agents)} skipped (0% quota — auto-returns after reset)"
+            )
+            l1["warnings"] = warnings
         if staging_refused:
             l1["checks"]["profile_staging_refused"] = True
             l1["pass"] = False
@@ -864,9 +877,9 @@ def run_hybrid_judge(
         elif len(successful) == 0:
             l1["pass"] = False
             l1["score"] = 0
-        elif len(successful) < total_builders:
+        elif len(successful) < active_builders:
             warn = (
-                f"PARTIAL_BUILDER_PARTICIPATION: {len(successful)}/{total_builders} builders succeeded "
+                f"PARTIAL_BUILDER_PARTICIPATION: {len(successful)}/{active_builders} active builders succeeded "
                 f"(failed: {', '.join(failed_agents)})"
             )
             warnings.append(warn)

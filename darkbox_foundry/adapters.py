@@ -29,7 +29,7 @@ import time
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from .capabilities import EnvironmentConfig, normalize_mount_spec, parse_environment_config
-from .quota import cooldown_seconds
+from .quota import cooldown_seconds, quota_backoff_seconds
 from .ssh_backend import SSHConfig, build_ssh_command, parse_ssh_config
 
 
@@ -65,13 +65,27 @@ class AgentSpec:
 
 
 def run_with_failover(executor, spec, prompt, cwd, *, on_slot=None, **kwargs):
-    """Keep cooldowns on the logical agent across rounds. Never expose profile paths."""
+    """Keep cooldowns on the logical agent across rounds. Never expose profile paths.
+
+    Pre-checks local quota telemetry (5h/7d) before spawning a CLI so exhausted primaries
+    auto-failover to a healthy Backup immediately or auto-bench cleanly until quota resets.
+    """
     elapsed = 0.0
     result = None
+    skipped_reasons: List[str] = []
+    skipped_any = False
     for index, path in enumerate(spec.profile_dirs, 1):
         if spec._cooldowns.get(path, 0) > time.monotonic():
+            skipped_any = True
+            skipped_reasons.append("cooldown")
             continue
-        if result is not None:
+        exhausted, backoff_sec, reason = quota_backoff_seconds(spec.adapter, path)
+        if exhausted:
+            spec._cooldowns[path] = time.monotonic() + backoff_sec
+            skipped_any = True
+            skipped_reasons.append(reason)
+            continue
+        if result is not None or (skipped_any and spec._active != index):
             spec._failovers += 1
         spec._active = index
         if on_slot:
@@ -90,7 +104,8 @@ def run_with_failover(executor, spec, prompt, cwd, *, on_slot=None, **kwargs):
             return dataclasses.replace(result, elapsed_sec=round(elapsed, 2))
         spec._cooldowns[path] = time.monotonic() + cooldown_seconds(f"{result.stderr}\n{result.stdout}")
     spec._active = 0
-    return ExecResult(False, 75, "", "All profile slots cooling down", elapsed, True, [])
+    detail = ", ".join(dict.fromkeys(skipped_reasons)) if skipped_reasons else "rate limited"
+    return ExecResult(False, 75, "", f"Auto-benched ({detail})", round(elapsed, 2), True, [])
 
 
 @dataclasses.dataclass

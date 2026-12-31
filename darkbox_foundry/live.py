@@ -18,8 +18,8 @@ def role_snapshot(spec, *, demo=False, demo_profiles=None, home_dir=None, demo_c
     slots = spec.slots() if spec else {}
     active = slots.get("active_slot", 0)
     email = ""
-    if active:
-        profile = spec.profile_dirs[active - 1]
+    if spec and spec.profile_dirs:
+        profile = spec.profile_dirs[active - 1] if active else spec.profile_dirs[0]
         if demo:
             ad = spec.adapter.strip().lower()
             if demo_connected is None or ad in demo_connected:

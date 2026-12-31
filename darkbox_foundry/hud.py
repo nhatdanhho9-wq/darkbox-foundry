@@ -147,6 +147,22 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .acc-warn{font-size:12px;color:var(--gold)}
 .acc-slots{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .slot-pill{display:inline-flex;align-items:center;gap:6px;border-radius:6px;border:1px solid #393a3c;background:#1b1c1e;font:12px/1.4 var(--mono);padding:5px 9px;color:#d8d9db;max-width:100%;min-width:0}
+.slot-pill.slot-exhausted{border-color:#991b1b;background:#261216}
+.slot-pill.slot-low{border-color:#854d0e;background:#21190c}
+.slot-q{flex:none;white-space:nowrap;font:700 11px/1.15 var(--mono);padding:2px 6px;border-radius:4px}
+.slot-q.bad{color:#fecaca;background:#450a0a;border:1px solid #b91c1c}
+.slot-q.warn{color:#fde68a;background:#36240c;border:1px solid #a16207}
+.slot-q.ok{color:#86efac;background:#0d261d;border:1px solid #1f4d3b}
+#accountsQuotaAlert{margin:0;padding:8px 11px;border-radius:8px;border:1px solid #991b1b;border-left:4px solid #ef4444;background:#291216;color:#fecaca;font-size:12.5px;line-height:1.45}
+#startRunBtn{background:linear-gradient(180deg,#10b981,#059669);border-color:#34d399;color:#041c13;font-weight:700;display:inline-flex;align-items:center;gap:6px}
+#startRunBtn:hover:not(:disabled){background:linear-gradient(180deg,#34d399,#10b981);border-color:#6ee7b7;color:#02140d}
+#startRunBtn:disabled{background:#182420;border-color:#264037;color:#6b8f82}
+.upload-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0}
+.upload-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:6px;border:1px solid #354963;background:#121824;color:#bae6fd;font:12px/1.2 var(--mono)}
+.upload-chip button{min-height:0;padding:0 4px;border:0;background:transparent;color:#94a3b8;font-size:14px}
+.upload-chip button:hover{color:#f87171;background:transparent}
+.chk-inline{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;color:#cbd5e1;cursor:pointer}
+.chk-inline input{width:15px;height:15px;margin:0;accent-color:var(--amber)}
 .slot-row{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;width:100%;min-width:0}
 .slot-row .slot-pill{flex:1 1 0;min-width:0}
 .slot-actions{display:inline-flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
@@ -570,6 +586,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
   <svg id="forge" viewBox="0 0 560 110" aria-hidden="true" fill="none" stroke="#ff903c"></svg>
   <div class="flex">
    <label id="savedLabel">Saved Projects <select id="runSelect" aria-label="Saved Projects"></select></label>
+   <button id="startRunBtn" type="button" title="Start AI team rounds on the current project"><i data-icon="play"></i><span>Start Run</span></button>
    <button id="newBtn">+ New Project</button>
   </div>
  </div>
@@ -661,10 +678,19 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 <dialog id="projectModal"><form id="projectForm">
  <h2>New project</h2><p class="sub">Your current workspace will be archived. Switch back at any time.</p>
  <label for="title">Project name</label><input id="title" required maxlength="96" autofocus>
- <label for="projectSource">Import existing folder or GitHub URL (optional)</label><input id="projectSource" maxlength="512" placeholder="/path/to/repo or https://github.com/org/repo.git">
- <p class="sub">Skips .env secrets, symlinks, node_modules, .venv and target/ automatically. Preserves existing PROJECT_BRAIN.md and Git history.</p>
+ <label for="projectSource">Source code (optional — leave blank for an empty project)</label>
+ <div class="upload-row">
+  <button type="button" class="acc-mini" id="pickFolderBtn">📁 Upload Folder</button>
+  <button type="button" class="acc-mini" id="pickZipBtn">📦 Upload .zip</button>
+  <span class="upload-chip" id="uploadPicked" hidden><span id="uploadLabel"></span><button type="button" id="clearUploadBtn" title="Clear selected upload">×</button></span>
+  <input type="file" id="folderPicker" webkitdirectory multiple hidden>
+  <input type="file" id="zipPicker" accept=".zip" hidden>
+ </div>
+ <input id="projectSource" maxlength="512" placeholder="Or paste GitHub URL (https://...) or server folder path">
+ <p class="sub">Upload a folder or .zip directly from this computer (works with remote servers), or paste a public https:// GitHub URL or server path. Skips .env secrets, symlinks, node_modules, .venv and target/ automatically.</p>
  <label for="projectVerify">Test / verify command (optional — auto-detected if blank)</label><input id="projectVerify" maxlength="200" placeholder="Auto-detect (unittest, pytest, npm test, cargo test, go test)">
- <label for="goal">Initial goal (optional, starts a run)</label><textarea id="goal" rows="4"></textarea>
+ <label for="goal">Initial goal (optional — saved to the board until you click Start Run)</label><textarea id="goal" rows="4"></textarea>
+ <label class="chk-inline"><input type="checkbox" id="startImmediately"> Start AI team immediately after creating</label>
  <p class="bad" id="projectError" role="alert"></p>
  <div class="flex"><button type="button" id="cancelBtn">Cancel</button><button class="primary">Create project</button></div>
 </form></dialog>
@@ -705,6 +731,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
     </div>
    </div>
    <div id="accountsBanner" class="acc-banner" hidden></div>
+   <div id="accountsQuotaAlert" hidden role="status"></div>
    <p class="acc-guide" id="accountsGuide">Each row is 1 account profile. Primary accounts run together; Backup accounts step in automatically when any Primary hits a limit or error.</p>
    <div id="codexDeviceBox" class="device-box" hidden></div>
    <div id="accountsList" class="stack"></div>
@@ -897,10 +924,11 @@ function renderRoles(d,status){
       five_hour_resets_at:sample+6130+i*151,weekly_resets_at:sample+581240-i*5600,
       started_at:i%3===0||advisor?sample-84-i*17:null,resets_at:i===1?sample+6130:null};
     const deadline=q.cooldown_resets_at||q.resets_at;
-    const cooling=deadline>now;
-    const started=q.started_at||(!sample&&r.status==='running'?r.started_at:null);
+    const benched=!sample&&r.status==='benched';
+    const cooling=benched||(deadline>now)||Boolean(!sample&&q.exhausted);
+    const started=!benched&&(q.started_at||(!sample&&r.status==='running'?r.started_at:null));
     const state=cooling?'cooldown':started?'working':'idle';
-    const timer=started||cooling?`<time data-kind="${cooling?'cooldown':'elapsed'}" data-epoch="${Number(cooling?deadline:started)}"></time>`:
+    const timer=started||(deadline>now)?`<time data-kind="${deadline>now?'cooldown':'elapsed'}" data-epoch="${Number(deadline>now?deadline:started)}"></time>`:
       `<time>${Number(q.elapsed_sec||r.elapsed_sec||0).toFixed(1)}s</time>`;
     const label=advisor?'Command Advisor':a.id;
     const roleTag=role==='builders'?'Builder':advisor?'Advisor':'Judge';
@@ -908,15 +936,16 @@ function renderRoles(d,status){
     const vendorNames={agy:'AGY',codex:'CODEX',grok:'GROK',claude:'CLAUDE',opencode:'OPENCODE',custom:'CLI'};
     const vendorLabel=vendorNames[ad]||(ad?ad.toUpperCase():'');
     const vendorRow=vendorLabel?`<div class="vendor-row"><span class="vendor-pill v-${esc(ad)}">${esc(vendorLabel)}</span>${a.model?`<span class="model-chip" title="${esc(a.model)}">${esc(a.model)}</span>`:''}</div>`:'';
-    const slot=a.active_slot?(a.slot_count>1?`Slot ${a.active_slot}/${a.slot_count} (+${a.slot_count-1} backup)`:`Slot ${a.active_slot}/${a.slot_count}`):(a.adapter?'Cooling down':'Unbound');
+    const slot=a.active_slot?(a.slot_count>1?`Slot ${a.active_slot}/${a.slot_count} (+${a.slot_count-1} backup)`:`Slot ${a.active_slot}/${a.slot_count}`):(a.adapter?'Auto-benched':'Unbound');
     const detail=slot+(a.account_email?' · '+a.account_email:'');
     const extra=[a.failovers?a.failovers+' failovers':'',r.vision?'Vision':''].filter(Boolean).join(' · ');
     const identityHtml=`${esc(slot)}${a.account_email?` <span class="slot-sep">·</span> <span class="slot-email">${esc(a.account_email)}</span>`:''}`;
+    const stateLabel=benched?'BENCHED':cooling?'COOLDOWN':started?'WORKING':'IDLE';
     return `<div class="role-card ${role==='builders'?'builder':advisor?'advisor':'judge'}-card ${state}" data-role-type="${role}">
       <div class="role-top"><b title="${esc(a.model||a.adapter||'')}">${esc(label)}</b><span class="role-tag">${roleTag}</span></div>
       ${vendorRow}
       <small><span class="identity" title="${esc(detail)}">${identityHtml}</span>${esc(extra)}</small>
-      <span class="role-state"><i></i><span class="state-pill">${cooling?'COOLDOWN':started?'WORKING':'IDLE'}</span>${timer}</span>
+      <span class="role-state"><i></i><span class="state-pill">${stateLabel}</span>${timer}</span>
       <span class="gauges">${gauge('5h',q.five_hour_remaining_pct,q.five_hour_resets_at)}${gauge('7d',q.weekly_remaining_pct,q.weekly_resets_at)}</span></div>`;
   }
   const html=d.builders.map((a,i)=>card(a,'builders',i)).join('')+
@@ -1010,6 +1039,12 @@ function render(d){
   }
   $('switchRunning').hidden=!d.running;
   $('newBtn').disabled=d.running;
+  $('startRunBtn').disabled=!!d.running;
+  const runState=d.running?'run':'idle';
+  if($('startRunBtn').dataset.runState!==runState){
+    $('startRunBtn').dataset.runState=runState;
+    $('startRunBtn').querySelector('span').textContent=d.running?'Running…':'Start Run';
+  }
   $('judgeBtn').disabled=!!d.running;
   if(latest.board_md!==d.board_md){
     if(latest.runs?.active_workspace.title!==d.runs.active_workspace.title)expanded=false;
@@ -1082,7 +1117,7 @@ async function post(path,data={}){
   try{
     const url=path.startsWith('/')?path:'/api/'+path;
     const headers={'Content-Type':'application/json'};
-    if((url.startsWith('/api/tools/')||url==='/api/new-project')&&$('operatorToken').value)headers.Authorization='Bearer '+$('operatorToken').value;
+    if((url.startsWith('/api/tools/')||url==='/api/new-project'||url==='/api/new-project-upload')&&$('operatorToken').value)headers.Authorization='Bearer '+$('operatorToken').value;
     const r=await fetch(url,{method:'POST',headers,body:JSON.stringify(data)});
     const result=await r.json();
     if(!result.ok)throw Error(result.error||r.statusText);
@@ -1137,8 +1172,67 @@ $('historyBtn').onclick=()=>{
   board(latest.board_md||'');
   if(!expanded)$('historyBtn').scrollIntoView({block:'nearest'});
 };
+$('startRunBtn').onclick=async()=>{
+  $('startRunBtn').disabled=true;
+  const r=await post('start',{extra_rounds:Number($('extraRounds').value||3)});
+  if(r)tell(latest.backend==='demo'?'Demo round started. No AI connected.':'AI team started.');
+  else $('startRunBtn').disabled=!!latest.running;
+};
+let pickedUpload=null; // {kind:'folder'|'zip', files:[File], label:string}
+const SKIP_UPLOAD_DIRS=new Set(['.git','node_modules','.venv','venv','__pycache__','target','dist','build','.next','.pytest_cache','.mypy_cache','.ruff_cache']);
+const SKIP_UPLOAD_FILES=new Set(['.env','.env.local','.env.production','.env.development','.env.staging','id_rsa','id_ed25519']);
+function clearPickedUpload(){
+  pickedUpload=null;
+  $('folderPicker').value='';
+  $('zipPicker').value='';
+  $('uploadPicked').hidden=true;
+  $('uploadLabel').textContent='';
+}
+function bytesToBase64(buf){
+  const bytes=new Uint8Array(buf);
+  let out='';
+  for(let i=0;i<bytes.length;i+=0x8000) out+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  return btoa(out);
+}
+function fmtBytes(n){return n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';}
+$('pickFolderBtn').onclick=()=>$('folderPicker').click();
+$('pickZipBtn').onclick=()=>$('zipPicker').click();
+$('clearUploadBtn').onclick=()=>clearPickedUpload();
+$('projectSource').oninput=()=>{if($('projectSource').value.trim())clearPickedUpload();};
+$('folderPicker').onchange=()=>{
+  const raw=[...($('folderPicker').files||[])];
+  if(!raw.length)return;
+  const kept=[];
+  let bytes=0;
+  for(const f of raw){
+    const rel=String(f.webkitRelativePath||f.name).replaceAll('\\','/');
+    const parts=rel.split('/').filter(Boolean);
+    if(parts.some(p=>SKIP_UPLOAD_DIRS.has(p)))continue;
+    const base=parts[parts.length-1]||'';
+    if(SKIP_UPLOAD_FILES.has(base)||base.endsWith('.pem')||base.endsWith('.key'))continue;
+    kept.push(f);
+    bytes+=f.size;
+  }
+  const top=(raw[0]?.webkitRelativePath||'').split('/')[0]||'folder';
+  pickedUpload={kind:'folder',files:kept,label:`${top} (${kept.length} files · ${fmtBytes(bytes)})`};
+  $('projectSource').value='';
+  if(!$('title').value.trim())$('title').value=top.replace(/[_-]+/g,' ');
+  $('uploadLabel').textContent=pickedUpload.label;
+  $('uploadPicked').hidden=false;
+};
+$('zipPicker').onchange=()=>{
+  const f=$('zipPicker').files?.[0];
+  if(!f)return;
+  pickedUpload={kind:'zip',files:[f],label:`${f.name} (${fmtBytes(f.size)})`};
+  $('projectSource').value='';
+  if(!$('title').value.trim())$('title').value=f.name.replace(/\.zip$/i,'').replace(/[_-]+/g,' ');
+  $('uploadLabel').textContent=pickedUpload.label;
+  $('uploadPicked').hidden=false;
+};
 $('newBtn').onclick=()=>{
   $('projectError').textContent='';
+  clearPickedUpload();
+  $('startImmediately').checked=false;
   $('projectModal').showModal();
 };
 $('cancelBtn').onclick=()=>$('projectModal').close();
@@ -1146,20 +1240,46 @@ $('closeBtn').onclick=()=>$('fileModal').close();
 $('projectForm').onsubmit=async e=>{
   e.preventDefault();
   const title=$('title').value.trim(), goal=$('goal').value.trim(), source=$('projectSource').value.trim(), vcmd=$('projectVerify').value.trim();
+  const startNow=Boolean($('startImmediately').checked);
   if(!title){
     $('projectError').textContent='Enter a project name.';
     $('title').focus();
     return;
   }
-  const payload={title,goal,auto_run:!!goal,extra_rounds:3};
-  if(source)payload.source=source;
-  if(vcmd)payload.verify_cmd=vcmd;
-  const res=await post('new-project',payload);
-  if(res){
-    $('projectModal').close();
-    $('projectForm').reset();
-    $('humanInput').value='';
-    if(res.imported)tell('Project imported.');
+  const submitBtn=$('projectForm').querySelector('button.primary');
+  submitBtn.disabled=true;
+  $('projectError').textContent='';
+  try{
+    const payload={title,goal,auto_run:startNow&&!!goal,extra_rounds:Number($('extraRounds').value||3)};
+    if(vcmd)payload.verify_cmd=vcmd;
+    let res;
+    if(pickedUpload){
+      if(pickedUpload.kind==='zip'){
+        const buf=await pickedUpload.files[0].arrayBuffer();
+        payload.zip_b64=bytesToBase64(buf);
+      }else{
+        const items=[];
+        for(const f of pickedUpload.files){
+          const buf=await f.arrayBuffer();
+          items.push({path:String(f.webkitRelativePath||f.name).replaceAll('\\','/'),b64:bytesToBase64(buf)});
+        }
+        payload.files=items;
+      }
+      res=await post('new-project-upload',payload);
+    }else{
+      if(source)payload.source=source;
+      res=await post('new-project',payload);
+    }
+    if(res){
+      $('projectModal').close();
+      $('projectForm').reset();
+      clearPickedUpload();
+      $('humanInput').value='';
+      if(res.engine_started)tell(res.imported?'Project imported and AI team started.':'Project created and AI team started.');
+      else tell(res.imported?'Project imported. Click Start Run when ready.':'Project ready. Click Start Run when ready.');
+    }
+  }finally{
+    submitBtn.disabled=false;
   }
 };
 function openSwitchModal(){
@@ -1330,6 +1450,16 @@ function renderAccountsModal(){
   $('accountsSubtitle').textContent=d.demo
     ?'Interactive preview: test account roles and connect actions safely without touching host files.'
     :`Manage all 5 CLIs (${d.backend} builders · ${d.judge_backend} judges) without hand-editing foundry.toml.`;
+  const nowSec=Date.now()/1000;
+  const fmtLeft=ep=>{
+    if(!ep||ep<=nowSec)return '';
+    const s=Math.max(60,Math.round(ep-nowSec));
+    const d=Math.floor(s/86400), h=Math.floor((s%86400)/3600), m=Math.floor((s%3600)/60);
+    if(d>0)return `${d}d${String(h).padStart(2,'0')}h`;
+    if(h>0)return `${h}h${String(m).padStart(2,'0')}m`;
+    return `${Math.max(1,m)}m`;
+  };
+  const quotaAlerts=[];
   $('accountsList').innerHTML=d.vendors.map((v,idx)=>{
     const {bp,bb,jp,jb,ap}=syncDerivedFromAssignments(v);
     const connBadge=v.connected?'<span class="acc-badge ok">Connected</span>':'<span class="acc-badge off">Not logged in</span>';
@@ -1344,11 +1474,38 @@ function renderAccountsModal(){
     const slotsHtml=v.profile_dirs.map((p,si)=>{
       const detail=(v.slots||[]).find(s=>s.path===p);
       const authed=!!detail?.authenticated;
-      const mark=authed?'✓':'○';
       const curRole=v.slot_assignments[p]||'';
+      const q=detail?.quota||null;
+      const exhausted=!!q?.exhausted;
+      const low=!!q?.low;
+      const shortName=String(p||'').split('/').pop()||p;
+      let pillCls='slot-pill', mark=authed?'✓':'○', markCls=authed?'good':'', qBadge='';
+      if(!authed&&curRole){
+        pillCls+=' slot-exhausted'; mark='⚠'; markCls='bad';
+        qBadge='<span class="slot-q bad">No login</span>';
+        quotaAlerts.push(`${shortName} (No login)`);
+      }else if(exhausted){
+        pillCls+=' slot-exhausted'; mark='⛔'; markCls='bad';
+        const left=fmtLeft(q.resets_at);
+        const w=q.exhausted_window==='7d'?'0% 7d':(q.exhausted_window==='5h'?'0% 5h':'Cooldown');
+        const txt=left?`${w} · ${left}`:w;
+        qBadge=`<span class="slot-q bad" title="Exhausted — auto-failover or auto-benched during runs">${esc(txt)}</span>`;
+        if(curRole)quotaAlerts.push(`${shortName} (${txt})`);
+      }else if(low){
+        pillCls+=' slot-low';
+        const bits=[];
+        if(Number.isFinite(q.five_hour_pct))bits.push(`5h ${Math.round(q.five_hour_pct)}%`);
+        if(Number.isFinite(q.weekly_pct))bits.push(`7d ${Math.round(q.weekly_pct)}%`);
+        qBadge=`<span class="slot-q warn">${esc(bits.join(' · '))}</span>`;
+      }else if(q&&(Number.isFinite(q.five_hour_pct)||Number.isFinite(q.weekly_pct))){
+        const bits=[];
+        if(Number.isFinite(q.five_hour_pct))bits.push(`5h ${Math.round(q.five_hour_pct)}%`);
+        if(Number.isFinite(q.weekly_pct))bits.push(`7d ${Math.round(q.weekly_pct)}%`);
+        qBadge=`<span class="slot-q ok">${esc(bits.join(' · '))}</span>`;
+      }
       const rm=v.profile_dirs.length>1?`<button type="button" title="Remove account slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
       const identity=p+(authed&&detail.email?' · '+detail.email:'');
-      const pill=`<span class="slot-pill"><span class="${authed?'good':''}">${mark}</span><span class="identity" title="${esc(identity)}">${esc(p)}${authed&&detail.email?' <span class="slot-email">· '+esc(detail.email)+'</span>':''}</span>${rm}</span>`;
+      const pill=`<span class="${pillCls}"><span class="${markCls}">${mark}</span><span class="identity" title="${esc(identity)}">${esc(p)}${authed&&detail.email?' <span class="slot-email">· '+esc(detail.email)+'</span>':''}</span>${qBadge}${rm}</span>`;
       const rowLogin=v.supports_device_login
         ?`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-device-slot="${idx}:${si}" aria-label="Device Login for ${esc(p)}" title="Run Codex Device Login for ${esc(p)}">${authed?'Re-login':'Device Login'}</button>`
         :`<button type="button" class="acc-mini slot-login" data-copy-slot-cmd="${idx}:${si}" aria-label="Copy login command for ${esc(p)}" title="Copy isolated terminal login command for ${esc(p)}">Copy login</button>`;
@@ -1382,6 +1539,14 @@ function renderAccountsModal(){
       </div>
     </div>`;
   }).join('');
+  const qAlert=$('accountsQuotaAlert');
+  if(quotaAlerts.length){
+    qAlert.textContent=`⚠ Auto-bench active: ${quotaAlerts.join(', ')} — runs auto-failover to Backup or bench exhausted accounts until quota resets.`;
+    qAlert.hidden=false;
+  }else{
+    qAlert.hidden=true;
+    qAlert.textContent='';
+  }
   const slotName=p=>String(p||'').split('/').pop()||p;
   for(const sel of $('accountsList').querySelectorAll('select[data-slot-assign]')){
     sel.onchange=()=>{
@@ -1789,7 +1954,8 @@ const vi={
  'Plug in your device or local service, then ask Command Advisor or connect your own AI (Antigravity / Claude Code / Codex / Cursor / Grok / Web MCP) via MCP to wire and verify it in DarkBox.':'Cắm thiết bị hoặc khởi động dịch vụ cục bộ, rồi nhờ Cố Vấn Điều Hành hoặc kết nối AI của bạn (Antigravity / Claude Code / Codex / Cursor / Grok / Web MCP) qua MCP để thiết lập và kiểm tra trong DarkBox.',
  'Declared [[tools]], host PATH toolchains, and $EVO_ARSENAL bin/ are three separate counts. Online means that tool\'s check passed.':'Công cụ đã khai báo, bộ công cụ trên PATH và $EVO_ARSENAL bin/ được đếm riêng. Trực tuyến nghĩa là kiểm tra thành công.',
  'Team & Arsenal':'Nhóm & Kho công cụ','Remove':'Gỡ','online':'trực tuyến','offline':'ngoại tuyến','No custom tools configured.':'Chưa cấu hình công cụ riêng.',
- 'New project':'Dự án mới','Your current workspace will be archived. Switch back at any time.':'Dự án hiện tại sẽ được lưu. Bạn có thể quay lại bất cứ lúc nào.','Project name':'Tên dự án','Import existing folder or GitHub URL (optional)':'Nhập thư mục có sẵn hoặc link GitHub (tùy chọn)','/path/to/repo or https://github.com/org/repo.git':'/duong/dan/du-an hoặc https://github.com/org/repo.git','Skips .env secrets, symlinks, node_modules, .venv and target/ automatically. Preserves existing PROJECT_BRAIN.md and Git history.':'Tự động bỏ qua file bí mật .env, symlink, node_modules, .venv và target/. Giữ nguyên PROJECT_BRAIN.md và lịch sử Git có sẵn.','Test / verify command (optional — auto-detected if blank)':'Lệnh kiểm thử (tùy chọn — bỏ trống sẽ tự nhận diện)','Auto-detect (unittest, pytest, npm test, cargo test, go test)':'Tự nhận diện (unittest, pytest, npm test, cargo test, go test)','Project imported.':'Đã nhập dự án có sẵn.','Importing projects is disabled in demo mode.':'Chế độ mô phỏng không hỗ trợ nhập dự án.','Initial goal (optional, starts a run)':'Mục tiêu ban đầu (nếu nhập sẽ bắt đầu chạy)','Cancel':'Hủy','Create project':'Tạo dự án','Close':'Đóng',
+ 'New project':'Dự án mới','Your current workspace will be archived. Switch back at any time.':'Dự án hiện tại sẽ được lưu. Bạn có thể quay lại bất cứ lúc nào.','Project name':'Tên dự án','Source code (optional — leave blank for an empty project)':'Nguồn mã nguồn (tùy chọn — bỏ trống để tạo dự án trắng)','📁 Upload Folder':'📁 Chọn thư mục từ máy','📦 Upload .zip':'📦 Chọn file .zip','Or paste GitHub URL (https://...) or server folder path':'Hoặc dán link GitHub (https://...) hoặc đường dẫn trên máy chủ','Upload a folder or .zip directly from this computer (works with remote servers), or paste a public https:// GitHub URL or server path. Skips .env secrets, symlinks, node_modules, .venv and target/ automatically.':'Chọn thẳng thư mục hoặc file .zip từ máy tính của bạn (chạy được cả khi DarkBox đặt trên server từ xa), hoặc dán link GitHub https:// hay đường dẫn trên máy chủ. Tự động bỏ qua .env, symlink, node_modules, .venv và target/.','Import existing folder or GitHub URL (optional)':'Nhập thư mục có sẵn hoặc link GitHub (tùy chọn)','/path/to/repo or https://github.com/org/repo.git':'/duong/dan/du-an hoặc https://github.com/org/repo.git','Skips .env secrets, symlinks, node_modules, .venv and target/ automatically. Preserves existing PROJECT_BRAIN.md and Git history.':'Tự động bỏ qua file bí mật .env, symlink, node_modules, .venv và target/. Giữ nguyên PROJECT_BRAIN.md và lịch sử Git có sẵn.','Test / verify command (optional — auto-detected if blank)':'Lệnh kiểm thử (tùy chọn — bỏ trống sẽ tự nhận diện)','Auto-detect (unittest, pytest, npm test, cargo test, go test)':'Tự nhận diện (unittest, pytest, npm test, cargo test, go test)','Project imported.':'Đã nhập dự án có sẵn.','Project imported. Click Start Run when ready.':'Đã nhập xong dự án. Kiểm tra xong hãy bấm Bắt đầu chạy.','Project ready. Click Start Run when ready.':'Đã tạo xong dự án. Kiểm tra xong hãy bấm Bắt đầu chạy.','Project imported and AI team started.':'Đã nhập dự án và bắt đầu chạy đội AI.','Project created and AI team started.':'Đã tạo dự án và bắt đầu chạy đội AI.','AI team started.':'Đội AI đã bắt đầu chạy.','Start Run':'Bắt đầu chạy','Running…':'Đang chạy…','Start AI team rounds on the current project':'Bắt đầu cho đội AI chạy trên dự án hiện tại','Start AI team immediately after creating':'Bắt đầu chạy đội AI ngay sau khi tạo','Initial goal (optional — saved to the board until you click Start Run)':'Mục tiêu ban đầu (tùy chọn — lưu sẵn lên bảng tin, bấm Bắt đầu chạy khi sẵn sàng)','Importing projects is disabled in demo mode.':'Chế độ mô phỏng không hỗ trợ nhập dự án.','Initial goal (optional, starts a run)':'Mục tiêu ban đầu (nếu nhập sẽ bắt đầu chạy)','Cancel':'Hủy','Create project':'Tạo dự án','Close':'Đóng',
+ 'BENCHED':'TẠM RÚT','Auto-benched':'Tự tạm rút','No login':'Chưa đăng nhập','Cooldown':'Đang chờ',
  'Only connect trusted clients. They can control projects, start runs and inspect screenshots.':'Chỉ kết nối ứng dụng đáng tin cậy. Ứng dụng có thể điều khiển dự án, chạy tác vụ và xem ảnh chụp.',
  'Local stdio':'stdio cục bộ','Remote HTTP':'HTTP từ xa','Run from the project directory in Antigravity, Claude Code, Cursor, Codex CLI or Grok CLI.':'Chạy từ thư mục dự án trong Antigravity, Claude Code, Cursor, Codex CLI hoặc Grok CLI.',
  'Use a trusted HTTPS endpoint for Web AI. Replace localhost with your reachable server address.':'Dùng HTTPS đáng tin cậy cho AI trên web. Thay localhost bằng địa chỉ máy chủ có thể truy cập.',
@@ -1839,6 +2005,9 @@ function tr(s){
     .replace(/^Select at least one Primary (Builder|Judge) account for (\w+) before assigning a Backup\.$/,(_,r,a)=>`Chọn ít nhất 1 tài khoản ${r==='Builder'?'Xây dựng':'Giám khảo'} · Chính cho ${a} trước khi gắn Dự bị.`)
     .replace(/^Select at least one Primary (Builder|Judge) account for (\w+) before adding a Backup\.$/,(_,r,a)=>`Chọn ít nhất 1 tài khoản ${r==='Builder'?'Xây dựng':'Giám khảo'} · Chính cho ${a} trước khi gắn Dự bị.`)
     .replace(/^Role for /,'Vai trò cho ')
+    .replace(/^⚠ Auto-bench active: (.+) — runs auto-failover to Backup or bench exhausted accounts until quota resets\.$/,'⚠ Tự động tạm rút: $1 — khi chạy hệ thống tự nhảy sang Dự bị hoặc tạm rút tài khoản hết quota, tự bật lại khi hồi.')
+    .replace(/^0% 7d\b/,'Hết 7d').replace(/^0% 5h\b/,'Hết 5h').replace(/^Cooldown\b/,'Đang chờ')
+    .replace(/\(0% 7d/g,'(Hết 7d').replace(/\(0% 5h/g,'(Hết 5h').replace(/\(No login\)/g,'(Chưa đăng nhập)')
     .replace(/^Selected: (\d+) builders?(?: \(\+(\d+) backup\))? · (\d+) judges?(?: \(\+(\d+) backup\))? · Advisor: /,(_,b,bb,j,jb)=>`Đã chọn: ${b} xây dựng${bb?` (+${bb} dự bị)`:''} · ${j} giám khảo${jb?` (+${jb} dự bị)`:''} · Cố vấn: `)
     .replace(/ \(\+(\d+) backup\)/g,' (+$1 dự bị)')
     .replace(/(\d+) primary \+ (\d+) backup/g,'$1 chính + $2 dự bị').replace(/(\d+) primary\b/g,'$1 chính')
@@ -1858,8 +2027,8 @@ const originals=new WeakMap();
 function translateNode(node){
   const el=node.nodeType===3?node.parentElement:node;
   if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub,#mcpCode,#modalTitle,#actionList,.tool b,.tool p,#chainBox,#arsenalDetail,.role-card:not(.advisor-card) .role-top b,.vendor-row,#switchCurrent,#switchTarget,#separateBoxes small'))return;
-  // Preserve profile paths even if they happen to match a translated word.
-  if(node.nodeType===3 && el.closest('.slot-pill'))return;
+  // Preserve profile paths even if they happen to match a translated word, while translating quota chips.
+  if(node.nodeType===3 && el.closest('.slot-pill') && !el.closest('.slot-q'))return;
   const saved=originals.get(node)||{};
   for(const key of node.nodeType===3?['text']:['placeholder','aria-label','data-position','title']){
     const value=key==='text'?node.nodeValue:el.getAttribute(key);

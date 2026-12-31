@@ -320,6 +320,77 @@ def cooldown_seconds(message):
     return 5 * 3600
 
 
+def profile_quota_status(adapter, profile_dir, *, cooldown_until_epoch=None, now=None):
+    """Return normalized quota & exhaustion state for one isolated profile directory."""
+    ad = str(adapter or "").strip().lower()
+    now_ts = time.time() if now is None else float(now)
+    if ad == "codex":
+        q = read_codex_quota(profile_dir)
+    elif ad == "agy":
+        q = read_agy_quota(profile_dir)
+    elif ad == "grok":
+        q = read_grok_quota(profile_dir)
+    else:
+        q = unavailable()
+
+    h5 = q.get("five_hour_remaining_pct")
+    w7 = q.get("weekly_remaining_pct")
+    h5_reset = q.get("five_hour_resets_at")
+    w7_reset = q.get("weekly_resets_at")
+    cd_reset = q.get("cooldown_resets_at") or q.get("resets_at")
+    if cooldown_until_epoch is not None and cooldown_until_epoch > now_ts:
+        cd_reset = max(int(cd_reset or 0), int(round(cooldown_until_epoch)))
+
+    h5_zero = h5 is not None and h5 <= 0.0 and (h5_reset is None or h5_reset > now_ts)
+    w7_zero = w7 is not None and w7 <= 0.0 and (w7_reset is None or w7_reset > now_ts)
+    cd_active = cd_reset is not None and cd_reset > now_ts
+
+    exhausted_window = ""
+    resets_at = None
+    if w7_zero:
+        exhausted_window = "7d"
+        resets_at = w7_reset or (cd_reset if cd_active else None)
+    elif h5_zero:
+        exhausted_window = "5h"
+        resets_at = h5_reset or (cd_reset if cd_active else None)
+    elif cd_active:
+        exhausted_window = "cooldown"
+        resets_at = cd_reset
+
+    exhausted = bool(exhausted_window)
+    low = (not exhausted) and (
+        (h5 is not None and h5 <= 10.0 and (h5_reset is None or h5_reset > now_ts))
+        or (w7 is not None and w7 <= 10.0 and (w7_reset is None or w7_reset > now_ts))
+    )
+    return {
+        "source": q.get("source", "unavailable"),
+        "five_hour_pct": h5,
+        "weekly_pct": w7,
+        "five_hour_resets_at": h5_reset,
+        "weekly_resets_at": w7_reset,
+        "resets_at": int(resets_at) if resets_at is not None else None,
+        "exhausted": exhausted,
+        "exhausted_window": exhausted_window,
+        "low": low,
+    }
+
+
+def quota_backoff_seconds(adapter, profile_dir, *, now=None):
+    """Return `(is_exhausted, remaining_sec, reason)` from local quota telemetry."""
+    now_ts = time.time() if now is None else float(now)
+    st = profile_quota_status(adapter, profile_dir, now=now_ts)
+    if not st["exhausted"]:
+        return False, 0, ""
+    reset = st.get("resets_at")
+    if reset is not None and reset > now_ts:
+        remaining = max(60, int(math.ceil(reset - now_ts)))
+    else:
+        remaining = 3600
+    win = st["exhausted_window"]
+    reason = f"0% {win} quota" if win in ("5h", "7d") else "quota cooldown"
+    return True, remaining, reason
+
+
 def agent_quota(spec, demo=False, *, active_slot=None):
     """Snapshot one logical agent. Never substitute a different account's telemetry."""
     out = unavailable()
@@ -336,9 +407,16 @@ def agent_quota(spec, demo=False, *, active_slot=None):
             out = read_agy_quota(profile)
         elif spec.adapter == "grok":
             out = read_grok_quota(profile)
+        # Reflect live 0% 5h/7d exhaustion as an active cooldown deadline so HUD alerts immediately
+        st = profile_quota_status(spec.adapter, profile, now=now)
+        if st["exhausted"] and st["resets_at"] and st["resets_at"] > now:
+            out["resets_at"] = out["cooldown_resets_at"] = max(int(out.get("cooldown_resets_at") or 0), st["resets_at"])
+        out["exhausted"] = st["exhausted"]
+        out["exhausted_window"] = st["exhausted_window"]
     remaining = spec._cooldowns.get(profile, 0) - tick
     if remaining > 0:
         out["resets_at"] = out["cooldown_resets_at"] = round(now + remaining)
+        out["exhausted"] = True
     started = spec._turn_started
     out.update(turns=spec._turns, started_at=started,
                elapsed_sec=round(max(0, now - started), 2) if started else spec._elapsed_sec)

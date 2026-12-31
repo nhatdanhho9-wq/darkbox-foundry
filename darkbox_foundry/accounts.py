@@ -27,6 +27,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec
+from .quota import profile_quota_status
 from .doctor import (
     VENDOR_CATALOG,
     _find_first_auth,
@@ -644,6 +645,18 @@ def collect_accounts_state(
     eff_proot = (profiles_root or (eff_home / ".darkbox-profiles")).expanduser().resolve()
 
     builder_by_ad: Dict[str, List[AgentSpec]] = {}
+    cooldown_by_path: Dict[str, float] = {}
+    now_epoch = time.time()
+    now_mono = time.monotonic()
+    for spec in [*builders, *judges]:
+        for raw_p, cd_mono in getattr(spec, "_cooldowns", {}).items():
+            rem = cd_mono - now_mono
+            if rem > 0:
+                try:
+                    k = str(pathlib.Path(raw_p).expanduser().resolve())
+                except OSError:
+                    k = str(raw_p)
+                cooldown_by_path[k] = max(cooldown_by_path.get(k, 0.0), now_epoch + rem)
     for spec in builders:
         builder_by_ad.setdefault(spec.adapter.strip().lower(), []).append(spec)
     judge_by_ad: Dict[str, List[AgentSpec]] = {}
@@ -736,7 +749,8 @@ def collect_accounts_state(
             isolated_count = len(ready_paths)
             slot_details = [
                 {"path": s, "email": demo_email(ad, s, i) if s in ready_paths else "",
-                 "authenticated": s in ready_paths, "source": "profile" if s in ready_paths else "none"}
+                 "authenticated": s in ready_paths, "source": "profile" if s in ready_paths else "none",
+                 "quota": None, "error": ""}
                 for i, s in enumerate(dict.fromkeys([*configured_raw, *sorted(ready_paths)]), 1)
             ]
         else:
@@ -777,8 +791,21 @@ def collect_accounts_state(
                 except OSError:
                     auth_ok = False
                     src = "none"
+                q_st = profile_quota_status(
+                    ad,
+                    str(resolved),
+                    cooldown_until_epoch=cooldown_by_path.get(str(resolved)),
+                    now=now_epoch,
+                ) if auth_ok else None
+                assigned_role = slot_assignments.get(s, "")
+                slot_err = (
+                    "auth_missing"
+                    if (not auth_ok and assigned_role)
+                    else ("quota_exhausted" if (q_st and q_st.get("exhausted")) else "")
+                )
                 slot_details.append({"path": s, "authenticated": auth_ok, "source": src,
-                                     "email": profile_email(ad, resolved, home_dir=eff_home) if auth_ok else ""})
+                                     "email": profile_email(ad, resolved, home_dir=eff_home) if auth_ok else "",
+                                     "quota": q_st, "error": slot_err})
             authed_isolated = sum(1 for item in slot_details if item["authenticated"] and item["source"] == "profile")
             if authed_isolated > isolated_count:
                 isolated_count = authed_isolated

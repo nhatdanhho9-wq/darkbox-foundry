@@ -13,6 +13,7 @@ Design guarantees:
 from __future__ import annotations
 
 import datetime as dt
+import io
 import ipaddress
 import os
 import pathlib
@@ -21,7 +22,8 @@ import shutil
 import subprocess
 import tempfile
 import urllib.parse
-from typing import Any, Dict, List, Optional, Tuple
+import zipfile
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 def _git(workspace_dir: pathlib.Path, *args: str, **kwargs: Any) -> subprocess.CompletedProcess:
@@ -349,6 +351,175 @@ def import_project(
         "imported_files": imported_files,
         "skipped_count": len(skipped),
         "skipped_sample": skipped[:12],
+        "archived_to": archived_to,
+        "workspace": str(workspace_dir),
+        "arsenal": arsenal_info,
+    }
+
+
+def _safe_upload_relpath(raw: str) -> Optional[pathlib.PurePosixPath]:
+    """Validate an uploaded relative path; reject traversal, absolute paths, and skipped caches/secrets."""
+    clean = str(raw or "").replace("\\", "/").strip().lstrip("/")
+    if not clean or "\x00" in clean or ":" in clean.split("/", 1)[0]:
+        return None
+    parts = [p for p in clean.split("/") if p and p != "."]
+    if not parts or any(p == ".." for p in parts):
+        return None
+    if any(p in IMPORT_SKIP_DIRS or p == ".git" for p in parts[:-1]):
+        return None
+    if parts[-1] in _SKIP_SECRET_FILES or parts[-1] in IMPORT_SKIP_DIRS:
+        return None
+    return pathlib.PurePosixPath(*parts)
+
+
+def import_uploaded_project(
+    workspace_dir: pathlib.Path,
+    runs_archive_dir: pathlib.Path,
+    arsenal_dir: pathlib.Path,
+    *,
+    files: Optional[Sequence[Tuple[str, bytes]]] = None,
+    zip_bytes: Optional[bytes] = None,
+    archive_label: str = "prev_run",
+    run_title: str = "",
+    agent_count: int = 4,
+    max_total_bytes: int = 45 * 1024 * 1024,
+    max_files: int = 4000,
+) -> Dict[str, Any]:
+    """Import a browser-uploaded folder or .zip archive into the active workspace (Archive-First).
+
+    Stages files into a temporary directory before archiving the current workspace, stripping
+    any common single top-level folder prefix and automatically skipping secrets/caches/symlinks.
+    """
+    raw_entries: List[Tuple[str, bytes]] = []
+    skipped = 0
+    total_bytes = 0
+
+    if zip_bytes is not None:
+        try:
+            with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                        skipped += 1
+                        continue
+                    if info.file_size > max_total_bytes:
+                        raise ValueError("Uploaded archive exceeds the 45 MB limit.")
+                    rel = _safe_upload_relpath(info.filename)
+                    if rel is None:
+                        skipped += 1
+                        continue
+                    data = zf.read(info)
+                    total_bytes += len(data)
+                    if total_bytes > max_total_bytes or len(raw_entries) >= max_files:
+                        raise ValueError("Uploaded project exceeds safety size/file limits (45 MB / 4,000 files).")
+                    raw_entries.append((rel.as_posix(), data))
+        except zipfile.BadZipFile as exc:
+            raise ValueError("Invalid .zip file.") from exc
+    elif files is not None:
+        for raw_path, data in files:
+            rel = _safe_upload_relpath(raw_path)
+            if rel is None:
+                skipped += 1
+                continue
+            total_bytes += len(data)
+            if total_bytes > max_total_bytes or len(raw_entries) >= max_files:
+                raise ValueError("Uploaded folder exceeds safety size/file limits (45 MB / 4,000 files).")
+            raw_entries.append((rel.as_posix(), data))
+    else:
+        raise ValueError("No uploaded files or .zip archive provided.")
+
+    if not raw_entries:
+        raise ValueError("No importable source files found after skipping .env, .git, and cache folders.")
+
+    top_segments = {p.split("/", 1)[0] for p, _ in raw_entries if "/" in p}
+    inferred_name = ""
+    if len(top_segments) == 1 and all("/" in p for p, _ in raw_entries):
+        prefix = next(iter(top_segments))
+        inferred_name = prefix
+        raw_entries = [(p.split("/", 1)[1], d) for p, d in raw_entries if p.split("/", 1)[1]]
+
+    arsenal_info = ensure_arsenal(arsenal_dir)
+    runs_archive_dir.mkdir(parents=True, exist_ok=True)
+    parent = workspace_dir.resolve().parent
+    parent.mkdir(parents=True, exist_ok=True)
+    stage_root = pathlib.Path(tempfile.mkdtemp(prefix=".foundry-upload-", dir=str(parent)))
+    stage_dir = stage_root / "proj"
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        stage_resolved = stage_dir.resolve()
+        for rel_s, data in raw_entries:
+            dest = (stage_dir / rel_s).resolve()
+            if not dest.is_relative_to(stage_resolved):
+                skipped += 1
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+
+        eff_title = (run_title or "").strip() or inferred_name or "Uploaded Project"
+        archived_to = ""
+        if workspace_dir.exists() and any(workspace_dir.iterdir()):
+            ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+            slug = _safe_slug(archive_label)
+            dst = runs_archive_dir / f"{ts}_{slug}"
+            suffix = 1
+            while dst.exists():
+                dst = runs_archive_dir / f"{ts}_{slug}_{suffix}"
+                suffix += 1
+            shutil.move(str(workspace_dir), str(dst))
+            archived_to = str(dst)
+        elif workspace_dir.exists():
+            shutil.rmtree(workspace_dir)
+
+        shutil.move(str(stage_dir), str(workspace_dir))
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
+
+    (workspace_dir / "inbox").mkdir(exist_ok=True)
+    (workspace_dir / "outbox").mkdir(exist_ok=True)
+    source_kind = "zip" if zip_bytes is not None else "folder_upload"
+    board = workspace_dir / "BOARD.md"
+    if not board.is_file():
+        now_s = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        skip_note = f" Skipped {skipped} cache/symlink/secret entries." if skipped else ""
+        board.write_text(
+            f"# Shared Message Board — {eff_title}\n"
+            f"- Imported ({source_kind}): browser upload at `{now_s}` ({len(raw_entries)} files).{skip_note}\n\n"
+            f"## [Round 000]\n"
+            f"Existing project imported into workspace. All {agent_count} peer agents share this workspace, `BOARD.md`, `PROJECT_BRAIN.md`, and `$EVO_ARSENAL`.\n"
+            f"Read existing code, `PROJECT_BRAIN.md`, and tests FIRST before making surgical edits.\n"
+            f"Write your round update to `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` after each round).\n\n",
+            encoding="utf-8",
+        )
+    brain = workspace_dir / "PROJECT_BRAIN.md"
+    if not brain.is_file():
+        brain.write_text(
+            f"# Project Brain — {eff_title}\n\n"
+            f"Imported from uploaded {source_kind} project (`{len(raw_entries)}` files). Audit existing architecture and tests before changing code.\n\n"
+            "## Verified Implemented Features\n"
+            "- *(Audit existing repository modules and record verified behavior here)*\n\n"
+            "## Canonical Patterns & Do-Not-Copy Legacy\n"
+            "- *(Lock the single preferred API/form/error/test pattern before editing; flag stale comments, dead code, or legacy workarounds not to copy)*\n\n"
+            "## Known Limits & Open Blockers\n"
+            "- *(None recorded yet)*\n\n"
+            "## Architecture Decisions & Next Steps\n"
+            "- Run existing test suite first, record baseline output, then execute requested changes surgically.\n",
+            encoding="utf-8",
+        )
+
+    _git(workspace_dir, "init", "-q", check=False)
+    _git(workspace_dir, "config", "user.email", "foundry@darkbox.local", check=False)
+    _git(workspace_dir, "config", "user.name", "darkbox-foundry", check=False)
+    _git(workspace_dir, "add", "-A", check=False)
+    _git(workspace_dir, "commit", "-q", "-m", f"import {eff_title}", check=False)
+
+    return {
+        "ok": True,
+        "imported": True,
+        "source_kind": source_kind,
+        "title": eff_title,
+        "imported_files": len(raw_entries),
+        "skipped_count": skipped,
         "archived_to": archived_to,
         "workspace": str(workspace_dir),
         "arsenal": arsenal_info,

@@ -1,6 +1,7 @@
 """Regression tests for Grok email/quota telemetry, existing-project import, and SSH cache filtering."""
 from __future__ import annotations
 
+import base64
 import http.client
 import io
 import json
@@ -9,17 +10,19 @@ import pathlib
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
+import zipfile
 from unittest import mock
 
 from darkbox_foundry.accounts import collect_accounts_state, profile_email
-from darkbox_foundry.adapters import AgentSpec
-from darkbox_foundry.judge import detect_verify_cmd, run_layer1_checks
-from darkbox_foundry.quota import agent_quota, read_grok_quota
+from darkbox_foundry.adapters import AgentSpec, ExecResult, run_with_failover
+from darkbox_foundry.judge import detect_verify_cmd, run_hybrid_judge, run_layer1_checks
+from darkbox_foundry.quota import agent_quota, profile_quota_status, quota_backoff_seconds, read_grok_quota
 from darkbox_foundry.remote_workspace import download_round, upload_round
 from darkbox_foundry.ssh_backend import SSHConfig
 from darkbox_foundry.web import create_hud_server
-from darkbox_foundry.workspace import import_project, init_workspace
+from darkbox_foundry.workspace import import_project, import_uploaded_project, init_workspace
 
 
 class GrokEmailAndQuotaTests(unittest.TestCase):
@@ -346,6 +349,178 @@ class AutoVerifyAndSSHLayer1Tests(unittest.TestCase):
         self.assertNotIn('data-peer-delta', HUD_HTML)
         self.assertIn('id="projectSource"', HUD_HTML)
         self.assertIn('id="projectVerify"', HUD_HTML)
+        self.assertIn('id="startRunBtn"', HUD_HTML)
+        self.assertIn('id="pickFolderBtn"', HUD_HTML)
+        self.assertIn('id="pickZipBtn"', HUD_HTML)
+        self.assertIn('id="startImmediately"', HUD_HTML)
+        self.assertIn('id="accountsQuotaAlert"', HUD_HTML)
+
+
+class QuotaAutoBenchAndUploadTests(unittest.TestCase):
+    def test_exhausted_primary_auto_failovers_and_auto_benches_without_penalty(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            future = int(time.time()) + 7200
+            past = int(time.time()) - 120
+
+            p_dead = root / "agy-dead"
+            p_ok = root / "agy-ok"
+            p_recovered = root / "agy-recovered"
+            for p in (p_dead, p_ok, p_recovered):
+                (p / ".gemini").mkdir(parents=True)
+                (p / ".gemini" / "oauth_creds.json").write_text('{"email":"u@example.com"}', encoding="utf-8")
+
+            (p_dead / "quota_live.json").write_text(
+                json.dumps({"h5_pct": 100, "week_pct": 0, "week_reset": future}), encoding="utf-8"
+            )
+            (p_ok / "quota_live.json").write_text(
+                json.dumps({"h5_pct": 80, "week_pct": 40, "week_reset": future}), encoding="utf-8"
+            )
+            (p_recovered / "quota_live.json").write_text(
+                json.dumps({"h5_pct": 0, "h5_reset": past, "week_pct": 50, "week_reset": future}), encoding="utf-8"
+            )
+
+            # Future 0% -> exhausted; past 0% reset -> recovered (NOT exhausted)
+            st_dead = profile_quota_status("agy", str(p_dead))
+            self.assertTrue(st_dead["exhausted"])
+            self.assertEqual(st_dead["exhausted_window"], "7d")
+            st_rec = profile_quota_status("agy", str(p_recovered))
+            self.assertFalse(st_rec["exhausted"])
+
+            ex, sec, reason = quota_backoff_seconds("agy", str(p_dead))
+            self.assertTrue(ex)
+            self.assertGreater(sec, 60)
+            self.assertIn("7d", reason)
+
+            # Primary dead + Backup ok -> auto-skips dead primary straight to backup without calling executor on dead slot!
+            called = []
+
+            def fake_exec(slot, prompt, cwd, **kw):
+                called.append(slot.profile_dir)
+                return ExecResult(True, 0, "ok", "", 0.05, False, [])
+
+            spec_with_backup = AgentSpec("A1", "agy", profile_dirs=[str(p_dead), str(p_ok)])
+            res = run_with_failover(fake_exec, spec_with_backup, "go", root)
+            self.assertTrue(res.ok)
+            self.assertEqual(called, [str(p_ok)])
+            self.assertEqual(spec_with_backup.slots()["active_slot"], 2)
+            self.assertEqual(spec_with_backup.slots()["failovers"], 1)
+
+            # Dead primary with NO backup -> auto-benched immediately (rc=75, 0 calls)
+            called.clear()
+            spec_solo = AgentSpec("A-Dead", "agy", profile_dirs=[str(p_dead)])
+            res_dead = run_with_failover(fake_exec, spec_solo, "go", root)
+            self.assertFalse(res_dead.ok)
+            self.assertEqual(res_dead.rc, 75)
+            self.assertTrue(res_dead.rate_limited)
+            self.assertIn("Auto-benched", res_dead.stderr)
+            self.assertEqual(called, [])
+
+            # Accounts inventory surfaces per-slot quota + error flag
+            acc = collect_accounts_state(
+                backend="ssh", judge_backend="host",
+                builders=[spec_solo], judges=[], copilot=None,
+                home_dir=root / "empty-home", profiles_root=root / "empty-home" / ".darkbox-profiles",
+            )
+            agy_v = next(v for v in acc["vendors"] if v["adapter"] == "agy")
+            dead_slot = next(s for s in agy_v["slots"] if s["path"].endswith("agy-dead"))
+            self.assertTrue(dead_slot["quota"]["exhausted"])
+            self.assertEqual(dead_slot["error"], "quota_exhausted")
+
+            # Layer 1 Judge does NOT penalize PARTIAL_BUILDER_PARTICIPATION when one builder was auto-benched
+            ws = root / "ws"
+            ws.mkdir()
+            (ws / "app.py").write_text("x = 1\n", encoding="utf-8")
+            l1_res = run_hybrid_judge(
+                ws, root / "ops", [], verify_cmd=None,
+                builder_results=[
+                    {"agent": "A1", "adapter": "agy", "ok": True, "rc": 0, "benched": False},
+                    {"agent": "A-Dead", "adapter": "agy", "ok": False, "rc": 75, "benched": True},
+                ],
+            )
+            self.assertTrue(l1_res["layer1"]["pass"])
+            self.assertEqual(l1_res["layer1"]["checks"]["builders_benched"], 1)
+            self.assertNotIn("partial_builder_participation", l1_res["layer1"]["checks"])
+
+    def test_import_uploaded_folder_and_zip_and_start_endpoint(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws, runs, ars, ops = root / "ws", root / "runs", root / "ars", root / "ops"
+            init_workspace(ws, runs, ars, run_title="Start Blank")
+
+            # 1. Folder upload strips top prefix, skips .env & node_modules, preserves PROJECT_BRAIN.md
+            up = import_uploaded_project(
+                ws, runs, ars,
+                files=[
+                    ("my-local-app/src/app.py", b"print('uploaded')\n"),
+                    ("my-local-app/.env", b"SECRET=nope\n"),
+                    ("my-local-app/node_modules/x/index.js", b"ignored\n"),
+                    ("my-local-app/PROJECT_BRAIN.md", b"# Brain\nUploaded note\n"),
+                ],
+                run_title="Uploaded App",
+            )
+            self.assertTrue(up["ok"])
+            self.assertEqual(up["source_kind"], "folder_upload")
+            self.assertTrue((ws / "src" / "app.py").is_file())
+            self.assertFalse((ws / ".env").exists())
+            self.assertFalse((ws / "node_modules").exists())
+            self.assertIn("Uploaded note", (ws / "PROJECT_BRAIN.md").read_text(encoding="utf-8"))
+
+            # 2. ZIP upload via HTTP /api/new-project-upload (create-only, auto_run=False) + /api/start
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w") as zf:
+                zf.writestr("zipped-repo/hello.py", "print('from zip')\n")
+                zf.writestr("zipped-repo/.env", "TOKEN=secret\n")
+            zb64 = base64.b64encode(zbuf.getvalue()).decode("ascii")
+
+            b1 = AgentSpec("A1", "codex", str(root / "p1"))
+            b2 = AgentSpec("A2", "agy", str(root / "p2"))
+            srv = create_hud_server(
+                host="127.0.0.1", port=0, name="Upload HUD", backend="local",
+                workspace_dir=ws, runs_archive_dir=runs, arsenal_dir=ars, ops_room_dir=ops,
+                builders=[b1, b2], judges=[],
+                executor=lambda *a, **k: ExecResult(True, 0, "done", "", 0.01, False, []),
+            )
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=15)
+                conn.request(
+                    "POST", "/api/new-project-upload",
+                    json.dumps({"title": "Zip Project", "goal": "Audit zip", "auto_run": False, "zip_b64": zb64}),
+                    {"Content-Type": "application/json"},
+                )
+                resp = conn.getresponse()
+                data = json.loads(resp.read().decode("utf-8"))
+                conn.close()
+                self.assertEqual(resp.status, 200)
+                self.assertTrue(data["imported"])
+                self.assertFalse(data["engine_started"])
+                self.assertTrue((ws / "hello.py").is_file())
+                self.assertFalse((ws / ".env").exists())
+                self.assertIn("Audit zip", (ws / "BOARD.md").read_text(encoding="utf-8"))
+
+                # Now explicitly start via /api/start
+                conn2 = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=15)
+                conn2.request("POST", "/api/start", json.dumps({"extra_rounds": 1}), {"Content-Type": "application/json"})
+                resp2 = conn2.getresponse()
+                data2 = json.loads(resp2.read().decode("utf-8"))
+                conn2.close()
+                self.assertEqual(resp2.status, 200)
+                self.assertTrue(data2["ok"])
+                self.assertTrue(data2["engine_started"])
+                for _ in range(60):
+                    c3 = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                    c3.request("GET", "/api/live")
+                    live_d = json.loads(c3.getresponse().read().decode("utf-8"))
+                    c3.close()
+                    if not live_d.get("running"):
+                        break
+                    time.sleep(0.05)
+            finally:
+                srv.shutdown()
+                th.join(timeout=5)
+                srv.server_close()
 
 
 if __name__ == "__main__":
