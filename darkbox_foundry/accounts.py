@@ -715,23 +715,27 @@ def collect_accounts_state(
             "copilot": display_pool(cp_dirs),
         }
         slot_assignments: Dict[str, str] = {}
+        backup_for: Dict[str, List[str]] = {}
         for spec in b_specs:
             bpaths = display_pool(spec.profile_dirs)
             if bpaths:
                 slot_assignments[bpaths[0]] = "builder_primary"
                 for bp in bpaths[1:]:
                     slot_assignments.setdefault(bp, "builder_backup")
+                    backup_for.setdefault(bp, []).append(bpaths[0])
         for spec in j_specs:
             jpaths = display_pool(spec.profile_dirs)
             if jpaths:
                 slot_assignments[jpaths[0]] = "judge_primary"
                 for jp in jpaths[1:]:
                     slot_assignments.setdefault(jp, "judge_backup")
+                    backup_for.setdefault(jp, []).append(jpaths[0])
         cpaths = display_pool(cp_dirs)
         if cpaths:
             slot_assignments[cpaths[0]] = "advisor"
             for cp in cpaths[1:]:
                 slot_assignments.setdefault(cp, "advisor_backup")
+                backup_for.setdefault(cp, []).append(cpaths[0])
 
         default_slot = f"~/.darkbox-profiles/{ad}-main" if is_demo else _display_path(eff_proot / f"{ad}-main", eff_home)
         if is_demo:
@@ -842,6 +846,7 @@ def collect_accounts_state(
             "profile_dirs": configured_raw,
             "role_profiles": role_profiles,
             "slot_assignments": slot_assignments,
+            "backup_for": backup_for,
             "peer_counts": {"builder": len(b_specs), "judge": len(j_specs)},
             "slots": slot_details,
             "default_slot": default_slot,
@@ -1139,13 +1144,23 @@ def build_roles_from_payload(
                     return []
                 peers = [spec for spec in existing if spec.adapter.strip().lower() == ad]
                 by_first = {_display_path(spec.profile_dirs[0], eff_home): spec for spec in peers if spec.profile_dirs}
+                # The flat dropdown list loses both membership and failover order.
+                # Keep each surviving primary's ordered pool, then share only
+                # backups with no remaining owner in this vendor and role.
+                retained = {}
+                for primary in primaries:
+                    peer = by_first.get(primary)
+                    previous = [_display_path(path, eff_home) for path in peer.profile_dirs[1:]] if peer else []
+                    retained[primary] = [path for path in previous if path in backups]
+                assigned = {path for pool in retained.values() for path in pool}
+                shared = [path for path in backups if path not in assigned]
                 prefix = "Agent" if role == "builder" else "Judge"
                 cap = ad.capitalize()
                 used_ids: set[str] = set()
                 out_specs: List[AgentSpec] = []
                 seq = 1
                 for p in primaries:
-                    group = [p, *backups]
+                    group = [p, *retained[p], *shared]
                     matched = by_first.get(p)
                     if matched is not None and matched.id not in used_ids:
                         new_id = matched.id

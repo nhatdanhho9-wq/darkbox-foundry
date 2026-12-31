@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sys
+import time
 from pathlib import Path
 import tempfile
 
@@ -65,6 +67,15 @@ REVIEWS = (
 
 def demo_turn(spec: AgentSpec, prompt: str, cwd: Path, **options) -> ExecResult:
     """Preview a round without invoking models, shell commands or user code."""
+    # Evidence capture holds Running long enough for one HUD poll. Unset in normal use.
+    raw_delay = os.environ.get("FOUNDRY_DEMO_TURN_DELAY", "")
+    if raw_delay:
+        try:
+            delay_val = float(raw_delay)
+        except ValueError:
+            delay_val = 0.0
+        if delay_val > 0.0:
+            time.sleep(min(delay_val, 3.0))
     if options.get("read_only"):
         sample = {name.lower(): (score, summary) for name, _focus, score, summary in REVIEWS}
         score, summary = sample.get(spec.adapter.strip().lower(), (92, "Sample review."))

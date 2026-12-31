@@ -6,6 +6,7 @@ HUD_HTML = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DarkBox Foundry • Live HUD</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23ff6b2c' d='M2 5h32l-5 7H7zM8 15h20l-5 7h-2v9h-6v-9h-2z'/%3E%3C/svg%3E">
 <style>
 :root{
  color-scheme:dark;
@@ -30,11 +31,11 @@ h1{font-size:28px;letter-spacing:-.8px;line-height:1.2}
 h2{font-size:16px;letter-spacing:-.25px;display:flex;align-items:center;gap:10px}
 h2 svg{color:var(--accent)}
 .sub,small{font-size:14px;color:#e1e2e4}
-.wrap{max-width:1510px;margin:auto;padding:0 3.6vw}
+.wrap{width:100%;max-width:2560px;margin:0 auto;padding:0 clamp(16px,1.4vw,28px)}
 .flex,.spread,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .spread{justify-content:space-between}
 header{border-bottom:1px solid var(--line);background:#141517}
-.capbar{display:none;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 3.6vw;border-bottom:1px solid var(--line);background:#131416}
+.capbar{display:none;gap:6px;flex-wrap:wrap;align-items:center;padding:8px clamp(16px,1.4vw,28px);border-bottom:1px solid var(--line);background:#131416}
 .capbar b{font-size:13px;font-weight:700}
 header .wrap{min-height:66px}
 .brand{font-size:18px;letter-spacing:-.45px;font-weight:700;gap:11px}
@@ -48,14 +49,16 @@ header .wrap{min-height:66px}
 #pauseBtn{margin-left:9px;min-height:32px}
 .project{padding:24px 0 22px}
 #quick{display:none}
-#review,#capabilities{scroll-margin-top:12px}
+#review,#capabilities,#agents{scroll-margin-top:12px}
 #runSelect{max-width:185px;background:var(--panel)}
 .grid{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr);gap:20px;align-items:start;padding-bottom:30px}
 .stack{display:grid;gap:18px}
 section,dialog{background:var(--panel);border:1px solid var(--line);border-radius:14px;color:inherit}
 .head{padding:16px 20px;border-bottom:1px solid var(--line);min-height:58px}
 .pad{padding:18px 20px}
-.ghost{background:transparent;border-color:transparent;color:var(--muted);min-height:30px;padding:0 4px}
+.ghost{background:#181a21;border-color:#525766;color:#dfe2ea;min-height:32px;padding:0 11px}
+.ghost:hover:not(:disabled){border-color:var(--accent);background:#282c36;color:var(--text)}
+#noteBtn{min-height:38px;padding:0 12px}
 .compose{margin:18px 20px 0;background:var(--sink);border:1px solid #8a8b8d;border-radius:10px;padding:12px}
 textarea,input{background:var(--sink);display:block;width:100%}
 textarea{resize:vertical;min-height:62px;padding:8px}
@@ -106,7 +109,7 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 #fileModal{width:min(920px,94vw)}
 #accountsBtn{min-height:32px;border-color:#727375;background:#222325;color:#eaebed}
 #accountsBtn:hover{background:#2f3032;border-color:var(--accent)}
-#accountsModal{width:min(980px,96vw);padding:0;overflow:hidden}
+#accountsModal{width:min(1120px,96vw);padding:0;overflow:hidden}
 #accountsModal .acc-wrap{display:flex;flex-direction:column;max-height:min(88vh,90dvh);overflow:hidden}
 #accountsModal .acc-head,#accountsModal .acc-foot{flex:none;padding:16px 20px;border-bottom:1px solid var(--line);background:#151618}
 #accountsModal .acc-foot{border-bottom:none;border-top:1px solid var(--line);position:relative;z-index:3}
@@ -118,7 +121,13 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 #accountsModal input[type="radio"]:checked{border-color:#fff;background:radial-gradient(circle at center,#222325 0 4px,#d6d7d9 5px)}
 #accountsModal input:disabled{border-color:#cecfd1;background:#303133;opacity:1}
 #accountsModal label{white-space:nowrap}
+#accountsModal label[hidden]{display:none}
+#accountsModal .acc-foot label{padding:4px 9px;border:1px solid var(--line);border-radius:6px}
+#accountsModal .acc-foot p{margin:0 0 6px}
+#accountsModal #profileStatus{font-size:13px}
+#accountsModal #saveHint{font-size:12px}
 #accountsSummary{font-size:13px;line-height:1.4}
+.no-advisor-opt{padding:4px 9px;border-radius:6px;border:1px solid #404452;background:#1b1d24}
 .acc-cmd,.acc-cmd code{font-size:15px;line-height:1.45}
 #accountPill{font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px;border:1px solid #695434;background:#261f14}
 #accountPill.good{border-color:#2a725a;background:#132c24}
@@ -165,8 +174,15 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .chk-inline input{width:15px;height:15px;margin:0;accent-color:var(--amber)}
 .slot-row{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;width:100%;min-width:0}
 .slot-row .slot-pill{flex:1 1 0;min-width:0}
+.slot-pair{color:#fbd498;font:600 12px/1.4 var(--sans);max-width:24%;overflow-wrap:anywhere}
+@media(max-width:960px){
+ .slot-row:has(.slot-pair){flex-wrap:wrap}
+ .slot-pair{max-width:100%;flex-basis:100%;order:1}
+}
 .slot-actions{display:inline-flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
 .slot-actions .slot-login{min-width:92px;text-align:center}
+.slot-rm{min-height:30px;min-width:28px;padding:0 7px;border:1px solid #3f4656;background:#181a20;color:#9aa3b4;font-size:15px;line-height:1}
+.slot-rm:hover:not(:disabled){border-color:#ef4444;color:#fca5a5;background:#341319}
 .slot-role-select{min-height:30px;min-width:168px;padding:4px 8px;border-radius:6px;border:1px solid #3f4656;background:#181a20;color:#cbd5e1;font:600 12.5px/1.2 var(--sans);cursor:pointer}
 .slot-role-select[data-kind="builder_primary"]{border-color:#f59e0b;background:#2b1e0a;color:#fde68a}
 .slot-role-select[data-kind="builder_backup"]{border-color:#925810;border-style:dashed;background:#1d160b;color:#f3c478}
@@ -288,15 +304,20 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
 #agents div{padding:9px 12px;background:var(--panel);border:1px solid var(--line);border-radius:9px;font-size:13px}
 #agents small{font-size:12px;display:block;margin-top:3px}
 #agents b{color:var(--accent)}
-.brief{grid-template-columns:1.32fr 1fr;gap:20px}
+.brief{align-items:start;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr);gap:20px}
 #pilot,#shots{padding:15px 20px}
 #askBtn{flex:none;min-width:68px}
 #pilot form{display:flex;gap:10px;margin-top:12px}
 #pilotLabel{font-size:13px;color:var(--muted);margin-top:5px}
 #answer{white-space:pre-wrap;margin:8px 0}
-#galleryBox{gap:12px;margin-top:8px}
-#galleryBox img{width:180px;height:auto;display:block;margin:0}
-#galleryBox a{display:flex;gap:16px;align-items:center;text-decoration:none;color:var(--muted)}
+#galleryBox{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,254px),1fr));gap:9px 14px;margin-top:8px;max-height:175px;overflow-y:auto;scrollbar-color:#686a73 transparent}
+#galleryBox a{min-width:0;padding:2px;border-radius:6px}
+#galleryBox a:hover,#galleryBox a:focus-visible{background:#ffffff0e;outline-offset:-2px}
+#galleryBox span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;max-width:100%}
+#shotCount{font:12px var(--mono);color:var(--muted);margin-left:auto}
+#rolesNotice{padding:9px 12px;margin-bottom:12px;border-left:3px solid var(--copper);background:#2b2119;color:#ffd8ad}
+#galleryBox img{width:clamp(120px,7vw,145px);height:76px;display:block;flex:none;margin:0}
+#galleryBox a{display:flex;gap:10px;align-items:center;text-decoration:none;color:var(--muted)}
 .project{padding:14px 0}
 @media(max-width:820px){
  #pipeline{grid-template-columns:repeat(2,1fr);gap:6px}
@@ -305,12 +326,14 @@ pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;m
  #agents div{padding:7px}
  .brief,.grid{display:contents}
  #pilot,#shots{padding:10px 12px}
+ #galleryBox{grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr))}
  #galleryBox a{width:100%;flex-direction:column;gap:6px;align-items:start}
  #galleryBox img{width:100%}
  main.wrap{display:flex;flex-direction:column;padding-bottom:16px}
  main section{margin-bottom:12px}
  #shots{order:1}
- #agents,#review{order:2}
+ #quotaNotice,#agents,#review{order:2}
+ body.has-benched #quotaNotice,body.has-benched #agents{order:0}
  #workspace,#capabilities,#arsenal,#insights section:not(#review){order:3}
  .project{padding:8px 0}
  header .flex{flex:1 1 100%;justify-content:space-between}
@@ -367,8 +390,18 @@ section:hover{border-color:#55565b}
 #answer:empty{display:none}
 #actions{padding:12px 16px;margin-bottom:14px;border:1px solid #945931;border-left:4px solid var(--copper);border-radius:6px;background:#281d14;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 #actions b{color:#ffc06a}
+#quotaNotice{margin-bottom:10px;padding:8px 12px;background:#231b13;border:1px solid #77502a;border-left:3px solid #ffb358;border-radius:6px;font-size:13px}
+#quotaNotice>div:first-child{flex:1 1 420px;max-height:8em;overflow:auto}
+#quotaNotice strong,#quotaNotice time,#quotaNotice svg{color:#ffca80}
+#quotaNotice svg{vertical-align:-2px;margin-right:6px}
+#quotaNotice time{font:600 13px var(--mono);font-variant-numeric:tabular-nums}
+#quotaNotice button{min-height:32px;padding:0 9px}
+@media(max-width:460px){
+ #quotaNotice .flex{width:100%;gap:6px}
+ #quotaNotice button{flex:1 1 auto;min-height:38px;padding:0 6px}
+}
 #actionList{white-space:pre-line}
-#galleryBox img{border:1px solid #46484d;width:220px}
+#galleryBox img{border:1px solid #46484d}
 #galleryBox a{font:13px var(--mono);color:var(--accent);max-width:100%}
 #councilPill{font:700 13px var(--mono);letter-spacing:1px}
 #councilPill.good{background:#12352b;border:1px solid #25684e}
@@ -439,8 +472,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
 @media(min-width:821px){
- #galleryBox a{flex-wrap:wrap}
- #galleryBox img{width:310px;max-width:100%}
+ #pilot{min-height:150px}
 }
 #pipeline div:not(:last-child):after{right:4px}
 #pipeline div:last-child:after{display:none}
@@ -530,7 +562,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #switchBtn{color:#bae6fd;background:linear-gradient(180deg,#172d44,#0f1f30);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.16),0 0 10px rgba(56,189,248,.14)}
 #accountsBtn,[data-open="accountsBtn"]{color:#fde68a;background:linear-gradient(180deg,#443217,#2c1f0c);border-color:#fbbf24;box-shadow:inset 0 1px rgba(254,240,138,.2),0 0 12px rgba(251,191,36,.16)}
 [data-open="attachBtn"]{color:#fcd34d;background:linear-gradient(180deg,#3d260b,#261807);border-color:#f59e0b}
-#pauseBtn,#stopSwitch{color:#fca5a5;background:linear-gradient(180deg,#4a1e24,#2e1217);border-color:#ef4444;box-shadow:inset 0 1px rgba(254,202,202,.16),0 0 12px rgba(239,68,68,.18)}
+#stopSwitch,#pauseBtn.is-live{color:#fca5a5;background:linear-gradient(180deg,#4a1e24,#2e1217);border-color:#ef4444;box-shadow:inset 0 1px rgba(254,202,202,.16),0 0 12px rgba(239,68,68,.18)}
 [data-remove]:hover:not(:disabled){border-color:#ef4444;color:#fca5a5;background:#341319}
 :is(#newBtn,#preview,#mcpBtn,[data-open="mcpBtn"],#switchBtn,#probeBtn,#accountsBtn,[data-open="accountsBtn"],[data-open="attachBtn"],#pauseBtn,#stopSwitch,#spawnSeparate,#simulateLive,button.primary):hover:not(:disabled){filter:brightness(1.13);transform:translateY(-1px)}
 :is(#newBtn,#preview,#mcpBtn,[data-open="mcpBtn"],#switchBtn,#probeBtn,#accountsBtn,[data-open="accountsBtn"],[data-open="attachBtn"],#pauseBtn,#stopSwitch,#spawnSeparate,#simulateLive,button.primary):active:not(:disabled){filter:brightness(.97);transform:translateY(1px)}
@@ -546,9 +578,32 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  #agents{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
  #agents .advisor-card:last-child:nth-child(odd){grid-column:1/-1}
 }
+#agents:empty{display:none}
 @media(min-width:1300px){
- #agents{grid-template-columns:repeat(7,minmax(0,1fr))}
- .project{padding-block:11px}
+ header .wrap{min-height:60px}
+ #agents{grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr))}
+ .project{padding-block:10px}
+ #pipeline div{padding:10px 18px}
+ #forge{width:40%;left:26%}
+}
+@media(min-width:1600px){
+ #agents{grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:10px;margin-bottom:14px}
+ .brief,.grid{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px}
+ .brief{margin-bottom:14px}
+ .grid{padding-bottom:24px}
+ .stack,#insights{gap:14px}
+ #pilot,#shots{padding:13px 18px}
+ .head{padding:12px 18px;min-height:48px}
+ .pad{padding:14px 18px}
+ .compose{margin:14px 18px 0;padding:10px 12px}
+ #toolsBox{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:10px}
+ #toolsBox .tool{margin-top:0;padding:9px 11px;border:1px solid #262933;border-radius:8px;background:#101218}
+ .judge{grid-template-columns:minmax(0,1fr) auto}
+ .judge b{display:inline}
+ .judge .sub{display:inline;margin:0 0 0 10px}
+}
+@media(min-width:2200px){
+ .brief,.grid{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:20px}
 }
 #switchModal{width:min(480px,94vw);padding:22px}
 #switchModal p{margin:10px 0;color:#d5d6da}
@@ -559,6 +614,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #switchError{color:#ffb7b7}
 #savedLabel{display:inline-flex;align-items:center;gap:8px;padding:3px 4px 3px 10px;border-radius:8px;border:1px solid #354963;background:#121824;font:700 11.5px var(--mono);letter-spacing:.35px;color:#7dd3fc;min-width:0}
 #runSelect{min-width:0;min-height:30px;max-width:236px;border-color:#3f5675;background:#0c111a;color:#f1f5f9}
+@media(min-width:1600px){#runSelect{max-width:290px}}
 @media(max-width:820px){
  #savedLabel{grid-column:1/-1;grid-row:1;width:100%;justify-content:space-between}
  #runSelect{flex:1;max-width:none}
@@ -568,6 +624,8 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 @media(max-width:460px){
  #simulateLive{min-height:28px;padding:0 9px;font-size:11.5px}
  .gauge svg{width:38px;height:38px}
+ #quick a{display:flex;flex-direction:column;gap:2px;padding:6px 8px;font-size:12.5px}
+ #quick b{float:none;font-size:13px}
 }
 </style>
 </head>
@@ -593,8 +651,17 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  <nav id="quick" aria-label="Project overview">
   <a href="#review">Final Score <b id="quickScore"></b></a>
   <a href="#capabilities">Tools <b id="quickTools"></b></a>
+  <a href="#agents">AI Team <b id="quickTeam"></b></a>
  </nav>
+ <aside id="rolesNotice" role="status" hidden></aside>
  <div id="pipeline" aria-label="Live pipeline"></div>
+ <aside id="quotaNotice" class="spread" hidden>
+  <div><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="2.5" width="3.5" height="11" rx="1"/><rect x="9.5" y="2.5" width="3.5" height="11" rx="1"/></svg><strong role="status" id="quotaCount"></strong> <span id="quotaDetails"></span></div>
+  <div class="flex">
+   <button type="button" id="toggleBenched" aria-controls="agents" aria-expanded="false">Show benched cards</button>
+   <button type="button" data-open="accountsBtn">Accounts &amp; Roles</button>
+  </div>
+ </aside>
  <div id="agents"></div>
  <aside id="actions" hidden role="status"><div><b>Action Needed</b><div id="actionList"></div></div>
   <div class="flex"><button data-open="accountsBtn">Accounts &amp; Roles</button><button data-open="attachBtn">+ Attach Tool</button><button data-open="mcpBtn">Connect MCP</button></div></aside>
@@ -609,7 +676,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
    <form id="ask"><input id="question" aria-label="Ask Advisor" required maxlength="3000" placeholder="What should we check next?"><button class="primary" id="askBtn">Ask</button></form>
    <p id="answer" role="status"></p><button id="plan" hidden>Send Plan → Team Board</button>
   </section>
-  <section id="shots"><h2><i data-icon="files"></i>Product Preview</h2><div id="galleryBox" class="chips"></div></section>
+  <section id="shots"><h2><i data-icon="files"></i>Product Preview <span id="shotCount"></span></h2><div id="galleryBox" class="chips"></div></section>
  </div>
  <div class="grid">
  <div class="stack">
@@ -632,7 +699,6 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  <div class="stack" id="insights">
   <section id="review"><div class="head spread"><h2><i data-icon="shield"></i>Zone 2 Council</h2><div class="flex"><button type="button" class="acc-mini" id="judgeBtn" title="Run Layer 1 + Zone 2 Judge Council without running Zone 1 Builders">Re-run Judge</button><span id="councilPill"></span></div></div>
    <div class="pad" id="councilBox"></div>
-   <div class="pad" id="slotState" hidden></div>
   </section>
   <section id="capabilities"><div class="head spread"><h2><i data-icon="box"></i>Capabilities &amp; Tools</h2><span class="sub" id="toolStat"></span></div>
    <div class="pad"><div class="flex"><button class="primary" id="attachBtn">+ Attach Tool / Device</button><button id="probeBtn">Refresh Capabilities</button></div>
@@ -642,6 +708,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
   </section>
   <section><div class="head spread"><h2><i data-icon="team"></i>Team &amp; Arsenal</h2><span class="sub" id="arsenalStat"></span></div>
    <div class="pad"><div id="rosterBox"></div><div class="sub" id="arsenalDetail"></div></div>
+   <div class="pad" id="slotState" hidden style="border-top:1px solid var(--line)"></div>
   </section>
  </div>
  </div>
@@ -682,13 +749,13 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  <div class="upload-row">
   <button type="button" class="acc-mini" id="pickFolderBtn">📁 Upload Folder</button>
   <button type="button" class="acc-mini" id="pickZipBtn">📦 Upload .zip</button>
-  <span class="upload-chip" id="uploadPicked" hidden><span id="uploadLabel"></span><button type="button" id="clearUploadBtn" title="Clear selected upload">×</button></span>
+  <span class="upload-chip" id="uploadPicked" hidden><span id="uploadLabel"></span><button type="button" id="clearUploadBtn" title="Clear selected upload" aria-label="Clear selected upload">×</button></span>
   <input type="file" id="folderPicker" webkitdirectory multiple hidden>
   <input type="file" id="zipPicker" accept=".zip" hidden>
  </div>
- <input id="projectSource" maxlength="512" placeholder="Or paste GitHub URL (https://...) or server folder path">
+ <input id="projectSource" maxlength="512" placeholder="GitHub URL or server path">
  <p class="sub">Upload a folder or .zip directly from this computer (works with remote servers), or paste a public https:// GitHub URL or server path. Skips .env secrets, symlinks, node_modules, .venv and target/ automatically.</p>
- <label for="projectVerify">Test / verify command (optional — auto-detected if blank)</label><input id="projectVerify" maxlength="200" placeholder="Auto-detect (unittest, pytest, npm test, cargo test, go test)">
+ <label for="projectVerify">Test / verify command (optional — auto-detected if blank)</label><input id="projectVerify" maxlength="200" placeholder="Example: pytest or npm test">
  <label for="goal">Initial goal (optional — saved to the board until you click Start Run)</label><textarea id="goal" rows="4"></textarea>
  <label class="chk-inline"><input type="checkbox" id="startImmediately"> Start AI team immediately after creating</label>
  <p class="bad" id="projectError" role="alert"></p>
@@ -727,12 +794,13 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
     </div>
     <div class="flex">
      <button type="button" id="importHomeBtn">Import $HOME Login</button>
+     <button type="button" id="refreshQuotaBtn">Refresh Quota</button>
      <button type="button" id="refreshAccountsBtn">Refresh Status</button>
     </div>
    </div>
    <div id="accountsBanner" class="acc-banner" hidden></div>
    <div id="accountsQuotaAlert" hidden role="status"></div>
-   <p class="acc-guide" id="accountsGuide">Each row is 1 account profile. Primary accounts run together; Backup accounts step in automatically when any Primary hits a limit or error.</p>
+   <p class="acc-guide" id="accountsGuide">Primary accounts run in parallel. Each backup lists the profiles it covers. New backups are shared by all primaries in the same CLI and role.</p>
    <div id="codexDeviceBox" class="device-box" hidden></div>
    <div id="accountsList" class="stack"></div>
   </div>
@@ -741,8 +809,8 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
    <p class="sub" id="saveHint">Writes foundry.toml and reloads the roster.</p>
    <div class="spread">
     <div class="flex">
-     <label><input type="radio" name="copilotVendor" value="" id="copilotNoneRadio" aria-label="No Advisor"> No Advisor</label>
      <span class="sub" id="accountsSummary" aria-live="polite"></span>
+     <label class="no-advisor-opt" title="Clear the advisor role from all profiles"><input type="radio" name="copilotVendor" value="" id="copilotNoneRadio" aria-label="No Advisor"> No Advisor</label>
     </div>
     <div class="flex">
      <button type="button" id="cancelAccountsBtn">Cancel</button>
@@ -854,7 +922,7 @@ function council(v){
     </div>`+
     (l.judges||[]).map(j=>{
       const r=j.verdict||{}, ok=j.ok!==false&&r.pass;
-      return `<div class="judge"><div><b>${esc(j.judge)}</b><span class="sub">${esc(r.summary)}</span></div>
+      return `<div class="judge"><div><b>${esc(j.judge)}</b><span class="sub${v.demo?' sample-summary':''}">${esc(r.summary)}</span></div>
       <span class="points ${ok?'good':'bad'}">${j.ok===false?'Unavailable':esc(r.score)+' / 100'}</span></div>`;
     }).join('')+(l.blockers||[]).map(s=>`<p class="bad">${esc(s)}</p>`).join('');
 }
@@ -879,18 +947,26 @@ $('plan').onclick=async()=>{
   }
   $('plan').disabled=false;
 };
-let simulatedAt=0;
+let simulatedAt=0, showBenched=false, lastQuotaDetails='';
+$('toggleBenched').onclick=()=>{
+  showBenched=!showBenched;
+  renderRoles(latest,latest.live_status||{});
+  if(compactBoard.matches&&showBenched)$('agents').scrollIntoView({behavior:'smooth',block:'nearest'});
+};
 const two=n=>String(n).padStart(2,'0');
 function tickRoles(){
   const now=Date.now()/1000;
-  for(const clock of document.querySelectorAll('#agents time[data-epoch]')){
+  const isVi=document.documentElement.lang==='vi';
+  for(const clock of document.querySelectorAll('#agents time[data-epoch],#quotaDetails time[data-epoch]')){
     const kind=clock.dataset.kind;
     const elapsed=kind==='elapsed';
     const secs=Math.max(0,Math.floor((Number(clock.dataset.epoch)-now)*(elapsed?-1:1)));
     const hours=Math.floor(secs/3600),mins=Math.floor(secs/60)%60;
     const text=kind==='reset'
-      ?(hours>=24?Math.floor(hours/24)+'d '+two(hours%24)+'h':hours?two(hours)+'h '+two(mins)+'m':two(mins)+'m '+two(secs%60)+'s')
-      :(hours?two(hours)+':':'')+two(mins)+':'+two(secs%60);
+      ?(isVi
+        ?(hours>=24?Math.floor(hours/24)+'n '+two(hours%24)+'g':hours?two(hours)+'g '+two(mins)+'p':two(mins)+'p '+two(secs%60)+' giây')
+        :(hours>=24?Math.floor(hours/24)+'d '+two(hours%24)+'h':hours?two(hours)+'h '+two(mins)+'m':two(mins)+'m '+two(secs%60)+'s'))
+      :(hours||kind==='cooldown'?two(hours)+':':'')+two(mins)+':'+two(secs%60);
     if(clock.textContent!==text)clock.textContent=text;
   }
 }
@@ -906,16 +982,34 @@ function gauge(label,value,reset){
     <text x="24" y="28" fill="currentColor" text-anchor="middle" font-size="12">${amount}</text></svg>
     ${reset?`<time data-kind="reset" data-epoch="${Number(reset)}"></time>`:'<time>N/A</time>'}</span>`;
 }
+function renderQuotaNotice(items){
+  const count=items.length;
+  $('quotaNotice').hidden=!count;
+  document.body.classList.toggle('has-benched',count>0);
+  if(!count)showBenched=false;
+  const summary=count?tr(count+' '+(count===1?'account':'accounts')+' temporarily benched')+':':'';
+  if($('quotaCount').textContent!==summary)$('quotaCount').textContent=summary;
+  const details=items.join(' · ');
+  if(details!==lastQuotaDetails){
+    $('quotaDetails').innerHTML=details;
+    lastQuotaDetails=details;
+  }
+  const toggle=$('toggleBenched');
+  toggle.setAttribute('aria-expanded',String(showBenched));
+  const text=tr(showBenched?'Hide benched cards':'Show benched cards');
+  if(toggle.textContent!==text)toggle.textContent=text;
+}
 function renderRoles(d,status){
   $('simulateLive').hidden=d.backend!=='demo';
   if(d.running&&simulatedAt){
     simulatedAt=0;
     $('simulateLive').setAttribute('aria-pressed','false');
-    $('simulateLive').textContent='Simulate Live';
+    $('simulateLive').textContent=tr('Simulate Live');
   }
   $('simulateLive').disabled=d.running;
   const sample=d.backend==='demo'&&simulatedAt;
   const now=Date.now()/1000;
+  const withdrawn=[];
   function card(a,role,i){
     const r=status[role]?.find?.(x=>x.id===a.id)||a;
     const advisor=role==='advisor';
@@ -923,14 +1017,27 @@ function renderRoles(d,status){
     if(sample)q={five_hour_remaining_pct:[74,12,39,89,62,24,92][i%7],weekly_remaining_pct:[52,29,81,12,70,91,34][i%7],
       five_hour_resets_at:sample+6130+i*151,weekly_resets_at:sample+581240-i*5600,
       started_at:i%3===0||advisor?sample-84-i*17:null,resets_at:i===1?sample+6130:null};
-    const deadline=q.cooldown_resets_at||q.resets_at;
-    const benched=!sample&&r.status==='benched';
-    const cooling=benched||(deadline>now)||Boolean(!sample&&q.exhausted);
+    const windowName=q.exhausted_window;
+    const deadline=q.cooldown_resets_at||q.resets_at||
+      (windowName==='7d'?q.weekly_resets_at:windowName==='5h'?q.five_hour_resets_at:null);
+    // A completed round can still say "benched" after the live quota has recovered.
+    const benched=!sample&&q.exhausted!==false&&(r.status==='benched'||a.active_slot===0);
+    const cooling=benched||deadline>now||(!sample&&(q.exhausted||(q.exhausted!==false&&r.status==='cooling')));
+    const label=advisor?'Command Advisor':a.id;
+    if(!sample&&cooling&&!a.has_healthy_backup){
+      const reason=tr(windowName==='5h'?'5h exhausted':windowName==='7d'?'7d exhausted':'Cooldown');
+      const reset=deadline>now?` · ${tr('Resets in')} <time data-kind="cooldown" data-epoch="${Number(deadline)}"></time>`:'';
+      const email=a.account_email?esc(a.account_email)+' · ':'';
+      const limit=a.backup_exhausted_window;
+      const backup=limit==='5h'?'Backup also out of 5h quota':limit==='7d'?'Backup also out of 7d quota':
+        a.slot_count>1?'No backup available':'';
+      withdrawn.push(`<b>${esc(advisor?tr(label):label)}</b> (${email}${reason}${reset})${backup?' · '+tr(backup):''}`);
+      if(!showBenched)return '';
+    }
     const started=!benched&&(q.started_at||(!sample&&r.status==='running'?r.started_at:null));
     const state=cooling?'cooldown':started?'working':'idle';
     const timer=started||(deadline>now)?`<time data-kind="${deadline>now?'cooldown':'elapsed'}" data-epoch="${Number(deadline>now?deadline:started)}"></time>`:
       `<time>${Number(q.elapsed_sec||r.elapsed_sec||0).toFixed(1)}s</time>`;
-    const label=advisor?'Command Advisor':a.id;
     const roleTag=role==='builders'?'Builder':advisor?'Advisor':'Judge';
     const ad=String(a.adapter||'').toLowerCase();
     const vendorNames={agy:'AGY',codex:'CODEX',grok:'GROK',claude:'CLAUDE',opencode:'OPENCODE',custom:'CLI'};
@@ -951,6 +1058,14 @@ function renderRoles(d,status){
   const html=d.builders.map((a,i)=>card(a,'builders',i)).join('')+
     d.judges.map((a,i)=>card(a,'judges',i+d.builders.length)).join('')+card(d.advisor_agent||{},'advisor',6);
   if(html!==lastRoles){$('agents').innerHTML=html;lastRoles=html;}
+  const totalCards=d.builders.length+d.judges.length+1;
+  const activeCards=Math.max(0,totalCards-withdrawn.length);
+  const qt=$('quickTeam');
+  if(qt){
+    qt.textContent=`${activeCards}/${totalCards}`;
+    qt.className=withdrawn.length?'warn':'good';
+  }
+  renderQuotaNotice(withdrawn);
   tickRoles();
 }
 function renderSeparateBoxes(d){
@@ -973,7 +1088,7 @@ let lastRoles;
 $('simulateLive').onclick=()=>{
   simulatedAt=simulatedAt?0:Date.now()/1000;
   $('simulateLive').setAttribute('aria-pressed',String(!!simulatedAt));
-  $('simulateLive').textContent=simulatedAt?'Stop simulation · Sample quota':'Simulate Live';
+  $('simulateLive').textContent=tr(simulatedAt?'Stop simulation · Sample quota':'Simulate Live');
   render(latest);
 };
 let lastToolMarkup;
@@ -981,12 +1096,19 @@ function render(d){
   const status=d.live_status||{phase:'IDLE',builders:[],judges:[]};
   if(latest.runs?.active_workspace.title!==d.runs.active_workspace.title){
     projectEpoch++;
+    showBenched=false;
     $('answer').textContent='';
     $('question').value='';
     $('plan').hidden=true;
   }
   const advisor=d.backend==='demo'?d.copilot||'Demo':d.advisor??d.copilot;
-  $('pilotLabel').textContent=d.backend==='demo'?'Demo chat · simulated replies':advisor||'';
+  const advAgent=d.advisor_agent||{};
+  const advVendor={agy:'AGY',codex:'Codex',grok:'Grok',claude:'Claude',opencode:'OpenCode'}[String(advisor||'').toLowerCase()]||advisor||'';
+  const advModel=advAgent.model?` · ${advAgent.model}`:'';
+  const pilotSrc=d.backend==='demo'?'Demo chat · simulated replies':(advVendor?`${advVendor}${advModel} · Read-only`:'');
+  if($('pilotLabel').dataset.src!==pilotSrc){$('pilotLabel').dataset.src=pilotSrc;$('pilotLabel').textContent=pilotSrc;}
+  const backendSrc=d.backend==='demo'?'Demo':d.backend;
+  if($('backendPill').dataset.src!==backendSrc){$('backendPill').dataset.src=backendSrc;$('backendPill').textContent=backendSrc;}
   $('unbound').hidden=!!(d.advisor??d.copilot);
   $('ask').hidden=!advisor;
   $('question').disabled=!advisor;
@@ -994,6 +1116,12 @@ function render(d){
   applyLanguage(d.ui_language||'en');
   $('reports').value=d.report_language||'en';
   renderAlerts(d);
+  const roleStatus=d.roles_save_error||(d.pending_roles_save?'Role changes queued until the current run finishes.':'');
+  if($('rolesNotice').dataset.src!==roleStatus){
+    $('rolesNotice').dataset.src=roleStatus;
+    $('rolesNotice').textContent=roleStatus;
+    $('rolesNotice').hidden=!roleStatus;
+  }
   $('remoteAuth').hidden=d.backend==='demo'||!d.mcp_token_required||['localhost','127.0.0.1','[::1]'].includes(location.hostname);
   $('preview').hidden=!d.preview_url;
   $('preview').href=d.preview_url||'';
@@ -1008,7 +1136,6 @@ function render(d){
   const name=d.runs.active_workspace.title.replace(/^Shared Message Board\s*[-—:]?\s*/,'');
   $('foundryName').textContent=name||d.name;
   renderSeparateBoxes(d);
-  $('backendPill').textContent=d.backend==='demo'?'Demo':d.backend;
   if(d.worker_error && latest.worker_error!==d.worker_error)tell(d.worker_error);
   const gate=d.account_gate||{};
   let engine='HUD idle', engineCls='status';
@@ -1025,6 +1152,7 @@ function render(d){
   accountPill.title=tr(gate.detail||'');
   $('pauseBtn').textContent=d.paused?'Resume':'Pause';
   $('pauseBtn').classList.toggle('is-paused',!!d.paused);
+  $('pauseBtn').classList.toggle('is-live',!!(d.running||(d.backend==='demo'&&simulatedAt))&&!d.paused);
   const runs=d.runs.archived_runs, select=$('runSelect');
   const archives=document.documentElement.lang+JSON.stringify(runs.map(r=>r.name));
   if(select.dataset.archives!==archives){
@@ -1057,7 +1185,7 @@ function render(d){
   }
   const pools=[...d.builders,...d.judges].filter(a=>a.slot_count>1);
   $('slotState').hidden=!pools.length;
-  $('slotState').innerHTML=pools.map(a=>`<div class="sub">${esc(a.id)} · ${a.active_slot?'Slot '+a.active_slot+'/'+a.slot_count:'Cooling down'} · ${a.failovers} failover${a.failovers===1?'':'s'}</div>`).join('');
+  $('slotState').innerHTML=pools.map(a=>`<div class="sub">${esc(a.id)} · ${(a.quota?.exhausted&&!a.has_healthy_backup)?'Auto-benched':(a.active_slot?'Slot '+a.active_slot+'/'+a.slot_count:'Cooling down')} · ${a.failovers} failover${a.failovers===1?'':'s'}</div>`).join('');
   const caps=d.capabilities||{}, tools=caps.tools||[], chains=caps.toolchains||[];
   const strip=$('capStrip');
   if(strip){
@@ -1093,9 +1221,10 @@ function render(d){
       return b;
     }));
   }
+  $('shotCount').textContent=d.screenshots.length||'';
   if(JSON.stringify(d.screenshots)!==JSON.stringify(latest.screenshots))$('galleryBox').innerHTML=d.screenshots.map(p=>{
     const url='/api/img?path='+encodeURIComponent(p);
-    return `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${esc(p)}">${esc(p)}</a>`;
+    return `<a href="${url}" target="_blank" rel="noopener" title="${esc(p)}"><img src="${url}" alt=""><span>${esc(p)}</span></a>`;
   }).join('');
   if(!d.screenshots.length)$('galleryBox').textContent='No screenshots yet.';
   latest=d;
@@ -1214,7 +1343,7 @@ $('folderPicker').onchange=()=>{
     bytes+=f.size;
   }
   const top=(raw[0]?.webkitRelativePath||'').split('/')[0]||'folder';
-  pickedUpload={kind:'folder',files:kept,label:`${top} (${kept.length} files · ${fmtBytes(bytes)})`};
+  pickedUpload={kind:'folder',files:kept,label:`${top} (${kept.length} ${kept.length===1?'file':'files'} · ${fmtBytes(bytes)})`};
   $('projectSource').value='';
   if(!$('title').value.trim())$('title').value=top.replace(/[_-]+/g,' ');
   $('uploadLabel').textContent=pickedUpload.label;
@@ -1440,13 +1569,17 @@ function addSlot(v){
   if(!v.slots.some(s=>s.path===next))v.slots.push({path:next,authenticated:false,source:'none'});
   return next;
 }
+function slotLoginCommand(v,p){
+  const hp=p.startsWith('~/')?'$HOME/'+p.slice(2):p;
+  return `HOME="${hp}" ${v.login_cmd}`;
+}
 function renderAccountsModal(){
   if(!accountsDraft)return;
   const d=accountsDraft;
   $('accountsModeBadge').textContent=d.demo?'Demo · nothing written':(d.config_path?'Live config':'Memory only');
   $('accountsModeBadge').title=d.config_path||'';
   $('saveAccountsBtn').textContent=d.demo?'Preview only':(d.config_path?'Save Roles to foundry.toml':'Apply in Memory');
-  $('saveHint').textContent=d.demo?'Demo only. foundry.toml is not written.':(d.config_path?'Writes '+d.config_path+' and reloads the roster.':'Applies the roster in memory. No config file is attached.');
+  $('saveHint').textContent=d.pending_roles_save?'Saving again replaces the queued changes.':d.demo?'Demo only. foundry.toml is not written.':(d.config_path?'Writes '+d.config_path+' and reloads the roster.':'Changes last until shutdown. To save roles, start with foundry -c foundry.toml serve and assign them there.');
   $('accountsSubtitle').textContent=d.demo
     ?'Interactive preview: test account roles and connect actions safely without touching host files.'
     :`Manage all 5 CLIs (${d.backend} builders · ${d.judge_backend} judges) without hand-editing foundry.toml.`;
@@ -1459,6 +1592,7 @@ function renderAccountsModal(){
     if(h>0)return `${h}h${String(m).padStart(2,'0')}m`;
     return `${Math.max(1,m)}m`;
   };
+  const slotName=p=>String(p||'').split('/').pop()||p;
   const quotaAlerts=[];
   $('accountsList').innerHTML=d.vendors.map((v,idx)=>{
     const {bp,bb,jp,jb,ap}=syncDerivedFromAssignments(v);
@@ -1471,7 +1605,11 @@ function renderAccountsModal(){
     if(jp.length||jb.length) srcBits.push(`${jp.length} judge${jb.length?` + ${jb.length} backup`:''}`);
     if(ap.length) srcBits.push('Advisor');
     if(!srcBits.length) srcBits.push(v.connected?'Profile ready':'0 isolated profiles');
-    const slotsHtml=v.profile_dirs.map((p,si)=>{
+    // The API groups profiles by role after saving. Keep numbered demo rows in
+    // their original order without reordering the underlying failover pool.
+    const rows=v.profile_dirs.map((p,si)=>({p,si}));
+    if(d.demo)rows.sort((a,b)=>a.p.localeCompare(b.p,'en',{numeric:true}));
+    const slotsHtml=rows.map(({p,si})=>{
       const detail=(v.slots||[]).find(s=>s.path===p);
       const authed=!!detail?.authenticated;
       const curRole=v.slot_assignments[p]||'';
@@ -1503,12 +1641,12 @@ function renderAccountsModal(){
         if(Number.isFinite(q.weekly_pct))bits.push(`7d ${Math.round(q.weekly_pct)}%`);
         qBadge=`<span class="slot-q ok">${esc(bits.join(' · '))}</span>`;
       }
-      const rm=v.profile_dirs.length>1?`<button type="button" title="Remove account slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
+      const rm=v.profile_dirs.length>1?`<button type="button" class="slot-rm" title="Remove account slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
       const identity=p+(authed&&detail.email?' · '+detail.email:'');
-      const pill=`<span class="${pillCls}"><span class="${markCls}">${mark}</span><span class="identity" title="${esc(identity)}">${esc(p)}${authed&&detail.email?' <span class="slot-email">· '+esc(detail.email)+'</span>':''}</span>${qBadge}${rm}</span>`;
+      const pill=`<span class="${pillCls}"><span class="${markCls}">${mark}</span><span class="identity" title="${esc(identity)}">${esc(p)}${authed&&detail.email?' <span class="slot-email">· '+esc(detail.email)+'</span>':''}</span>${qBadge}</span>`;
       const rowLogin=v.supports_device_login
         ?`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-device-slot="${idx}:${si}" aria-label="Device Login for ${esc(p)}" title="Run Codex Device Login for ${esc(p)}">${authed?'Re-login':'Device Login'}</button>`
-        :`<button type="button" class="acc-mini slot-login" data-copy-slot-cmd="${idx}:${si}" aria-label="Copy login command for ${esc(p)}" title="Copy isolated terminal login command for ${esc(p)}">Copy login</button>`;
+        :`<button type="button" class="acc-mini slot-login" data-copy-slot-cmd="${idx}:${si}" aria-label="Copy login command for ${esc(p)}" title="${esc(slotLoginCommand(v,p))}">Copy login</button>`;
       const roleSelect=`<select class="slot-role-select" data-slot-assign="${idx}:${si}" data-kind="${esc(curRole)}" aria-label="Role for ${esc(p)}">
         <option value="" ${curRole===''?'selected':''}>Off (Unused)</option>
         <option value="builder_primary" ${curRole==='builder_primary'?'selected':''}>Builder · Primary</option>
@@ -1518,11 +1656,18 @@ function renderAccountsModal(){
         <option value="advisor" ${curRole==='advisor'?'selected':''} ${v.supports_copilot?'':'disabled'}>Command Advisor</option>
         ${curRole==='advisor_backup'?'<option value="advisor_backup" selected>Advisor · Backup</option>':''}
       </select>`;
-      return `<div class="slot-row">${pill}<span class="slot-actions">${rowLogin}${roleSelect}</span></div>`;
+      let pair='';
+      if(curRole.endsWith('_backup')){
+        const primaries=curRole==='builder_backup'?bp:curRole==='judge_backup'?jp:ap;
+        const previous=v.backup_for?.[p]||[];
+        const retained=primaries.filter(path=>previous.includes(path));
+        const targets=retained.length?retained:primaries;
+        const names=targets.map(path=>primaries.some(other=>other!==path&&slotName(other)===slotName(path))?path:slotName(path));
+        if(names.length)pair=`<span class="slot-pair">Backup for <code>${esc(names.join(', '))}</code></span>`;
+      }
+      return `<div class="slot-row">${pill}${pair}<span class="slot-actions">${rowLogin}${roleSelect}${rm}</span></div>`;
     }).join('');
-    const connectControl=v.supports_device_login
-      ?`<span class="acc-cmd"><code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`
-      :`<span class="acc-cmd">Terminal login: <code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`;
+    const connectControl=`<span class="acc-cmd">Default profile: <code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`;
     return `<div class="acc-card" data-vendor="${esc(v.adapter)}">
       <div class="acc-top" data-position="CLI ${idx+1} of ${d.vendors.length}${idx+1<d.vendors.length?' ↓':''}">
         <div class="acc-name"><b>${esc(v.label)}</b><code>${esc(v.adapter)}</code>${connBadge}</div>
@@ -1547,7 +1692,6 @@ function renderAccountsModal(){
     qAlert.hidden=true;
     qAlert.textContent='';
   }
-  const slotName=p=>String(p||'').split('/').pop()||p;
   for(const sel of $('accountsList').querySelectorAll('select[data-slot-assign]')){
     sel.onchange=()=>{
       const [vi,si]=sel.dataset.slotAssign.split(':').map(Number);
@@ -1593,8 +1737,7 @@ function renderAccountsModal(){
     btn.onclick=()=>{
       const [vi,si]=btn.dataset.copySlotCmd.split(':').map(Number);
       const v=accountsDraft.vendors[vi], p=v.profile_dirs[si];
-      const hp=p.startsWith('~/')?'$HOME/'+p.slice(2):p;
-      copyText(`HOME="${hp}" ${v.login_cmd}`,`Copied login command for ${slotName(p)}`);
+      copyText(slotLoginCommand(v,p),`Copied login command for ${slotName(p)}`);
     };
   }
   for(const btn of $('accountsList').querySelectorAll('button[data-import-one]')){
@@ -1702,6 +1845,21 @@ async function startCodexDeviceLogin(vendor,targetSlot=''){
     },2000);
   }
 }
+async function refreshQuota(adapter=''){
+  const btn=$('refreshQuotaBtn');
+  if(btn)btn.disabled=true;
+  showAccBanner(tr('Refreshing quota…'));
+  try{
+    const res=await post('/api/accounts/connect',{action:'refresh_quota',adapter});
+    if(res){
+      if(res.accounts) mergeAccountStatusPreservingDraft(res.accounts);
+      renderAccountsModal();
+      showAccBanner(tr(res.message||'Refreshed local quota files.'),res.refreshed?.length?'good':'');
+    }
+  }finally{
+    if(btn)btn.disabled=false;
+  }
+}
 $('accountsBtn').onclick=async()=>{
   accountsDraft=null;
   $('accountsModal').showModal();
@@ -1711,6 +1869,7 @@ $('accountsBtn').onclick=async()=>{
 $('closeAccountsBtn').onclick=$('cancelAccountsBtn').onclick=()=>{stopDevicePoll();$('accountsModal').close();};
 $('accountsModal').addEventListener('close',stopDevicePoll);
 $('importHomeBtn').onclick=()=>importHomeLogin('');
+$('refreshQuotaBtn').onclick=()=>refreshQuota('');
 $('refreshAccountsBtn').onclick=()=>loadAccounts(true);
 $('copilotNoneRadio').onchange=()=>{
   if(!accountsDraft)return;
@@ -1865,10 +2024,11 @@ async function copyMcp(text){
 }
 $('copyConfig').onclick=()=>copyMcp(configText(false));
 $('copyToken').onclick=()=>copyMcp($('mcpToken').value);
-$('en').onclick=()=>post('/api/settings/language',{ui_language:'en',report_language:'en'});
-$('vi').onclick=()=>post('/api/settings/language',{ui_language:'vi',report_language:'vi'});
+$('en').onclick=()=>{applyLanguage('en');post('/api/settings/language',{ui_language:'en',report_language:'en'});};
+$('vi').onclick=()=>{applyLanguage('vi');post('/api/settings/language',{ui_language:'vi',report_language:'vi'});};
 $('reports').onchange=()=>post('/api/settings/language',{ui_language:document.documentElement.lang,report_language:$('reports').value});
 const vi={
+ 'Clear selected upload':'Bỏ chọn',
  'Enter a project name.':'Nhập tên dự án.',
  'Enter a short tool name.':'Nhập tên ngắn gọn cho công cụ.',
  'Use a version probe such as python3 --version, adb devices, or an HTTP endpoint.':'Hãy dùng lệnh kiểm tra như python3 --version, adb devices hoặc nhập địa chỉ HTTP.',
@@ -1886,9 +2046,12 @@ const vi={
  'Enter 1 to 3000 characters.':'Nhập từ 1 đến 3000 ký tự.',
  'HUD is up. Demo preview does not use host CLI logins.':'Bảng điều khiển đang hoạt động. Bản mô phỏng không dùng tài khoản CLI trên máy chủ.',
  'The foundry loop is idle. This is not an account login.':'Hệ thống đang nghỉ. Trạng thái này không cho biết bạn đã đăng nhập hay chưa.',
- '⚠ OpenCode lacks a native read-only CLI flag and is disabled for Host Zone 2 Judges (switch judge_backend to docker or pick another vendor).':'⚠ OpenCode không hỗ trợ chế độ chỉ đọc nên không thể làm giám khảo vùng 2 trên máy chủ. Hãy đặt judge_backend thành docker hoặc chọn nhà cung cấp khác.',
+ '⚠ OpenCode lacks a native read-only CLI flag and is disabled for Host Zone 2 Judges (switch judge_backend to docker or pick another vendor).':'⚠ OpenCode không hỗ trợ chế độ chỉ đọc nên không thể làm giám khảo vùng 2 trên máy chạy Foundry. Hãy đặt judge_backend thành docker hoặc chọn nhà cung cấp khác.',
  'Copied login command':'Đã sao chép lệnh đăng nhập','Copied Codex device code':'Đã sao chép mã thiết bị Codex',
  'Demo preview: simulated $HOME OAuth import (host files untouched).':'Mô phỏng nhập phiên OAuth từ $HOME. Không thay đổi tệp trên máy chủ.',
+ 'Role changes queued until the current run finishes.':'Đã xếp hàng đổi vai trò. Sẽ áp dụng khi lượt này kết thúc.',
+ 'Saving again replaces the queued changes.':'Lưu lại sẽ thay thế thay đổi đang chờ.',
+ 'Could not save queued roles. Check the config and save again.':'Không lưu được vai trò đang chờ. Kiểm tra tệp cấu hình rồi lưu lại.',
  'Demo preview: roles applied in memory (host files untouched).':'Đã áp dụng vai trò trong bộ nhớ mô phỏng. Không thay đổi tệp trên máy chủ.',
  'Demo preview: real mode spawns `codex login --device-auth` with isolated CODEX_HOME.':'Đang mô phỏng. Khi chạy thật, hệ thống dùng `codex login --device-auth` với CODEX_HOME riêng.',
  'Demo preview: simulated Codex device authentication complete.':'Đã mô phỏng xong việc xác thực thiết bị Codex.',
@@ -1909,8 +2072,8 @@ const vi={
  'Zone 1 Builder Team':'Nhóm xây dựng vùng 1','Zone 2 Judge':'Giám khảo vùng 2','Remove failover slot':'Xóa hồ sơ dự phòng',
  'Parallel builders from this CLI (each uses a separate profile)':'Số agent xây dựng chạy song song từ CLI này (mỗi agent dùng một hồ sơ riêng)',
  'Parallel judges from this CLI (each uses a separate profile)':'Số giám khảo chạy song song từ CLI này (mỗi giám khảo dùng một hồ sơ riêng)',
- 'Select at least two Primary Builder accounts. Backup accounts only step in on errors or quota limits.':'Chọn ít nhất hai tài khoản Xây dựng · Chính. Tài khoản Dự bị chỉ tự thay khi lỗi hoặc hết quota.',
- 'Each row is 1 account profile. Primary accounts run together; Backup accounts step in automatically when any Primary hits a limit or error.':'Mỗi dòng là 1 hồ sơ tài khoản. Tài khoản Chính chạy cùng lúc; tài khoản Dự bị tự nhảy vào thay khi bất kỳ tài khoản Chính nào lỗi hoặc hết quota.',
+ 'Select at least two Primary Builder accounts. Backup accounts only step in on errors or quota limits.':'Chọn ít nhất hai tài khoản Xây dựng · Chính. Tài khoản Dự bị chỉ tự thay khi lỗi hoặc hết hạn mức.',
+ 'Primary accounts run in parallel. Each backup lists the profiles it covers. New backups are shared by all primaries in the same CLI and role.':'Các tài khoản chính chạy song song. Mỗi dự bị ghi rõ hồ sơ mà nó thay thế. Các tài khoản chính cùng CLI và vai trò dùng chung dự bị mới.',
  'Off (Unused)':'Không dùng','Builder · Primary':'Xây dựng · Chính','Builder · Backup':'Xây dựng · Dự bị',
  'Judge · Primary':'Giám khảo · Chính','Judge · Backup':'Giám khảo · Dự bị','Command Advisor':'Cố vấn điều hành','Advisor · Backup':'Cố vấn · Dự bị',
  'Accounts:':'Tài khoản:','+ Add Account':'+ Thêm tài khoản','Remove account slot':'Xóa hồ sơ tài khoản',
@@ -1922,12 +2085,13 @@ const vi={
  '1. Open':'1. Mở','2. Enter one-time code:':'2. Nhập mã dùng một lần:','Importing $HOME OAuth session(s)…':'Đang nhập phiên OAuth từ $HOME…',
  'Starting Codex Device Login…':'Đang đăng nhập Codex bằng thiết bị…','Complete sign-in in your browser using the verification link and one-time code below.':'Hoàn tất đăng nhập trong trình duyệt bằng liên kết và mã dùng một lần bên dưới.',
  'Applies the roster in memory. No config file is attached.':'Áp dụng danh sách trong bộ nhớ. Chưa liên kết tệp cấu hình.',
+ 'Changes last until shutdown. To save roles, start with foundry -c foundry.toml serve and assign them there.':'Thay đổi chỉ có hiệu lực đến khi tắt. Để lưu, chạy foundry -c foundry.toml serve rồi gán vai trò trong phiên đó.',
  'CLI not on PATH':'Không tìm thấy CLI trên PATH','Profile ready':'Hồ sơ sẵn sàng','Demo round started. No AI connected.':'Đã bắt đầu vòng mô phỏng. Chưa kết nối AI.',
  'Instruction sent.':'Đã gửi chỉ dẫn.','Note saved. No builders started.':'Đã lưu ghi chú. Nhóm chưa bắt đầu chạy.',
  'Score out of 100':'Điểm trên thang 100','Send a note to start the board.':'Gửi ghi chú đầu tiên lên bảng tin.',
  'File':'Tệp','Capabilities and tools':'Khả năng và công cụ','Capabilities':'Khả năng','Declared tools':'Công cụ đã khai báo','none declared':'Chưa khai báo','None':'Không có',
 
- 'Demo chat · simulated replies':'Trò chuyện mô phỏng','idle':'nghỉ','Demo':'Mẫu',
+ 'Demo chat · simulated replies':'Trò chuyện mô phỏng','idle':'nghỉ','Demo':'Mẫu','local':'Cục bộ','host':'Máy chủ',
  'Active project':'Dự án hiện tại','Connect AI (MCP)':'Kết nối AI (MCP)','Accounts & Roles':'Tài khoản & Vai trò',
  'Open Live App':'Mở ứng dụng','Demo only':'Chỉ mô phỏng','HUD idle':'Đang nghỉ','Ready to run':'Sẵn sàng','Sign in':'Đăng nhập','Accounts OK':'Đã đăng nhập',
  'Pause':'Tạm dừng','Resume':'Tiếp tục','Paused':'Đã tạm dừng','Running':'Đang chạy','Connecting':'Đang kết nối','Offline':'Mất kết nối',
@@ -1935,11 +2099,11 @@ const vi={
  'This project is running. Switching here waits for the current turn to finish.':'Dự án đang chạy. Nếu đổi tại đây, hệ thống sẽ đợi lượt hiện tại kết thúc.',
  'Separate boxes isolate project files and processes. They share AI account quotas.':'Mỗi hộp có tệp dự án và tiến trình riêng. Các hộp dùng chung hạn mức tài khoản AI.',
  'Stop, Archive & Switch Here':'Dừng, lưu và đổi tại đây','Keep Running & Open Separate Box':'Tiếp tục chạy và mở hộp riêng','Open Separate Box ↗':'Mở hộp riêng ↗',
- 'Simulate Live':'Xem thử chạy sống','Stop simulation · Sample quota':'Dừng mô phỏng · Hạn mức mẫu',
+ 'Simulate Live':'Mô phỏng hoạt động','Stop simulation · Sample quota':'Dừng mô phỏng · Hạn mức mẫu',
  'WORKING':'ĐANG CHẠY','IDLE':'NGHỈ','COOLDOWN':'ĐANG CHỜ','429 · COOLDOWN':'429 · CHỜ HỒI','Cooling down':'Đang chờ','Vision':'Thị giác',
  'Unbound':'Chưa gán','Stop separate box':'Đóng hộp riêng','Separate box stopped.':'Đã đóng hộp riêng.',
  'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','No archived projects':'Chưa có dự án lưu','Select saved project...':'Chọn dự án đã lưu...','Archived projects':'Dự án đã lưu',
- 'Final Score':'Điểm tổng','Tools':'Công cụ','Builders':'Nhóm xây dựng','Merge & Git':'Hợp nhất & Git','Layer 1 Gate':'Kiểm tra tầng 1','Zone 2 Council':'Hội đồng vùng 2',
+ 'Final Score':'Điểm tổng','Tools':'Công cụ','AI Team':'Đội AI','Builders':'Nhóm xây dựng','Merge & Git':'Hợp nhất & Git','Layer 1 Gate':'Kiểm tra tầng 1','Zone 2 Council':'Hội đồng vùng 2',
  'Re-run Judge':'Chấm lại','Run Layer 1 + Zone 2 Judge Council without running Zone 1 Builders':'Chỉ chạy Kiểm tra tầng 1 + Hội đồng Giám khảo Zone 2 (bỏ qua đội Builder Zone 1)',
  'Zone 2 Judge re-run started (Builders skipped).':'Đã chạy lại Hội đồng Giám khảo Zone 2 (bỏ qua đội Builder).','Demo Judge re-run started.':'Đã chạy lại vòng chấm mô phỏng.',
  'Action Needed':'Cần Bạn Hỗ Trợ','+ Attach Tool':'+ Gắn công cụ','Connect MCP':'Kết nối MCP',
@@ -1949,29 +2113,46 @@ const vi={
  'What should we check next?':'Tiếp theo nên kiểm tra gì?','Ask':'Hỏi','Send Plan → Team Board':'Gửi kế hoạch lên bảng nhóm','Product Preview':'Xem trước sản phẩm','No screenshots yet.':'Chưa có ảnh chụp.',
  'Live Board':'Bảng tin trực tiếp','Newest first':'Mới nhất trước','Oldest first':'Cũ nhất trước','Instruction for the team':'Chỉ dẫn cho nhóm','What should the team work on next?':'Tiếp theo nhóm nên làm gì?',
  'Note only':'Ghi chú','Send & Run':'Gửi và chạy','Workspace files':'Tệp dự án','No review yet. Run a round to see the verdict.':'Chưa có đánh giá. Hãy chạy một vòng để xem kết quả.',
+ 'Handles an empty sample window.':'Xử lý được trường hợp chưa có mẫu.',
+ 'No false outage before the first probe.':'Không báo nhầm sự cố trước lần kiểm tra đầu tiên.',
+ 'Redirect and failure cases covered.':'Đã kiểm thử cả chuyển hướng và lỗi.',
  'Sample verdict':'Kết quả mẫu','PASS':'ĐẠT','FAIL':'KHÔNG ĐẠT','REVIEW':'XEM LẠI','Pending':'Đang chờ','Review skipped':'Đã bỏ qua đánh giá','Unavailable':'Không khả dụng',
  'Capabilities & Tools':'Khả năng & Công cụ','+ Attach Tool / Device':'+ Gắn công cụ / thiết bị','Refresh Capabilities':'Kiểm tra lại khả năng',
  'Plug in your device or local service, then ask Command Advisor or connect your own AI (Antigravity / Claude Code / Codex / Cursor / Grok / Web MCP) via MCP to wire and verify it in DarkBox.':'Cắm thiết bị hoặc khởi động dịch vụ cục bộ, rồi nhờ Cố Vấn Điều Hành hoặc kết nối AI của bạn (Antigravity / Claude Code / Codex / Cursor / Grok / Web MCP) qua MCP để thiết lập và kiểm tra trong DarkBox.',
  'Declared [[tools]], host PATH toolchains, and $EVO_ARSENAL bin/ are three separate counts. Online means that tool\'s check passed.':'Công cụ đã khai báo, bộ công cụ trên PATH và $EVO_ARSENAL bin/ được đếm riêng. Trực tuyến nghĩa là kiểm tra thành công.',
  'Team & Arsenal':'Nhóm & Kho công cụ','Remove':'Gỡ','online':'trực tuyến','offline':'ngoại tuyến','No custom tools configured.':'Chưa cấu hình công cụ riêng.',
- 'New project':'Dự án mới','Your current workspace will be archived. Switch back at any time.':'Dự án hiện tại sẽ được lưu. Bạn có thể quay lại bất cứ lúc nào.','Project name':'Tên dự án','Source code (optional — leave blank for an empty project)':'Nguồn mã nguồn (tùy chọn — bỏ trống để tạo dự án trắng)','📁 Upload Folder':'📁 Chọn thư mục từ máy','📦 Upload .zip':'📦 Chọn file .zip','Or paste GitHub URL (https://...) or server folder path':'Hoặc dán link GitHub (https://...) hoặc đường dẫn trên máy chủ','Upload a folder or .zip directly from this computer (works with remote servers), or paste a public https:// GitHub URL or server path. Skips .env secrets, symlinks, node_modules, .venv and target/ automatically.':'Chọn thẳng thư mục hoặc file .zip từ máy tính của bạn (chạy được cả khi DarkBox đặt trên server từ xa), hoặc dán link GitHub https:// hay đường dẫn trên máy chủ. Tự động bỏ qua .env, symlink, node_modules, .venv và target/.','Import existing folder or GitHub URL (optional)':'Nhập thư mục có sẵn hoặc link GitHub (tùy chọn)','/path/to/repo or https://github.com/org/repo.git':'/duong/dan/du-an hoặc https://github.com/org/repo.git','Skips .env secrets, symlinks, node_modules, .venv and target/ automatically. Preserves existing PROJECT_BRAIN.md and Git history.':'Tự động bỏ qua file bí mật .env, symlink, node_modules, .venv và target/. Giữ nguyên PROJECT_BRAIN.md và lịch sử Git có sẵn.','Test / verify command (optional — auto-detected if blank)':'Lệnh kiểm thử (tùy chọn — bỏ trống sẽ tự nhận diện)','Auto-detect (unittest, pytest, npm test, cargo test, go test)':'Tự nhận diện (unittest, pytest, npm test, cargo test, go test)','Project imported.':'Đã nhập dự án có sẵn.','Project imported. Click Start Run when ready.':'Đã nhập xong dự án. Kiểm tra xong hãy bấm Bắt đầu chạy.','Project ready. Click Start Run when ready.':'Đã tạo xong dự án. Kiểm tra xong hãy bấm Bắt đầu chạy.','Project imported and AI team started.':'Đã nhập dự án và bắt đầu chạy đội AI.','Project created and AI team started.':'Đã tạo dự án và bắt đầu chạy đội AI.','AI team started.':'Đội AI đã bắt đầu chạy.','Start Run':'Bắt đầu chạy','Running…':'Đang chạy…','Start AI team rounds on the current project':'Bắt đầu cho đội AI chạy trên dự án hiện tại','Start AI team immediately after creating':'Bắt đầu chạy đội AI ngay sau khi tạo','Initial goal (optional — saved to the board until you click Start Run)':'Mục tiêu ban đầu (tùy chọn — lưu sẵn lên bảng tin, bấm Bắt đầu chạy khi sẵn sàng)','Importing projects is disabled in demo mode.':'Chế độ mô phỏng không hỗ trợ nhập dự án.','Initial goal (optional, starts a run)':'Mục tiêu ban đầu (nếu nhập sẽ bắt đầu chạy)','Cancel':'Hủy','Create project':'Tạo dự án','Close':'Đóng',
+ 'New project':'Dự án mới','Your current workspace will be archived. Switch back at any time.':'Dự án hiện tại sẽ được lưu. Bạn có thể quay lại bất cứ lúc nào.','Project name':'Tên dự án','Source code (optional — leave blank for an empty project)':'Mã nguồn (tùy chọn)','📁 Upload Folder':'📁 Chọn thư mục từ máy','📦 Upload .zip':'📦 Chọn tệp .zip','GitHub URL or server path':'URL GitHub hoặc đường dẫn','Upload a folder or .zip directly from this computer (works with remote servers), or paste a public https:// GitHub URL or server path. Skips .env secrets, symlinks, node_modules, .venv and target/ automatically.':'Chọn thư mục hoặc tệp .zip trên máy của bạn, kể cả khi kết nối từ xa. Bạn cũng có thể dán liên kết GitHub công khai (https://) hoặc đường dẫn trên máy chủ. Hệ thống bỏ qua .env, liên kết tượng trưng, node_modules, .venv và target/.','Import existing folder or GitHub URL (optional)':'Nhập thư mục có sẵn hoặc link GitHub (tùy chọn)','/path/to/repo or https://github.com/org/repo.git':'/duong/dan/du-an hoặc https://github.com/org/repo.git','Skips .env secrets, symlinks, node_modules, .venv and target/ automatically. Preserves existing PROJECT_BRAIN.md and Git history.':'Tự động bỏ qua file bí mật .env, symlink, node_modules, .venv và target/. Giữ nguyên PROJECT_BRAIN.md và lịch sử Git có sẵn.','Test / verify command (optional — auto-detected if blank)':'Lệnh kiểm thử (tùy chọn — bỏ trống sẽ tự nhận diện)','Example: pytest or npm test':'Ví dụ: pytest hoặc npm test','Project imported.':'Đã nhập dự án có sẵn.','Project imported. Click Start Run when ready.':'Đã nhập xong dự án. Kiểm tra xong hãy bấm Bắt đầu chạy.','Project ready. Click Start Run when ready.':'Đã tạo xong dự án. Kiểm tra xong hãy bấm Bắt đầu chạy.','Project imported and AI team started.':'Đã nhập dự án và bắt đầu chạy đội AI.','Project created and AI team started.':'Đã tạo dự án và bắt đầu chạy đội AI.','AI team started.':'Đội AI đã bắt đầu chạy.','Start Run':'Bắt đầu chạy','Running…':'Đang chạy…','Start AI team rounds on the current project':'Bắt đầu cho đội AI chạy trên dự án hiện tại','Start AI team immediately after creating':'Bắt đầu chạy đội AI ngay sau khi tạo','Initial goal (optional — saved to the board until you click Start Run)':'Mục tiêu ban đầu (tùy chọn — lưu sẵn lên bảng tin, bấm Bắt đầu chạy khi sẵn sàng)','Importing projects is disabled in demo mode.':'Chế độ mô phỏng không hỗ trợ nhập dự án.','Initial goal (optional, starts a run)':'Mục tiêu ban đầu (nếu nhập sẽ bắt đầu chạy)','Cancel':'Hủy','Create project':'Tạo dự án','Close':'Đóng',
  'BENCHED':'TẠM RÚT','Auto-benched':'Tự tạm rút','No login':'Chưa đăng nhập','Cooldown':'Đang chờ',
+ 'Show benched cards':'Hiện thẻ tạm rút','Hide benched cards':'Ẩn thẻ tạm rút',
+ 'Backup also out of 5h quota':'Dự bị cũng hết hạn mức 5 giờ','Backup also out of 7d quota':'Dự bị cũng hết hạn mức 7 ngày',
+ 'No backup available':'Không có tài khoản dự bị khả dụng','Backup for':'Dự bị cho',
+ '5h':'5 giờ','7d':'7 ngày',
+ '5h exhausted':'Hết 5 giờ','7d exhausted':'Hết 7 ngày','Resets in':'hồi sau',
+ 'Refresh Quota':'Cập nhật hạn mức','Refreshing quota…':'Đang cập nhật hạn mức…',
+ 'Demo preview: local quota refresh skipped (host files untouched).':'Bản mô phỏng: bỏ qua quét hạn mức cục bộ (không chạm tệp trên máy).',
+ 'No logged-in Grok profiles found to probe.':'Không có hồ sơ Grok nào đã đăng nhập để quét.',
+ 'Refreshed local quota files.':'Đã tải lại tệp hạn mức cục bộ.',
+ 'Refreshed local quota files (automatic Grok billing probe requires POSIX).':'Đã tải lại tệp hạn mức cục bộ (quét Grok tự động chỉ hỗ trợ POSIX).',
+ 'Refreshed local quota files (`grok` CLI not found on PATH).':'Đã tải lại tệp hạn mức cục bộ (không tìm thấy CLI `grok` trong PATH).',
  'Only connect trusted clients. They can control projects, start runs and inspect screenshots.':'Chỉ kết nối ứng dụng đáng tin cậy. Ứng dụng có thể điều khiển dự án, chạy tác vụ và xem ảnh chụp.',
  'Local stdio':'stdio cục bộ','Remote HTTP':'HTTP từ xa','Run from the project directory in Antigravity, Claude Code, Cursor, Codex CLI or Grok CLI.':'Chạy từ thư mục dự án trong Antigravity, Claude Code, Cursor, Codex CLI hoặc Grok CLI.',
  'Use a trusted HTTPS endpoint for Web AI. Replace localhost with your reachable server address.':'Dùng HTTPS đáng tin cậy cho AI trên web. Thay localhost bằng địa chỉ máy chủ có thể truy cập.',
  'Bearer token':'Mã Bearer','Paste token':'Dán mã','Reveal':'Hiện','Hide':'Ẩn','Copy token':'Sao chép mã','Copy MCP Config':'Sao chép cấu hình MCP','Copied':'Đã sao chép','Copy manually':'Sao chép thủ công',
  'Name':'Tên','Kind':'Loại','Endpoint':'Địa chỉ kết nối','URL or device path':'URL hoặc đường dẫn thiết bị','Description':'Mô tả','Check command':'Lệnh kiểm tra','Executable and arguments':'Tên chương trình và tham số','Usage hint':'Hướng dẫn sử dụng','How should builders use this tool?':'Nhóm nên dùng công cụ này thế nào?',
  'Environment overrides':'Tùy chỉnh môi trường','Use one entry per line. Only grant access to trusted devices and paths.':'Mỗi dòng một mục. Chỉ cấp quyền cho thiết bị và đường dẫn đáng tin cậy.','Ports':'Cổng','Hosts':'Máy chủ','Mounts':'Thư mục gắn kết','Devices':'Thiết bị','Default':'Mặc định','On':'Bật','Off':'Tắt','Attach tool':'Gắn công cụ',
- 'No Advisor':'Không dùng cố vấn','Advisor':'Cố vấn','Judge':'Giám khảo','Builder':'Xây dựng','Zone 1':'Vùng 1','Zone 2':'Vùng 2','Team':'','Command':'','Loading…':'Đang tải…','1-Click $HOME OAuth Import':'Nhập OAuth từ $HOME',
- 'Copies only vendor OAuth files into':'Chỉ sao chép tệp OAuth của nhà cung cấp vào','— never touches':'— không đụng đến','or':'hoặc','Import $HOME Login':'Nhập đăng nhập $HOME','Refresh Status':'Cập nhật trạng thái','Demo · nothing written':'Mô phỏng · không ghi tệp','Live config':'Cấu hình thật','Memory only':'Trong bộ nhớ',
+ 'Clear the advisor role from all profiles':'Gỡ vai trò cố vấn khỏi mọi hồ sơ','No Advisor':'Không dùng cố vấn','Advisor':'Cố vấn','Judge':'Giám khảo','Builder':'Xây dựng','Zone 1':'Vùng 1','Zone 2':'Vùng 2','Team':'','Command':'','Loading…':'Đang tải…','1-Click $HOME OAuth Import':'Nhập OAuth từ $HOME',
+ 'Copies only vendor OAuth files into':'Chỉ sao chép tệp OAuth của nhà cung cấp vào','— never touches':'— không thay đổi','or':'hoặc','Import $HOME Login':'Nhập tất cả từ $HOME','Refresh Status':'Cập nhật trạng thái','Demo · nothing written':'Mô phỏng · không ghi tệp','Live config':'Cấu hình thật','Memory only':'Trong bộ nhớ',
  'Preview only':'Xem thử','Save Roles to foundry.toml':'Lưu vai trò vào foundry.toml','Apply in Memory':'Áp dụng trong bộ nhớ','Demo only. foundry.toml is not written.':'Chế độ mô phỏng. Không ghi vào foundry.toml.',
- 'Interactive preview: test role assignments and connect actions safely without touching host files.':'Thử gán vai trò và kết nối mà không thay đổi tệp trên máy chủ.',
- 'Connected':'Đã kết nối','Not logged in':'Chưa đăng nhập','Profile ready':'Hồ sơ sẵn sàng','Slots:':'Hồ sơ:','+ Add Failover Slot':'+ Thêm hồ sơ dự phòng','Import $HOME':'Nhập $HOME','Terminal login:':'Đăng nhập ở terminal:','Device Login':'Đăng nhập thiết bị','Re-login':'Đăng nhập lại','Copy login':'Chép lệnh','Copy':'Sao chép','Logged in':'Đã đăng nhập','Failed':'Thất bại','Waiting for browser login…':'Chờ đăng nhập trên trình duyệt…','Copy Code':'Sao chép mã','No profiles selected':'Chưa chọn hồ sơ',
+ 'Interactive preview: test account roles and connect actions safely without touching host files.':'Thử gán vai trò và kết nối mà không thay đổi tệp trên máy chủ.',
+ 'Connected':'Đã kết nối','Not logged in':'Chưa đăng nhập','Profile ready':'Hồ sơ sẵn sàng','Slots:':'Hồ sơ:','+ Add Failover Slot':'+ Thêm hồ sơ dự phòng','Import $HOME':'Nhập riêng từ $HOME','Default profile:':'Hồ sơ mặc định:','Device Login':'Đăng nhập thiết bị','Re-login':'Đăng nhập lại','Copy login':'Chép lệnh','Copy':'Sao chép','Logged in':'Đã đăng nhập','Failed':'Thất bại','Waiting for browser login…':'Chờ đăng nhập trên trình duyệt…','Copy Code':'Sao chép mã','No profiles selected':'Chưa chọn hồ sơ',
  'Tool attached':'Đã gắn công cụ','Capabilities refreshed':'Đã kiểm tra lại','Note saved.':'Đã lưu ghi chú.','Plan added to the team board.':'Đã gửi kế hoạch lên bảng nhóm.','Reading the board…':'Đang đọc bảng tin…','No reply received.':'Chưa nhận được phản hồi.'
 };
 function tr(s){
   if(document.documentElement.lang!=='vi')return s;
-  return vi[s]??s.replace(/^Manage all 5 CLIs \((.+) builders · (.+) judges\) without hand-editing foundry.toml\.$/,'Quản lý 5 CLI (xây dựng trên $1 · đánh giá trên $2) mà không cần sửa tay foundry.toml.')
+  return vi[s]??s.replace(/^Manage all 5 CLIs \((.+) builders · (.+) judges\) without hand-editing foundry.toml\.$/,(_,b,j)=>`Nhóm xây dựng chạy ${b==='local'?'trên máy chạy Foundry':b==='docker'?'trong Docker':'qua SSH'}. Giám khảo chạy ${j==='host'?'trên máy chạy Foundry':'trong Docker'}.`)
+    .replace(/^(\d+) accounts? temporarily benched$/,'Đang tạm rút $1 tài khoản hết hạn mức')
+    .replace(/^Refreshed Grok quota for (\d+) profile\(s\)\.$/,'Đã cập nhật hạn mức Grok cho $1 hồ sơ.')
+    .replace(/\((\d+) files? · (?=[\d.]+ [KM]B\)$)/,'($1 tệp · ')
     .replace(/^Unsupported (extra_\w+)\. Configure trusted exceptions in foundry\.toml\.$/,'Không hỗ trợ giá trị $1 này. Cấu hình ngoại lệ đáng tin cậy trong foundry.toml.')
     .replace(/^Invalid (kind|description|usage_hint|endpoint|check_cmd)\.$/,'Trường $1 không hợp lệ.')
     .replace(/^DarkBox Foundry requires at least (\d+) CLI slots .*?\(found (\d+)\).*$/,'Cần ít nhất $1 tài khoản CLI cho nhóm xây dựng, hiện có $2. Mở Tài khoản & Vai trò để thêm thành viên hoặc chạy foundry demo để xem thử.')
@@ -1991,7 +2172,6 @@ function tr(s){
     .replace(/^Moved (.+) to (.+) so (.+) is now unassigned\.$/,'Đã chuyển $1 sang $2; $3 hiện không gán vai trò.')
     .replace(/^Turned off (.+) because its last profile was unassigned\.$/,'Đã tắt vai trò $1 do bỏ gán hồ sơ cuối cùng.')
     .replace(/^Run Codex Device Login for /,'Đăng nhập thiết bị Codex cho ')
-    .replace(/^Copy isolated terminal login command for /,'Sao chép lệnh đăng nhập riêng cho ')
     .replace(/^Device Login for /,'Đăng nhập thiết bị cho ')
     .replace(/^Copy login command for /,'Sao chép lệnh đăng nhập cho ')
     .replace(/^Copied login command for /,'Đã sao chép lệnh đăng nhập cho ')
@@ -2005,9 +2185,11 @@ function tr(s){
     .replace(/^Select at least one Primary (Builder|Judge) account for (\w+) before assigning a Backup\.$/,(_,r,a)=>`Chọn ít nhất 1 tài khoản ${r==='Builder'?'Xây dựng':'Giám khảo'} · Chính cho ${a} trước khi gắn Dự bị.`)
     .replace(/^Select at least one Primary (Builder|Judge) account for (\w+) before adding a Backup\.$/,(_,r,a)=>`Chọn ít nhất 1 tài khoản ${r==='Builder'?'Xây dựng':'Giám khảo'} · Chính cho ${a} trước khi gắn Dự bị.`)
     .replace(/^Role for /,'Vai trò cho ')
-    .replace(/^⚠ Auto-bench active: (.+) — runs auto-failover to Backup or bench exhausted accounts until quota resets\.$/,'⚠ Tự động tạm rút: $1 — khi chạy hệ thống tự nhảy sang Dự bị hoặc tạm rút tài khoản hết quota, tự bật lại khi hồi.')
-    .replace(/^0% 7d\b/,'Hết 7d').replace(/^0% 5h\b/,'Hết 5h').replace(/^Cooldown\b/,'Đang chờ')
-    .replace(/\(0% 7d/g,'(Hết 7d').replace(/\(0% 5h/g,'(Hết 5h').replace(/\(No login\)/g,'(Chưa đăng nhập)')
+    .replace(/^⚠ Auto-bench active: (.+) — runs auto-failover to Backup or bench exhausted accounts until quota resets\.$/,'⚠ Tạm rút $1. Khi chạy, hệ thống chuyển sang tài khoản dự bị nếu có, hoặc chờ hạn mức được cấp lại.')
+    .replace(/^0% 7d\b/,'Hết 7 ngày').replace(/^0% 5h\b/,'Hết 5 giờ').replace(/^Cooldown\b/,'Đang chờ')
+    .replace(/\(0% 7d/g,'(Hết 7 ngày').replace(/\(0% 5h/g,'(Hết 5 giờ').replace(/\(No login\)/g,'(Chưa đăng nhập)')
+    .replace(/\b5h (\d+%)/g,'5 giờ $1').replace(/\b7d (\d+%)/g,'7 ngày $1')
+    .replace(/\b(\d+)d(\d{2})h\b/g,'$1n$2g').replace(/\b(\d+)h(\d{2})m\b/g,'$1g$2p').replace(/(?<=· )(\d+)m\b/g,'$1p')
     .replace(/^Selected: (\d+) builders?(?: \(\+(\d+) backup\))? · (\d+) judges?(?: \(\+(\d+) backup\))? · Advisor: /,(_,b,bb,j,jb)=>`Đã chọn: ${b} xây dựng${bb?` (+${bb} dự bị)`:''} · ${j} giám khảo${jb?` (+${jb} dự bị)`:''} · Cố vấn: `)
     .replace(/ \(\+(\d+) backup\)/g,' (+$1 dự bị)')
     .replace(/(\d+) primary \+ (\d+) backup/g,'$1 chính + $2 dự bị').replace(/(\d+) primary\b/g,'$1 chính')
@@ -2018,15 +2200,16 @@ function tr(s){
     .replace(/^Layer 1 · (.*)Council · /,'Tầng 1 · $1Hội đồng · ').replace(/^Pass /,'Đạt ').replace(/^Fail /,'Không đạt ')
     .replace(/^Declared tools · None$/,'Chưa khai báo công cụ').replace(/^Declared tools · /,'Đã khai báo · ').replace(/ online$/,' trực tuyến').replace(/ toolchains found on the host PATH$/,' bộ công cụ trên PATH của máy chủ')
     .replace(/^(\d+) listed$/,'$1 tệp').replace(/^Show all (\d+) messages \((\d+) older\)$/,'Xem cả $1 tin ($2 tin cũ)').replace(/^Show latest (\d+) messages$/,'Xem $1 tin mới nhất')
-    .replace(/^CLI (\d+) of /,'CLI $1 / ').replace(/Cố vấn: None$/,'Cố vấn: Không có').replace(/ selected profiles with login$/,' hồ sơ đã đăng nhập')
+    .replace(/^CLI (\d+) of /,'CLI $1 / ').replace(/Cố vấn: None$/,'Cố vấn: Không có').replace(/^Demo · /,'Mô phỏng · ').replace(/ selected profiles with login$/,' hồ sơ được chọn đã đăng nhập')
     .replace(/ isolated profiles?/g,' hồ sơ riêng').replace(/^Judges \(/,'Giám khảo (').replace(/^Builders \(/,'Nhóm xây dựng (')
-    .replace(/ · Slot (\d+\/\d+) · /,' · Hồ sơ $1 · ').replace(/ · Cooling down · /,' · Đang chờ · ').replace(/ · Read-only/,' · Chỉ đọc').replace(/ · Builder$/,' · Xây dựng').replace(/ · Vision$/,' · Thị giác');
+    .replace(/ · Slot (\d+\/\d+) · /,' · Hồ sơ $1 · ').replace(/ · Auto-benched · /,' · Tự tạm rút · ').replace(/ · Cooling down · /,' · Đang chờ · ').replace(/ · Read-only/,' · Chỉ đọc').replace(/ · Builder$/,' · Xây dựng').replace(/ · Vision$/,' · Thị giác');
 }
 // Preserve source strings for switching back, without replacing nodes or losing form state.
 const originals=new WeakMap();
 function translateNode(node){
   const el=node.nodeType===3?node.parentElement:node;
-  if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub,#mcpCode,#modalTitle,#actionList,.tool b,.tool p,#chainBox,#arsenalDetail,.role-card:not(.advisor-card) .role-top b,.vendor-row,#switchCurrent,#switchTarget,#separateBoxes small'))return;
+  if(el?.closest?.('#quotaDetails'))return;
+  if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub:not(.sample-summary),#mcpCode,#modalTitle,#actionList,.tool b,.tool p,#chainBox,#arsenalDetail,.role-card:not(.advisor-card) .role-top b,.vendor-row,#switchCurrent,#switchTarget,#separateBoxes small'))return;
   // Preserve profile paths even if they happen to match a translated word, while translating quota chips.
   if(node.nodeType===3 && el.closest('.slot-pill') && !el.closest('.slot-q'))return;
   const saved=originals.get(node)||{};
@@ -2053,6 +2236,14 @@ function applyLanguage(lang){
   document.documentElement.lang=lang;
   for(const code of ['en','vi'])$(code).setAttribute('aria-pressed',String(lang===code));
   translateTree(document.body);
+  // Quota copy is built with tr() at render time, so a language click must rebuild
+  // #quotaNotice immediately instead of waiting for the next /api/live poll.
+  if(Array.isArray(latest.builders)&&Array.isArray(latest.judges)){
+    lastQuotaDetails='';
+    renderRoles(latest,latest.live_status||{});
+  }
+  if($('accountsModal').open&&accountsDraft)renderAccountsModal();
+  tickRoles();
   flash(document.querySelector('main'));
 }
 new MutationObserver(records=>{

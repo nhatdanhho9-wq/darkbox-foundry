@@ -26,7 +26,7 @@ from .doctor import seed_profiles_from_home, validate_cli_slots
 from .hud import HUD_HTML
 from .hud_address import bind_host
 from .preview import Preview
-from . import accounts, advisor as advisor_api, live, settings
+from . import accounts, advisor as advisor_api, live, quota, settings
 from .http_body import read_http_body
 from .judge import detect_verify_cmd, run_hybrid_judge
 from .mcp_server import PROTOCOL_VERSIONS, validate_patch
@@ -244,10 +244,50 @@ def create_hud_server(
                     judges=[dict(row(j), focus=j.focus) for j in judges],
                     advisor_agent=row(advisor))
 
-    def state():
+    # One complete, validated roster per HUD. A newer valid save replaces the
+    # pending one. Keep the running worker's snapshot intact until it exits.
+    pending_roles_save = None
+    roles_save_error = ""
+    persist_roles = backend != "demo" and config_path is not None
+
+    def _apply_roles(new_builders, new_judges, new_copilot, new_pilot):
+        """Commit under worker_lock. Publish only after a successful disk write."""
+        nonlocal copilot_cfg, pilot, roles_save_error
+        preview_text = ""
+        if persist_roles or backend == "demo":
+            current = config_path.read_text(encoding="utf-8") if persist_roles and config_path.is_file() else ""
+            preview_text = accounts.update_foundry_toml_roles(
+                current, builders=new_builders, judges=new_judges, copilot=new_copilot)
+            if persist_roles:
+                accounts.write_toml_atomic(config_path, preview_text)
+        builders_list[:] = new_builders
+        judges_list[:] = new_judges
+        with pilot_lock:
+            copilot_cfg = new_copilot
+            pilot = new_pilot
+        roles_save_error = ""
+        return preview_text
+
+    def _flush_pending_roles():
+        nonlocal pending_roles_save, roles_save_error
+        if pending_roles_save is None or _running():
+            return
+        roles, pending_roles_save = pending_roles_save, None
+        try:
+            _apply_roles(*roles)
+        except (OSError, ValueError):
+            roles_save_error = "Could not save queued roles. Check the config and save again."
+
+    def _roster_snapshot():
         with worker_lock:
-            cur_builders = list(builders_list)
-            cur_judges = list(judges_list)
+            # A co-hosted foreground run can finish between HTTP polls.
+            _flush_pending_roles()
+            status = dict(pending_roles_save=pending_roles_save is not None, roles_save_error=roles_save_error)
+            return (list(builders_list), list(judges_list), pilot,
+                    dict(copilot_cfg) if copilot_cfg else None, status)
+
+    def state():
+        cur_builders, cur_judges, cur_pilot, cur_copilot, status = _roster_snapshot()
         data = _collect_workspace_state(
             name=name, backend=backend, workspace_dir=workspace_dir,
             runs_archive_dir=runs_archive_dir, arsenal_dir=arsenal_dir,
@@ -256,8 +296,7 @@ def create_hud_server(
         data["live_status"] = live.snapshot(ops_room_dir)
         data["stop_reason"] = (worker_state.get("last_result") or {}).get("stop_reason", "")
         data["judge_backend"] = judge_backend
-        with pilot_lock:
-            cur_pilot = pilot
+        data.update(status)
         data["copilot"] = advisor_api.DEMO_LABEL if backend == "demo" else (cur_pilot.adapter if cur_pilot else "")
         data["advisor"] = cur_pilot.adapter if cur_pilot else ""
         data.update(role_telemetry(cur_builders, cur_judges, cur_pilot))
@@ -273,18 +312,13 @@ def create_hud_server(
             backend=backend,
             builders=cur_builders,
             judges=cur_judges,
-            copilot=dict(copilot_cfg) if copilot_cfg else None,
+            copilot=cur_copilot,
             home_dir=dev_mgr.home_dir,
         )
         return data
 
     def _accounts_state() -> Dict[str, Any]:
-        with worker_lock:
-            cur_builders = list(builders_list)
-            cur_judges = list(judges_list)
-        with pilot_lock:
-            cur_copilot = dict(copilot_cfg) if copilot_cfg else None
-            cur_pilot = pilot
+        cur_builders, cur_judges, cur_pilot, cur_copilot, status = _roster_snapshot()
         data = accounts.collect_accounts_state(
             backend=backend,
             judge_backend=judge_backend,
@@ -300,6 +334,7 @@ def create_hud_server(
         )
 
         data.update(role_telemetry(cur_builders, cur_judges, cur_pilot))
+        data.update(status)
         data["advisor"] = data["advisor_agent"]
         return data
 
@@ -430,6 +465,7 @@ def create_hud_server(
                 with worker_lock:
                     worker_state["running"] = False
                     worker_state["thread"] = None
+                    _flush_pending_roles()
                     if not closed and not worker_state["error"]:
                         preview.start()
 
@@ -502,10 +538,13 @@ def create_hud_server(
                 worker_state["error"] = f"Judge run failed ({type(error).__name__}). Check the server log."
                 raise
             finally:
-                pipeline.phase("IDLE")
-                with worker_lock:
-                    worker_state["running"] = False
-                    worker_state["thread"] = None
+                try:
+                    pipeline.phase("IDLE")
+                finally:
+                    with worker_lock:
+                        worker_state["running"] = False
+                        worker_state["thread"] = None
+                        _flush_pending_roles()
 
         bg_thread = threading.Thread(target=_bg_judge, daemon=True)
         with worker_lock:
@@ -609,18 +648,25 @@ def create_hud_server(
                 self._send(200, pathlib.Path(__file__).with_name("pulse.html").read_bytes())
                 return
             if parsed.path == "/api/live":
+                # Sample running state under worker_lock BEFORE reading BOARD.md / verdicts so
+                # running=False never returns a torn pre-verdict board snapshot.
+                with worker_lock:
+                    running_now = _running()
+                    preview_down = bool(preview.command and not preview.running())
+                    preview_err = preview.error
+                    worker_err = worker_state.get("error") or ""
                 data = state()
                 sample = backend == "demo" and "pulse.png" in data["screenshots"]
-                data["preview_url"] = "/demo/pulse" if sample else advisor_api.preview(
-                    workspace_dir, preview_url, env_config, self.server.server_port)
-                with worker_lock:
-                    if preview.command and not preview.running():
-                        data["preview_url"] = ""
-                    data["preview_error"] = preview.error
+                data["preview_url"] = "" if preview_down else (
+                    "/demo/pulse" if sample else advisor_api.preview(
+                        workspace_dir, preview_url, env_config, self.server.server_port
+                    )
+                )
+                data["preview_error"] = preview_err
                 data["judge_backend"] = judge_backend
-                data["running"] = _running()
+                data["running"] = running_now
                 data["separate_boxes"] = box_manager.list_boxes()
-                data["worker_error"] = worker_state.get("error") or data["preview_error"]
+                data["worker_error"] = worker_err or preview_err
                 data["isolation"] = describe_isolation(
                     backend=backend,
                     docker_network=docker_network,
@@ -861,6 +907,7 @@ def create_hud_server(
                 )
                 return
             with worker_lock:
+                _flush_pending_roles()
                 if parsed.path in ("/api/new-project", "/api/new-project-upload", "/api/judge", "/api/start") and _running():
                     self._send(409, b'{"ok":false,"error":"Wait for the current run to finish."}', "application/json")
                     return
@@ -1011,14 +1058,108 @@ def create_hud_server(
                 self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
                 return
 
+            if action in ("refresh_quota", "probe_quota"):
+                if adapter and adapter not in accounts.SUPPORTED_ADAPTERS:
+                    self._send(400, b'{"ok":false,"error":"Unsupported CLI adapter."}', "application/json")
+                    return
+                if backend == "demo":
+                    payload = {
+                        "ok": True,
+                        "demo": True,
+                        "action": action,
+                        "refreshed": [],
+                        "skipped": [],
+                        "message": "Demo preview: local quota refresh skipped (host files untouched).",
+                        "accounts": _accounts_state(),
+                    }
+                    self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                    return
+                refreshed: List[Dict[str, Any]] = []
+                skipped: List[Dict[str, Any]] = []
+                targets: List[pathlib.Path] = []
+                grok_bin: Optional[str] = None
+                if adapter in ("", "grok"):
+                    if slot_dir:
+                        try:
+                            targets = [accounts.resolve_isolated_slot_dir(
+                                slot_dir,
+                                adapter="grok",
+                                profiles_root=dev_mgr.profiles_root,
+                                home_dir=dev_mgr.home_dir,
+                            )]
+                        except ValueError as exc:
+                            self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
+                            return
+                    else:
+                        acc_before = _accounts_state()
+                        grok_vendor = next((v for v in acc_before.get("vendors") or [] if v.get("adapter") == "grok"), None)
+                        seen_targets: set[pathlib.Path] = set()
+                        for item in (grok_vendor or {}).get("slots") or []:
+                            if not item.get("authenticated"):
+                                continue
+                            raw_slot = str(item.get("path") or "").strip()
+                            if not raw_slot:
+                                continue
+                            try:
+                                resolved = (
+                                    (dev_mgr.home_dir / raw_slot[2:]).resolve()
+                                    if raw_slot.startswith("~/")
+                                    else pathlib.Path(raw_slot).expanduser().resolve()
+                                )
+                            except OSError:
+                                continue
+                            if resolved not in seen_targets and resolved.is_dir():
+                                seen_targets.add(resolved)
+                                targets.append(resolved)
+                    if os.name != "posix":
+                        if targets or adapter == "grok":
+                            skipped.append({"adapter": "grok", "reason": "posix_only"})
+                    else:
+                        grok_bin = dev_mgr.which_fn("grok")
+                        if not grok_bin:
+                            if targets or adapter == "grok":
+                                skipped.append({"adapter": "grok", "reason": "binary_missing"})
+                        else:
+                            for target_path in targets[:16]:
+                                disp = accounts._display_path(target_path, dev_mgr.home_dir)
+                                snap = quota.probe_grok_billing(target_path, binary=grok_bin, timeout_sec=6.0)
+                                if isinstance(snap, dict):
+                                    refreshed.append({
+                                        "adapter": "grok",
+                                        "slot_dir": disp,
+                                        "weekly_remaining_pct": snap.get("week_pct"),
+                                        "week_reset": snap.get("week_reset"),
+                                    })
+                                else:
+                                    skipped.append({"adapter": "grok", "slot_dir": disp, "reason": "unavailable"})
+                if refreshed:
+                    msg = f"Refreshed Grok quota for {len(refreshed)} profile(s)."
+                elif adapter == "grok" and not targets:
+                    msg = "No logged-in Grok profiles found to probe."
+                elif any(s.get("reason") == "posix_only" for s in skipped):
+                    msg = "Refreshed local quota files (automatic Grok billing probe requires POSIX)."
+                elif any(s.get("reason") == "binary_missing" for s in skipped):
+                    msg = "Refreshed local quota files (`grok` CLI not found on PATH)."
+                else:
+                    msg = "Refreshed local quota files."
+                payload = {
+                    "ok": True,
+                    "demo": False,
+                    "action": action,
+                    "refreshed": refreshed,
+                    "skipped": skipped,
+                    "message": msg,
+                    "accounts": _accounts_state(),
+                }
+                self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                return
+
             self._send(400, b'{"ok":false,"error":"Unsupported connect action."}', "application/json")
 
         def _handle_accounts_save(self, body: dict) -> None:
-            nonlocal copilot_cfg, pilot
+            nonlocal pending_roles_save, roles_save_error
             with worker_lock:
-                if _running():
-                    self._send(409, b'{"ok":false,"error":"Wait for the current run to finish before changing roles."}', "application/json")
-                    return
+                _flush_pending_roles()
                 try:
                     new_builders, new_judges, new_copilot = accounts.build_roles_from_payload(
                         body,
@@ -1034,71 +1175,40 @@ def create_hud_server(
                     self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
                     return
 
-                if backend == "demo":
-                    toml_preview = accounts.update_foundry_toml_roles(
-                        "",
-                        builders=new_builders,
-                        judges=new_judges,
-                        copilot=new_copilot,
-                    )
-                    builders_list[:] = new_builders
-                    judges_list[:] = new_judges
-                    with pilot_lock:
-                        copilot_cfg = new_copilot
-                        pilot = new_pilot
-                    acc = _accounts_state()
-                    payload = {
-                        "ok": True,
-                        "demo": True,
-                        "saved_to_disk": False,
-                        "toml_preview": toml_preview,
-                        "message": "Demo preview: roles applied in memory (host files untouched).",
-                        "accounts": acc,
-                        "slot_validation": acc["slot_validation"],
-                    }
-                    self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
-                    return
-
-                saved_to_disk = False
-                if config_path is not None:
+                roles = (new_builders, new_judges, new_copilot, new_pilot)
+                if _running():
+                    pending_roles_save = roles
+                    roles_save_error = ""
+                    if persist_roles:
+                        message = (f"Queued role changes — will auto-save to {config_path.name} and apply "
+                                   "as soon as the current run finishes.")
+                        message_vi = (f"Đã xếp hàng đổi vai trò — sẽ tự lưu vào {config_path.name} "
+                                      "và áp dụng ngay khi lượt này kết thúc.")
+                    else:
+                        message = "Queued role changes — will apply in memory when the current run finishes."
+                        message_vi = "Đã xếp hàng đổi vai trò — sẽ áp dụng trong bộ nhớ khi lượt này kết thúc."
+                    payload = dict(ok=True, demo=backend == "demo", queued=True, saved_to_disk=False,
+                                   pending_roles_save=True,
+                                   message=message_vi if languages["ui_language"] == "vi" else message)
+                else:
                     try:
-                        existing_text = config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
-                        updated_toml = accounts.update_foundry_toml_roles(
-                            existing_text,
-                            builders=new_builders,
-                            judges=new_judges,
-                            copilot=new_copilot,
-                        )
-                        accounts.write_toml_atomic(config_path, updated_toml)
-                        saved_to_disk = True
+                        toml_preview = _apply_roles(*roles)
                     except (OSError, ValueError) as exc:
-                        self._send(
-                            500,
-                            json.dumps({"ok": False, "error": f"Could not save config ({type(exc).__name__})."}).encode("utf-8"),
-                            "application/json",
-                        )
+                        self._send(500, json.dumps(dict(ok=False, error=f"Could not save config ({type(exc).__name__}).")).encode(),
+                                   "application/json")
                         return
-
-                builders_list[:] = new_builders
-                judges_list[:] = new_judges
-                with pilot_lock:
-                    copilot_cfg = new_copilot
-                    pilot = new_pilot
-                acc = _accounts_state()
-                payload = {
-                    "ok": True,
-                    "demo": False,
-                    "saved_to_disk": saved_to_disk,
-                    "config_path": config_path.name if config_path else "",
-                    "message": (
-                        f"Saved roles to {config_path.name} and reloaded live roster."
-                        if saved_to_disk
-                        else "Reloaded live roster in memory (no config file path attached)."
-                    ),
-                    "accounts": acc,
-                    "slot_validation": acc["slot_validation"],
-                }
-                self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                    acc = _accounts_state()
+                    payload = dict(ok=True, demo=backend == "demo", queued=False, saved_to_disk=persist_roles,
+                                   accounts=acc, slot_validation=acc["slot_validation"])
+                    if backend == "demo":
+                        payload.update(toml_preview=toml_preview,
+                                       message="Demo preview: roles applied in memory (host files untouched).")
+                    else:
+                        payload.update(config_path=config_path.name if config_path else "",
+                                       message=(f"Saved roles to {config_path.name} and reloaded live roster."
+                                                if persist_roles else
+                                                "Reloaded live roster in memory (no config file path attached)."))
+            self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
 
         def _handle_switch(self, body: dict) -> None:
             rname = str(body.get("run_name") or "").strip()
@@ -1449,10 +1559,17 @@ def create_hud_server(
     class HudServer(ThreadingHTTPServer):
         address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
 
+        def service_actions(self):
+            # run --serve has an external completion event instead of a HUD worker.
+            if external_running is not None and pending_roles_save is not None:
+                with worker_lock:
+                    _flush_pending_roles()
+
         def _stop_preview(self):
             nonlocal closed
             with worker_lock:
                 closed = True
+                _flush_pending_roles()
                 preview.stop()
             box_manager.shutdown_all()
             dev_mgr.close_all()

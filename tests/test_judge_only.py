@@ -135,6 +135,13 @@ class JudgeOnlyReEvaluationTests(unittest.TestCase):
                 srv.server_close()
                 t.join(timeout=3)
 
+    def test_live_endpoint_reads_running_flag_before_board_snapshot(self):
+        # Regression lock: /api/live must check running under worker_lock before calling state(),
+        # preventing torn snapshots where running=False arrives with stale pre-verdict BOARD.md.
+        web_src = (Path(__file__).resolve().parents[1] / "darkbox_foundry" / "web.py").read_text(encoding="utf-8")
+        live_block = web_src.split('if parsed.path == "/api/live":', 1)[1].split('if parsed.path == "/api/accounts":', 1)[0]
+        self.assertLess(live_block.index("running_now = _running()"), live_block.index("data = state()"))
+
 
 if __name__ == "__main__":
     unittest.main()

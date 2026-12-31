@@ -64,11 +64,13 @@ def download_round(cfg: SSHConfig, workspace: pathlib.Path, baseline: dict) -> N
                 with archive.extractfile(item) as source, target.open("xb") as dest:
                     shutil.copyfileobj(source, dest)
                 target.chmod(0o755 if item.mode & 0o111 else 0o644)
-        for name, fingerprint in _snapshot_workspace(root).items():
+        remote_snap = _snapshot_workspace(root)
+        ws_root = workspace.resolve()
+        for name, fingerprint in remote_snap.items():
             if baseline.get(name) == fingerprint:
                 continue
             target = workspace / name
-            if target.resolve() != workspace.resolve() / name:
+            if target.resolve() != ws_root / name:
                 raise ValueError("Refusing to follow a local symlink")
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
@@ -78,3 +80,13 @@ def download_round(cfg: SSHConfig, workspace: pathlib.Path, baseline: dict) -> N
                 temp.replace(target)
             finally:
                 temp.unlink(missing_ok=True)
+        for name in sorted(set(baseline) - set(remote_snap)):
+            rel = pathlib.PurePosixPath(name)
+            if not rel.parts or rel.is_absolute() or ".." in rel.parts or _is_skipped_part(rel.parts):
+                continue
+            target = workspace / name
+            if target.is_symlink() or not target.is_file():
+                continue
+            if target.resolve() != ws_root / name:
+                raise ValueError("Refusing to follow a local symlink")
+            target.unlink(missing_ok=True)

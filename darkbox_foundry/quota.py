@@ -422,3 +422,193 @@ def agent_quota(spec, demo=False, *, active_slot=None):
     out.update(turns=spec._turns, started_at=started,
                elapsed_sec=round(max(0, now - started), 2) if started else spec._elapsed_sec)
     return out
+
+
+_SNAPSHOT_KEYS = ("h5_pct", "week_pct", "h5_reset", "week_reset", "cooldown_resets_at",
+                  "period_type", "subscription_tier")
+
+
+def _atomic_write_json(target: Path, payload: dict) -> None:
+    raw = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".quota_live.", suffix=".tmp", dir=str(target.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(raw)
+        for attempt in range(8):
+            try:
+                tmp_path.replace(target)
+                return
+            except PermissionError:
+                if attempt == 7:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def write_quota_snapshot(
+    profile_dir,
+    *,
+    h5_pct=None,
+    week_pct=None,
+    h5_reset=None,
+    week_reset=None,
+    cooldown_resets_at=None,
+):
+    """Validate and atomically write `<profile_dir>/quota_live.json` for local AGY/Grok telemetry."""
+    if all(v is None for v in (h5_pct, week_pct, h5_reset, week_reset, cooldown_resets_at)):
+        raise ValueError("Provide at least one quota field (--h5, --week, --h5-reset, --week-reset, or --cooldown-reset).")
+    prof = Path(profile_dir).expanduser()
+    if prof.is_symlink():
+        raise ValueError("Refusing to write quota snapshot into a symlink directory.")
+    prof.mkdir(parents=True, exist_ok=True)
+    target = prof / "quota_live.json"
+    if target.is_symlink():
+        raise ValueError("Refusing to overwrite a symlink quota_live.json.")
+
+    payload = {}
+    if target.is_file():
+        try:
+            with target.open("rb") as stream:
+                existing = _obj(json.loads(stream.read(65537)))
+            for key in _SNAPSHOT_KEYS:
+                if key in existing and existing[key] is not None:
+                    payload[key] = existing[key]
+        except (OSError, ValueError, RecursionError):
+            pass
+
+    for field, raw_val in (("h5_pct", h5_pct), ("week_pct", week_pct)):
+        if raw_val is None:
+            continue
+        num = _number(raw_val)
+        if num is None or num < 0.0 or num > 100.0:
+            raise ValueError(f"{field} must be a finite number between 0 and 100.")
+        payload[field] = round(num, 1)
+
+    for field, raw_val in (
+        ("h5_reset", h5_reset),
+        ("week_reset", week_reset),
+        ("cooldown_resets_at", cooldown_resets_at),
+    ):
+        if raw_val is None:
+            continue
+        if isinstance(raw_val, str) and raw_val.strip().lower() in ("", "clear", "none"):
+            payload.pop(field, None)
+            continue
+        ep = _epoch(raw_val)
+        if ep is None:
+            raise ValueError(f"{field} must be a valid Unix epoch or ISO-8601 UTC timestamp.")
+        payload[field] = ep
+
+    if cooldown_resets_at is None:
+        h5_cur = _number(payload.get("h5_pct"))
+        w7_cur = _number(payload.get("week_pct"))
+        if (h5_cur is None or h5_cur > 0.0) and (w7_cur is None or w7_cur > 0.0):
+            payload.pop("cooldown_resets_at", None)
+
+    payload["updated_at"] = int(time.time())
+    _atomic_write_json(target, payload)
+    return payload
+
+
+def _iter_role_profiles(builders=(), judges=(), advisor=None):
+    for role, specs in (("builder", builders or ()), ("judge", judges or ())):
+        for spec in specs:
+            adapter = str(getattr(spec, "adapter", "") or "").strip().lower()
+            ident = str(getattr(spec, "id", "") or role)
+            dirs = list(getattr(spec, "profile_dirs", ()) or ())
+            if not dirs and getattr(spec, "profile_dir", ""):
+                dirs = [str(spec.profile_dir)]
+            for prof in dirs:
+                yield role, ident, adapter, str(prof)
+    if advisor:
+        if isinstance(advisor, dict):
+            adapter = str(advisor.get("adapter") or "").strip().lower()
+            dirs = [str(p) for p in (advisor.get("profile_dirs") or ()) if str(p).strip()]
+            if not dirs and str(advisor.get("profile_dir") or "").strip():
+                dirs = [str(advisor["profile_dir"])]
+        else:
+            adapter = str(getattr(advisor, "adapter", "") or "").strip().lower()
+            dirs = list(getattr(advisor, "profile_dirs", ()) or ())
+            if not dirs and getattr(advisor, "profile_dir", ""):
+                dirs = [str(advisor.profile_dir)]
+        if adapter:
+            for prof in dirs:
+                yield "advisor", "Command Advisor", adapter, str(prof)
+
+
+def collect_quota_report(builders=(), judges=(), advisor=None, *, now=None):
+    """Collect sanitized local 5h/7d quota telemetry across configured roles (no network calls)."""
+    entries = []
+    for role, ident, adapter, prof in _iter_role_profiles(builders, judges, advisor):
+        entries.append({
+            "role": role,
+            "id": ident,
+            "adapter": adapter,
+            "profile_dir": prof,
+            "quota": profile_quota_status(adapter, prof, now=now),
+        })
+    return {"ok": True, "entries": entries}
+
+
+def probe_configured_grok_quotas(
+    builders=(),
+    judges=(),
+    advisor=None,
+    *,
+    profile_dirs=None,
+    binary="grok",
+    timeout_sec=10.0,
+    probe_fn=None,
+):
+    """Probe weekly SuperGrok billing snapshots for explicit or configured Grok profiles."""
+    targets = []
+    seen = set()
+    if profile_dirs:
+        raw_list = [str(p) for p in profile_dirs if str(p).strip()]
+    else:
+        raw_list = [prof for _, _, ad, prof in _iter_role_profiles(builders, judges, advisor) if ad == "grok"]
+    for raw in raw_list:
+        try:
+            key = str(Path(raw).expanduser().resolve())
+        except OSError:
+            key = raw
+        if key not in seen:
+            seen.add(key)
+            targets.append(raw)
+
+    if probe_fn is None and os.name != "posix":
+        return {
+            "ok": True,
+            "supported": False,
+            "updated": 0,
+            "failed": 0,
+            "probed": [],
+            "message": "Automatic Grok billing probe requires POSIX; use `foundry quota --write` to update quota_live.json.",
+        }
+
+    runner = probe_fn or probe_grok_billing
+    probed = []
+    updated = 0
+    failed = 0
+    for prof in targets:
+        snap = runner(prof, binary=binary, timeout_sec=timeout_sec)
+        ok = isinstance(snap, dict)
+        if ok:
+            updated += 1
+        else:
+            failed += 1
+        probed.append({
+            "profile_dir": prof,
+            "updated": ok,
+            "snapshot": snap if ok else None,
+        })
+    return {
+        "ok": True,
+        "supported": True,
+        "updated": updated,
+        "failed": failed,
+        "probed": probed,
+    }

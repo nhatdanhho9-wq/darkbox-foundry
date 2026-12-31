@@ -1,14 +1,19 @@
 """Tests for v0.4.0 blank-machine installers, `foundry up`, docs contracts, and demo gallery."""
 from __future__ import annotations
 
+import contextlib
+from http.server import ThreadingHTTPServer
+import io
 import json
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
+from urllib.request import urlopen
 
 from darkbox_foundry import cli
 from darkbox_foundry.judge import scan_secret_hygiene
@@ -108,9 +113,6 @@ class TestInstallersAndFoundryUp(unittest.TestCase):
                     },
                 ],
             }
-            import io
-            import contextlib
-
             buf = io.StringIO()
             with mock.patch.object(cli, "run_doctor", return_value=fake_report):
                 with contextlib.redirect_stdout(buf):
@@ -124,6 +126,56 @@ class TestInstallersAndFoundryUp(unittest.TestCase):
             self.assertIn("Accounts & Roles", out)
             self.assertIn("serve --port", out)
             self.assertNotIn("Starting the disposable demo", out)
+
+    def test_up_live_opens_file_backed_hud_before_login_and_preserves_config(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="foundry first start ") as td:
+            cfg = pathlib.Path(td).resolve() / "custom.toml"
+            args = ["-c", str(cfg), "up", "--no-docker-build", "--port", "0"]
+            serve = ThreadingHTTPServer.serve_forever
+            opened = []
+
+            def check_hud(server):
+                thread = threading.Thread(target=serve, args=(server, 0.02), daemon=True)
+                thread.start()
+                try:
+                    with urlopen(f"http://127.0.0.1:{server.server_port}/api/accounts", timeout=10) as response:
+                        accounts = json.load(response)
+                    self.assertFalse(accounts["demo"])
+                    self.assertTrue(accounts["can_save_file"])
+                    opened.append(accounts["config_path"])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+            with (
+                contextlib.redirect_stdout(io.StringIO()) as output,
+                mock.patch.dict(os.environ, HOME=td, USERPROFILE=td, DISPLAY="", CODEX_HOME=""),
+                mock.patch.object(cli, "run_doctor", return_value={"detected_slots": 0}),
+                mock.patch.object(ThreadingHTTPServer, "serve_forever", check_hud),
+                mock.patch("darkbox_foundry.demo.serve_demo", return_value=0) as demo,
+            ):
+                self.assertEqual(cli.main(args + ["--live"]), 0)
+                demo.assert_not_called()
+                self.assertEqual(opened, [cfg.name])
+                self.assertTrue(cfg.is_file())
+                cfg.write_text('[foundry]\nname = "Saved project"\n', encoding="utf-8")
+                self.assertEqual(cli.main(args + ["--live"]), 0)
+                self.assertEqual(cli.load_config(cfg)["foundry"]["name"], "Saved project")
+                self.assertEqual(cli.main(args), 0)
+                demo.assert_called_once_with("127.0.0.1", 0)
+                self.assertEqual(opened, [cfg.name, cfg.name])
+                self.assertNotIn("ssh -L 0:", output.getvalue())
+
+    def test_live_start_is_documented_and_excludes_prepare_only_mode(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), mock.patch.object(cli, "_up") as up, self.assertRaises(SystemExit) as result:
+            cli.main(["up", "--live", "--no-serve"])
+        self.assertEqual(result.exception.code, 2)
+        up.assert_not_called()
+        for name in ("README.md", "README.vi.md"):
+            text = (REPO_ROOT / name).read_text(encoding="utf-8")
+            self.assertIn("foundry up --live", text)
+            self.assertIn("./start.sh --live", text)
+            self.assertNotIn("--port 8788", text)
 
     def test_foundry_up_triggers_docker_build_when_daemon_ready_and_image_missing(self) -> None:
         with tempfile.TemporaryDirectory(prefix="foundry-up-docker-") as td:

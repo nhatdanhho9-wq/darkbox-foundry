@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from darkbox_foundry.adapters import AgentSpec
 from darkbox_foundry.demo import prepare_demo
 from darkbox_foundry.web import create_hud_server
 
@@ -90,6 +91,120 @@ class AccountsWizard(unittest.TestCase):
             except json.JSONDecodeError:
                 payload = {"error": raw}
             return exc.code, payload
+
+    def _queue_during_worker(self, endpoint):
+        from time import monotonic, sleep
+        from darkbox_foundry.demo import demo_turn
+
+        entered, release = threading.Event(), threading.Event()
+
+        def hold_turn(*args, **kwargs):
+            entered.set()
+            if not release.wait(12):
+                raise TimeoutError("Test did not release the worker")
+            return demo_turn(*args, **kwargs)
+
+        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host",
+                          executor=hold_turn, max_rounds=1)
+        original = self.cfg.read_bytes()
+        _, before = self.call(base, "/api/live")
+        vendor = {"adapter": "agy", "assignment_mode": "per_slot",
+                  "profile_dirs": ["~/one", "~/two", "~/review", "~/advice"],
+                  "slot_assignments": {"~/one": "builder_primary", "~/two": "builder_primary",
+                                       "~/review": "judge_primary", "~/advice": "advisor"}}
+        try:
+            code, result = self.call(base, endpoint, {})
+            self.assertEqual(code, 200, result)
+            self.assertTrue(entered.wait(6), result)
+            for model in ("first", "last"):
+                vendor["model"] = model
+                code, result = self.call(base, "/api/accounts/save", {"vendors": [vendor]})
+                self.assertEqual(code, 200, result)
+                self.assertTrue(result["ok"])
+                self.assertTrue(result["queued"])
+                self.assertFalse(result["saved_to_disk"])
+                self.assertIn("auto-save to foundry.toml", result["message"])
+            code, bad = self.call(base, "/api/accounts/save", {"vendors": [vendor, vendor]})
+            self.assertEqual(code, 400, bad)
+            self.assertIn("Duplicate", bad["error"])
+            self.assertEqual(original, self.cfg.read_bytes())
+            for path in ("/api/live", "/api/accounts"):
+                _, pending = self.call(base, path)
+                self.assertTrue(pending["pending_roles_save"])
+                self.assertEqual([row["id"] for row in pending["builders"]],
+                                 [row["id"] for row in before["builders"]])
+            # Preserve unrelated edits made while the queue is waiting.
+            with self.cfg.open("a", encoding="utf-8") as stream:
+                stream.write('\n[custom]\nflag = true\n')
+        finally:
+            release.set()
+            deadline = monotonic() + 12
+            while (live := self.call(base, "/api/live")[1])["running"] and monotonic() < deadline:
+                sleep(.03)
+        self.assertFalse(live["running"])
+        self.assertFalse(live["pending_roles_save"])
+        self.assertFalse(live["worker_error"])
+        saved = tomllib.loads(self.cfg.read_text(encoding="utf-8"))
+        self.assertTrue(saved["custom"]["flag"])
+        for key, count in (("builders", 2), ("judges", 1)):
+            self.assertEqual([r["model"] for r in saved[key]], ["last"] * count)
+            self.assertEqual([r["id"] for r in live[key]], [r["id"] for r in saved[key]])
+        self.assertEqual(saved["advisor"]["adapter"], "agy")
+        self.assertEqual(live["advisor"], "agy")
+        self.assertFalse(self.call(base, "/api/accounts")[1]["pending_roles_save"])
+
+    def test_pending_roles_after_full_run(self):
+        self._queue_during_worker("/api/start")
+
+    def test_pending_roles_after_judge_only(self):
+        self._queue_during_worker("/api/judge")
+
+    def test_queued_write_failure_preserves_roster_and_allows_retry(self):
+        from time import monotonic, sleep
+
+        active = threading.Event()
+        active.set()
+        base = self.serve(backend="local", external_running=active, config_path=self.cfg, ui_language="vi")
+        before = self.call(base, "/api/live")[1]
+        payload = {"vendors": [{"adapter": "agy", "builder": True, "profile_dirs": ["~/one"]}]}
+        code, result = self.call(base, "/api/accounts/save", payload)
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result["message"], "Đã xếp hàng đổi vai trò — sẽ tự lưu vào foundry.toml "
+                                            "và áp dụng ngay khi lượt này kết thúc.")
+        original = self.cfg.read_bytes()
+        self.cfg.write_text("[broken", encoding="utf-8")
+        active.clear()
+        deadline = monotonic() + 4
+        while (live := self.call(base, "/api/live")[1])["pending_roles_save"] and monotonic() < deadline:
+            sleep(.03)
+        self.assertIn("Could not save queued roles", live["roles_save_error"])
+        self.assertEqual(self.cfg.read_bytes(), b"[broken")
+        self.assertEqual([row["id"] for row in before["builders"]], [row["id"] for row in live["builders"]])
+        self.cfg.write_bytes(original)
+        code, result = self.call(base, "/api/accounts/save", payload)
+        self.assertEqual(code, 200, result)
+        self.assertTrue(result["saved_to_disk"])
+        self.assertFalse(result["accounts"]["roles_save_error"])
+
+    def test_pending_demo_roles_never_write_config(self):
+        from time import monotonic, sleep
+
+        active = threading.Event()
+        active.set()
+        base = self.serve(external_running=active, config_path=self.cfg, ui_language="vi")
+        original = self.cfg.read_bytes()
+        code, result = self.call(base, "/api/accounts/save", {
+            "vendors": [{"adapter": "agy", "builder": True, "profile_dirs": ["~/one"]}]})
+        self.assertEqual(code, 200, result)
+        self.assertTrue(result["queued"])
+        self.assertIn("bộ nhớ", result["message"])
+        active.clear()
+        deadline = monotonic() + 4
+        while self.call(base, "/api/accounts")[1]["pending_roles_save"] and monotonic() < deadline:
+            sleep(.03)
+        live = self.call(base, "/api/live")[1]
+        self.assertEqual([row["adapter"] for row in live["builders"]], ["agy"])
+        self.assertEqual(original, self.cfg.read_bytes())
 
     def test_demo_lists_five_clis_and_device_login_without_writing_host_files(self):
         base = self.serve()
@@ -528,6 +643,34 @@ class AccountsWizard(unittest.TestCase):
             "~/.darkbox-profiles/codex-slot-4",
             "~/.darkbox-profiles/codex-slot-5",
         ])
+
+    def test_per_slot_preserves_private_backups_and_each_peers_failover_order(self):
+        def peer(name, *backups):
+            return AgentSpec(name, "agy", profile_dirs=[str(self.home / p) for p in (name, *backups)])
+
+        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host",
+                          builders=[peer("agent-01"), peer("agent-03", "reserve")],
+                          judges=[peer("judge-01", "x", "y"), peer("judge-03", "y", "x")],
+                          advisor=None)
+        for add_shared in (False, True, False):
+            code, data = self.call(base, "/api/accounts")
+            self.assertEqual(code, 200)
+            agy = next(v for v in data["vendors"] if v["adapter"] == "agy")
+            if add_shared:
+                agy["profile_dirs"].append("~/new")
+                agy["slot_assignments"]["~/new"] = "builder_backup"
+            agy["assignment_mode"] = "per_slot"
+            code, result = self.call(base, "/api/accounts/save", {"vendors": [agy]})
+            self.assertEqual(code, 200, result)
+            parsed = tomllib.loads(self.cfg.read_text(encoding="utf-8"))
+            extra = ["~/new"] if "~/new" in agy["profile_dirs"] else []
+            self.assertEqual([row.get("profile_dirs") or [row["profile_dir"]] for row in parsed["builders"]],
+                             [["~/agent-01", *extra], ["~/agent-03", "~/reserve", *extra]])
+            self.assertEqual([row["profile_dirs"] for row in parsed["judges"]],
+                             [["~/judge-01", "~/x", "~/y"], ["~/judge-03", "~/y", "~/x"]])
+            self.assertEqual(agy["backup_for"]["~/reserve"], ["~/agent-03"])
+            self.assertEqual(agy["backup_for"]["~/x"], ["~/judge-01", "~/judge-03"])
+        self.assertEqual(agy["backup_for"]["~/new"], ["~/agent-01", "~/agent-03"])
 
     def test_per_slot_primary_and_shared_backup_pool(self):
         base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")

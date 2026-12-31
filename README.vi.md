@@ -1,5 +1,7 @@
 # DarkBox Foundry
 
+> **AI không có giới hạn — chỉ trí tưởng tượng của bạn mới giới hạn nó.**
+
 [English](README.md) | [Tiếng Việt](README.vi.md)
 
 DarkBox Foundry giúp bạn giao một dự án cho nhiều trợ lý lập trình, theo dõi từng vòng làm việc và kiểm tra sản phẩm trước khi nhận bàn giao. Nhóm xây dựng làm việc chung ở Vùng 1. Hội đồng ở Vùng 2 đọc mã, xem ảnh chụp và đánh giá trải nghiệm của người dùng.
@@ -15,12 +17,10 @@ Bạn có thể đăng nhập cùng một tài khoản vào nhiều hồ sơ CLI
 
 **Dùng DarkBox đúng cách (Nhà máy xây phần mềm vs. Phần mềm vận hành ERP/CRM):** DarkBox Foundry là **phòng IT & R&D tự hành**, không phải phần mềm kế toán hay ERP chạy trực tiếp. Nếu bạn muốn xây một hệ thống quản trị công ty thu nhỏ (backend, frontend, CRM, quản lý kho, hóa đơn, dòng tiền, báo cáo lợi nhuận, hay trợ lý hỗ trợ email), hãy dùng DarkBox để **tự dựng, tự kiểm thử, vá lỗi và nâng cấp liên tục** phần mềm kèm cơ sở dữ liệu chuẩn giao dịch đó — rồi cho hệ thống chạy độc lập ở môi trường production, thay vì để các vòng AI tự cộng trừ tồn kho hay giữ sổ tiền bạc trực tiếp.
 
----
-
 ## Ba cách bắt đầu
 
 ### Cách 1 — Cài trên máy mới bằng `install.sh` hoặc `install.ps1`
-Chỉ cần tải đúng file `install.sh` hoặc `install.ps1` từ kho lưu trữ tin cậy của bạn (không cần clone Git trước; cả hai đều nhận biến môi trường `FOUNDRY_REPO_URL`). Trên Linux mới (Ubuntu/Debian/Fedora/Arch), macOS, VPS không màn hình, hoặc Windows 10/11 sạch (cài Git, Python, Node.js LTS qua `winget`), trình cài đặt sẽ chuẩn bị môi trường, tùy chọn cài Docker và các CLI AI (`codex`, `claude`, `opencode`), tải mã nguồn và khởi chạy `foundry up`.
+Chỉ cần tải đúng file `install.sh` hoặc `install.ps1` từ kho lưu trữ tin cậy của bạn (ví dụ `curl -fsSLO <url-raw-repo>/install.sh`; không cần clone Git trước, cả hai nhận `FOUNDRY_REPO_URL`). Trên Linux mới (Ubuntu/Debian/Fedora/Arch), macOS, VPS không màn hình, hoặc Windows 10/11 sạch (cài Git, Python, Node.js LTS qua `winget`), trình cài đặt sẽ chuẩn bị môi trường, tùy chọn cài Docker và các CLI AI (`codex`, `claude`, `opencode`), tải mã nguồn và khởi chạy `foundry up`.
 
 ```bash
 # Linux / macOS / VPS không màn hình (hỗ trợ --check và --dry-run)
@@ -31,8 +31,8 @@ bash install.sh --repo "$repo" --install-clis "codex claude"
 
 # Máy chủ Linux không có màn hình ($DISPLAY trống): giữ HUD trên 127.0.0.1 và mở hầm SSH từ máy cá nhân
 ssh -L 8787:127.0.0.1:8787 <user>@<your-server-host>
-# Đăng nhập OAuth cho Codex trên máy chủ không trình duyệt:
-codex login --device-auth
+# Đăng nhập OAuth trên máy chủ không trình duyệt:
+codex login --device-auth     # hoặc `claude login` cho Claude Code
 ```
 
 ```powershell
@@ -45,21 +45,21 @@ codex login --device-auth
 Mở thư mục dự án. Bạn cần Git và Python 3.11 trở lên. Trên Windows, nếu máy dùng trình khởi chạy Python, hãy thay `python3` bằng `py -3`.
 
 ```bash
-# Trải nghiệm HUD tương tác ngay lập tức không cần tài khoản AI (Pipeline 4 giai đoạn + Cố Vấn Demo + Pulse Monitor)
+# Chọn một cách khởi động. Bản mô phỏng dùng tài khoản và hạn mức mẫu, không lưu thay đổi khi thoát.
 python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080
 
-# Khởi động 1 lệnh: tự chạy doctor, dựng image sandbox nếu Docker đang mở (bỏ qua bằng --no-docker-build),
-# sinh foundry.toml nếu chưa có, chạy init + sync-skills + capabilities và mở Web HUD
-# (tự chuyển sang demo + hướng dẫn đăng nhập nếu chưa đủ >= 2 CLI slot đã đăng nhập)
-./start.sh                    # hoặc: start.bat trên Windows
+# Hoặc mở HUD thật ngay cả khi chưa đăng nhập.
+# Lệnh này tạo hoặc dùng lại foundry.toml, chạy doctor, init, sync-skills và capabilities.
+# Thêm --no-docker-build để bỏ qua bước dựng ảnh Docker.
+./start.sh --live             # Trên Windows chạy start.bat --live
 
 # Tùy chọn cài lệnh ngắn `foundry` trong môi trường ảo (tránh lỗi PEP 668 trên Ubuntu 24.04 / Debian 12+)
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -e . && foundry up --host 127.0.0.1 --port 8787
+python -m pip install -e . && foundry up --live
 ```
 
-Mở [http://127.0.0.1:8080/](http://127.0.0.1:8080/) (hoặc `:8787` khi dùng `foundry up`). Web HUD mặc định chỉ lắng nghe trên loopback (`127.0.0.1`) và không có màn hình đăng nhập người dùng tích hợp; chỉ dùng `--host 0.0.0.0` trong mạng LAN tin cậy hoặc sau reverse proxy có xác thực (xem [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)).
+Mở [bản mô phỏng ở cổng 8080](http://127.0.0.1:8080/) hoặc [HUD thật ở cổng 8787](http://127.0.0.1:8787/). Lệnh `foundry up` không kèm `--live` cũng dùng cổng 8787 và tự mở bản mô phỏng nếu phát hiện dưới hai hồ sơ đã đăng nhập. HUD mặc định chỉ lắng nghe trên máy này và không có màn hình đăng nhập riêng. Chỉ dùng `--host 0.0.0.0` trong mạng LAN tin cậy hoặc sau reverse proxy có xác thực (xem [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)).
 
 ### Cách 3 — Không cần học DarkBox, dán 1 câu lệnh để trợ lý AI tự cài giúp bạn
 Sau khi tải mã nguồn, chỉ cần dán khối dưới đây cho **Antigravity, Claude Code, Codex, Cursor hoặc Grok** (xem thêm [`AI_BOOTSTRAP_PLAYBOOK.md`](AI_BOOTSTRAP_PLAYBOOK.md)):
@@ -120,7 +120,7 @@ Sau hơn 13 vòng tự dùng DarkBox Foundry để xây dựng chính nó (dogfo
   1. **Trải nghiệm bấm thật kiểu người dùng khó tính (Adversarial UX):** AI viết test thường chỉ kiểm tra kịch bản chuẩn (*"1 hồ sơ chỉ giữ 1 vai trò"* → PASS), nhưng người thật ngồi bấm đổi 1 hồ sơ đang là `Builder` sang `Judge` lại gặp bẫy kẹt 2 đầu, hoặc tạo 6 slot Codex mới thấy nút `Device Login` phải gắn trên **từng hàng hồ sơ** thay vì 1 nút chung dưới đáy.
   2. **Độ lệch giao thức ở ứng dụng ngoài đời thật:** Khi cắm thử thật vào **Gemini Web**, hệ thống mới lộ ra các yêu cầu thực tế mà mock không thấy (`HEAD /mcp`, OAuth 2.1 RFC 7591 DCR + PKCE `S256`, và `Transfer-Encoding: chunked` không gửi `Content-Length`).
   3. **Quyết định sản phẩm & điểm dừng:** Con người (kết hợp **Commander AI** qua MCP hoặc Cố Vấn Điều Hành) vẫn là người cầm lái, tránh AI tự vẽ thêm tính năng thừa hoặc bỏ sót nhu cầu cốt lõi.
-- **Cách khép kín vòng học cho AI Team:** Mỗi lỗi trải nghiệm hay giao thức mà con người bắt được đều được đóng gói lại thành bộ **8 skill nền Apache-2.0** trong `skills/` (xem mục [Hệ thống file `.md` & 8 bộ Skill tích hợp sẵn](#hệ-thống-file-md--8-bộ-skill-tích-hợp-sẵn)) và đồng bộ xuống mọi hãng CLI qua `foundry sync-skills` để các vòng chạy sau tự rà soát chặt hơn. Sau khi con người hoặc Commander AI tự chỉnh sửa nhỏ, bấm nút **Chấm lại (`Re-run Judge`)** (`POST /api/judge` hoặc gọi MCP `darkbox_run_control(action="judge")`) để chạy riêng Layer 1 + Hội đồng Giám khảo Zone 2 mà không cần chạy lại toàn bộ đội Builder Zone 1.
+- **Cách khép kín vòng học cho AI Team:** Mỗi lỗi trải nghiệm hay giao thức mà con người bắt được đều được đóng gói lại thành bộ **9 skill nền Apache-2.0** trong `skills/` (xem mục [Hệ thống file `.md` & 9 bộ Skill tích hợp sẵn](#hệ-thống-file-md--9-bộ-skill-tích-hợp-sẵn)) và đồng bộ xuống mọi hãng CLI qua `foundry sync-skills` để các vòng chạy sau tự rà soát chặt hơn. Sau khi con người hoặc Commander AI tự chỉnh sửa nhỏ, bấm nút **Chấm lại (`Re-run Judge`)** (`POST /api/judge` hoặc gọi MCP `darkbox_run_control(action="judge")`) để chạy riêng Layer 1 + Hội đồng Giám khảo Zone 2 mà không cần chạy lại toàn bộ đội Builder Zone 1.
 
 - **Vai trò 1 — Đội Builder Ngang Hàng (`[[builders]]`, Zone 1):** Các agent đọc thẳng `BOARD.md`, `CAPABILITY_MAP.md` và Git để chia việc và kiểm tra chéo nhau. Nếu ít nhất 1 builder hoàn thành và `verify_cmd` đạt trong khi một bạn khác gặp lỗi tạm thời, Layer 1 gắn cảnh báo `PARTIAL_BUILDER_PARTICIPATION` để Hội Đồng cân nhắc thay vì xóa sạch công sức về `0/100` (vẫn chặn cứng ở `0/100` nếu `0` builder thành công hoặc phát hiện rò rỉ bí mật hồ sơ).
 - **Vai trò 2 — Giám Khảo Kỹ Thuật & Bảo Mật (`[[judges]]`, Zone 2):** Đánh giá độc lập ở chế độ chỉ đọc (`codex -i` chấm ảnh, `grok` red-team, `claude`/`agy` kiến trúc).
@@ -135,9 +135,14 @@ Sau hơn 13 vòng tự dùng DarkBox Foundry để xây dựng chính nó (dogfo
 
 ## Sử dụng bảng điều khiển
 
-Chọn dự án trong **Kho dự án** rồi bấm **Đổi dự án**. Nếu chọn **Dừng, lưu và đổi tại đây**, hệ thống đợi lượt đang chạy kết thúc trước khi lưu dự án. Nếu chọn **Tiếp tục chạy và mở hộp riêng**, bạn có thể bấm **Mở hộp riêng** để xem bản sao trên cổng khác. Mỗi hộp có tệp dự án, thư mục điều hành và tiến trình riêng. Hai hộp dùng chung hạn mức tài khoản AI.
+Bấm **Bắt đầu chạy** trên thanh dự án để khởi chạy vòng làm việc cho dự án hiện tại, hoặc dùng **Gửi và chạy** ở ô bảng tin để ghi chỉ dẫn mới rồi chạy ngay (**Ghi chú** chỉ lưu lên bảng mà không gọi đội AI). Chọn một dự án trong **Kho dự án** để mở hộp thoại **Đổi dự án**. Nếu chọn **Dừng, lưu và đổi tại đây**, hệ thống đợi lượt đang chạy kết thúc trước khi lưu dự án. Nếu chọn **Tiếp tục chạy và mở hộp riêng**, bạn có thể bấm **Mở hộp riêng** để xem bản sao trên cổng khác. Mỗi hộp có tệp dự án, thư mục điều hành và tiến trình riêng; hai hộp dùng chung hạn mức tài khoản AI.
 
-Trong bản trình diễn, chọn **Xem thử chạy sống** để xem đồng hồ, thời gian chờ và hạn mức mẫu mà không gọi CLI.
+Trong `foundry demo`, nút **Mở ứng dụng** mở trang mẫu Pulse Monitor (ở chế độ thật nút này xuất hiện khi có `preview_url`, `PREVIEW_URL.txt` hoặc cổng HTTP trong `extra_ports`) và nút **Mô phỏng hoạt động** cho xem đồng hồ, thời gian chờ và hạn mức mẫu mà không gọi CLI.
+Ảnh bằng chứng hạn mức và lưới 12 ảnh nằm trong `evidence/` (dùng hồ sơ mẫu). Ảnh luồng demo bổ sung nằm ở `docs/assets/council-gaps/` (`demo-vi-1440.png`, `demo-simulate-vi.png`, `demo-running-vi.png`, `demo-advisor-vi.png`, `preview-pulse-vi.png`, `mcp-modal-vi-1440.png`, `switch-modal-vi-1440.png`, `attach-tool-vi-1440.png`, `capabilities-vi-1440.png`, `accounts-opencode-vi.png` kèm bản 390px). **Mô phỏng hoạt động** và **Mở ứng dụng** (`/demo/pulse`) chỉ có trong `foundry demo`. Tin nhắn gốc trên bảng tin giữ nguyên ngôn ngữ.
+
+Trên màn hình rộng (`1920×1080` / `2K`), bảng điều khiển dùng hết chiều ngang cửa sổ. Khi một thẻ tạm rời lưới, các thẻ còn lại tự dàn đều trên cùng một hàng.
+
+Khi tài khoản hết hạn mức 5 giờ hoặc 7 ngày, hoặc đang chờ hồi và không còn tài khoản dự bị khả dụng, HUD tự ẩn thẻ. Dải ngay trên lưới hiển thị tài khoản, lý do và thời gian đếm ngược nếu có. Bấm **Hiện thẻ tạm rút** để xem lại (nút đổi sang **Ẩn thẻ tạm rút**) hoặc bấm **Tài khoản & Vai trò** để quản lý dự bị. Thẻ tự hiện khi hạn mức hồi.
 
 ### Cố Vấn Điều Hành (`Command Advisor` — `[advisor]` & `POST /api/advisor`)
 - Dùng bảng `[advisor]` và `POST /api/advisor` cho thiết lập mới. Các tích hợp cũ dùng `[copilot]` và `POST /api/copilot` vẫn hoạt động.
@@ -148,7 +153,7 @@ Trong bản trình diễn, chọn **Xem thử chạy sống** để xem đồng 
 
 ### Hạn mức còn lại trong 5 giờ và 7 ngày
 
-Foundry đọc dữ liệu ngay trên máy, không gọi mạng để hỏi hạn mức. Với Codex, mỗi hồ sơ có thư mục `$CODEX_HOME/sessions/` riêng. Nếu bản ghi mới nhất chỉ có giờ đặt lại, đồng hồ vẫn đếm ngược và phần trăm hiện `--`. Với Antigravity, dùng tệp `quota_live.json` trong từng hồ sơ. Hai trường `h5_pct`, `week_pct` là phần trăm còn lại. Hai trường `h5_reset`, `week_reset` là thời điểm đặt lại tính theo giây Unix. Nếu đặt `FOUNDRY_AGY_QUOTA_FILE`, mọi tài khoản AGY trên cùng tiến trình sẽ đọc chung tệp đó.
+Foundry đọc dữ liệu ngay trên máy, không gọi mạng để hỏi hạn mức khi vẽ giao diện. Với Codex, mỗi hồ sơ có thư mục `$CODEX_HOME/sessions/` riêng; nếu bản ghi mới nhất chỉ có giờ đặt lại, đồng hồ vẫn đếm ngược và phần trăm hiện `--`. Với Antigravity (`agy`) và xAI Grok (`grok`), chạy `foundry -c foundry.toml quota` để xem trạng thái cục bộ, `foundry -c foundry.toml quota --probe-grok` (hoặc `POST /api/accounts/connect` với `action: "refresh_quota"` trên POSIX) để làm mới hạn mức tuần SuperGrok qua CLI `grok` chính thức không tốn token, hoặc `foundry quota --write <thư_mục_hồ_sơ> --h5 <pt> --week <pt>` để ghi `quota_live.json` nguyên tử (hỗ trợ biến môi trường `FOUNDRY_AGY_QUOTA_FILE` / `FOUNDRY_GROK_QUOTA_FILE`).
 
 Khi thiếu dữ liệu, chẳng hạn khi phiên chỉ được lưu trong Docker hoặc máy từ xa, đồng hồ có thể hiện `--`. Nếu CLI báo hết hạn mức, tài khoản sẽ chờ theo thời gian CLI thông báo hoặc mặc định 5 giờ. Số lượt và thời gian chờ được đặt lại khi khởi động lại máy chủ hoặc thay danh sách thành viên.
 
@@ -156,9 +161,10 @@ Khi thiếu dữ liệu, chẳng hạn khi phiên chỉ được lưu trong Dock
 Mục này chỉ xuất hiện phía trên bảng chung khi có việc cần xử lý, chẳng hạn như tài khoản chưa đăng nhập hoặc công cụ đang ngoại tuyến. Nhóm có thể ghi `ACTION_NEEDED:` kèm việc cụ thể lên bảng để báo cho bạn.
 
 ### Kết Nối Tài Khoản & Phân Vai (`Accounts & Roles`)
-Bấm **`Tài khoản & Vai trò`** trên thanh tiêu đề để quản lý cả 5 CLI (`codex`, `agy`, `claude`, `grok`, `opencode`) ngay trên trình duyệt mà không cần sửa tay `foundry.toml`:
-- Nhập phiên OAuth từ `$HOME` an toàn (không bao giờ đụng `~/.ssh`, `~/.aws`, `~/.gnupg`), bấm **`Device Login` / `Re-login` trực tiếp trên từng hàng hồ sơ Codex** (hoặc **`Copy login`** kèm sẵn `HOME` riêng cho từng slot của `agy`, `claude`, `grok`, `opencode`), tích chọn vai **Builder**, **Giám Khảo Zone 2** (`opencode` tự khóa ở chế độ host vì thiếu cờ chỉ đọc), **Cố Vấn Điều Hành**, đổi vai trò của từng hồ sơ 1 chạm (tự động chuyển hoặc hoán đổi vai, không còn bị khóa kẹt), tăng/giảm số agent chạy **song song cùng hãng** bằng nút **`− 2× +`** (mỗi agent tự cấp một thư mục hồ sơ tách biệt — ví dụ chạy `2× OpenAI Codex` hoặc `4× AGY` cùng lúc), thêm slot dự phòng xoay vòng khi hết quota 429 (`+ Add Failover Slot`), và bấm lưu để nạp nóng vào `foundry.toml`.
-- Thanh tiêu đề tách bạch trạng thái vòng chạy (**Đang nghỉ / Đang chạy / Tạm dừng**) với trạng thái đăng nhập (**Đăng nhập / Đã đăng nhập / Chỉ mô phỏng**). Mỗi thư mục hồ sơ chỉ phục vụ một vai trò; các slot `agy` truyền cờ `--no-server` để không dùng chung daemon OAuth khi chuyển slot dự phòng.
+Chạy `foundry up --live` hoặc `./start.sh --live`, mở [HUD](http://127.0.0.1:8787/) và bấm **`Tài khoản & Vai trò`**. Kiểm tra nhãn **Cấu hình thật** trước khi phân vai. Lệnh này tự liên kết `foundry.toml`. Nếu đã có cấu hình và muốn bỏ qua bước chuẩn bị, dùng `foundry -c foundry.toml serve`. Bạn có thể quản lý cả 5 CLI (`codex`, `agy`, `claude`, `grok`, `opencode`) ngay trên trình duyệt mà không cần sửa tay `foundry.toml`:
+- Nhập phiên OAuth từ `$HOME` an toàn (không bao giờ đụng `~/.ssh`, `~/.aws`, `~/.gnupg`), xem trực tiếp trạng thái đăng nhập và hạn mức 5 giờ và 7 ngày trên từng dòng hồ sơ, bấm **`Đăng nhập thiết bị` / `Đăng nhập lại`** riêng cho từng hồ sơ Codex (hoặc **`Chép lệnh`** kèm sẵn `HOME` riêng cho `agy`, `claude`, `grok`, `opencode`).
+- Bấm **`+ Thêm tài khoản`** để thêm hồ sơ mới cho bất kỳ CLI nào, rồi chọn trực tiếp vai trò từng dòng trên menu thả xuống (**`Không dùng`**, **`Xây dựng · Chính`**, **`Xây dựng · Dự bị`**, **`Giám khảo · Chính`**, **`Giám khảo · Dự bị`** — `opencode` tự khóa ở chế độ host vì thiếu cờ chỉ đọc — hoặc **`Cố vấn điều hành`**). Các tài khoản **Chính** chạy song song. Tài khoản **Dự bị** có thể thay tài khoản chính đã ghép khi gặp lỗi hoặc hết hạn mức.
+- Bấm **Lưu vai trò vào foundry.toml** để giữ thay đổi qua các lần mở lại (nếu hệ thống đang chạy, thay đổi hợp lệ được xếp hàng và tự lưu/áp dụng ngay khi lượt kết thúc). **Áp dụng trong bộ nhớ** chỉ xuất hiện khi HUD chưa gắn tệp cấu hình. **Xem thử** trong bản mô phỏng không ghi tệp. Thanh tiêu đề tách bạch trạng thái vòng chạy (**Đang nghỉ / Sẵn sàng / Đang chạy / Đã tạm dừng**) với trạng thái đăng nhập (**Đăng nhập / Đã đăng nhập / Chỉ mô phỏng**); các slot `agy` truyền cờ `--no-server` để tách biệt daemon OAuth.
 
 ---
 
@@ -185,9 +191,9 @@ Dự án mới không yêu cầu chọn loại ứng dụng. Hãy cắm thiết 
 > - Ảnh Docker mặc định nhẹ (Python 3.12 + Node 22 + C/C++ + Codex/Claude). Để AI Team tự mở trình duyệt chụp ảnh test web trong Docker, thêm `--build-arg INSTALL_BROWSER=1` (cài sẵn Chromium + Playwright cho user non-root `foundry`); cần thêm ngôn ngữ/công cụ nào thì truyền `--build-arg INSTALL_TOOLCHAINS="rust go ffmpeg adb db"`.
 > - DarkBox **cố ý không bao giờ mount `/var/run/docker.sock`** vào vùng xây dựng Zone 1 (vì lộ `docker.sock` đồng nghĩa leo thang quyền root máy chủ). Với ~90% dự án, 1 container `Dockerfile.sandbox` là đủ toàn bộ. Nếu dự án cần thêm dịch vụ test riêng như PostgreSQL/Redis/MinIO, chỉ cần chạy container dịch vụ đó trên máy chủ rồi nối vào DarkBox qua `host.docker.internal` + **+ Gắn công cụ / thiết bị** (`[[tools]]`) — khi thiếu dịch vụ, đội AI sẽ ghi `ACTION_NEEDED:` lên bảng báo bạn bật giúp. Chỉ khi dự án bắt buộc AI tự chạy Docker-in-Docker hay `systemd` bên trong sandbox mới cần dùng `backend = "ssh"` trỏ tới máy ảo KVM riêng (`contrib/kvm-cloudinit/`).
 
-## Hệ thống file `.md` & 8 bộ Skill tích hợp sẵn
+## Hệ thống file `.md` & 9 bộ Skill tích hợp sẵn
 
-Người dùng mới **không cần tự viết tay file `.md` hay skill nào** để bắt đầu. Khi chạy `./start.sh`, `foundry up`, hoặc `foundry init` + `foundry sync-skills`, hệ thống tự tạo toàn bộ khung bộ nhớ `.md` và đồng bộ **8 bộ skill Apache-2.0 tinh gọn** (chắt lọc toàn bộ vòng đời làm phần mềm) xuống đủ cả 5 hãng CLI (`codex`, `claude`, `agy`, `grok`, `opencode`):
+Người dùng mới **không cần tự viết tay file `.md` hay skill nào** để bắt đầu. Khi chạy `./start.sh`, `foundry up`, hoặc `foundry init` + `foundry sync-skills`, hệ thống tự tạo toàn bộ khung bộ nhớ `.md` và đồng bộ **9 bộ skill Apache-2.0 tinh gọn** (chắt lọc toàn bộ vòng đời làm phần mềm) xuống đủ cả 5 hãng CLI (`codex`, `claude`, `agy`, `grok`, `opencode`):
 
 ### 1. Các file `.md` đang có sẵn & tác dụng thực tế
 
@@ -298,9 +304,9 @@ python3 -m darkbox_foundry.cli -c foundry.toml switch-run <archived_run_name>
 
 ### Đưa Dự Án Đã Làm Sẵn Vào DarkBox (Thủ Công, Link GitHub, hoặc Nhờ AI Đẩy Vào)
 
-Bạn có thể đưa bất kỳ dự án đang làm dở nào vào DarkBox bằng **3 cách** (dự án đang chạy trong `/workspace` luôn được cất vào `darkbox-runs/` trước, giữ nguyên `PROJECT_BRAIN.md` và lịch sử Git có sẵn):
+Ngoài chế độ `demo`, bạn có **3 cách** nhập dự án. DarkBox lưu dự án hiện tại vào `darkbox-runs/` trước khi nhập và giữ tệp `PROJECT_BRAIN.md` nếu có. Thư mục trên máy chủ giữ lịch sử Git. Liên kết HTTPS chỉ lấy bản mới nhất. Khi tải lên từ trình duyệt, hệ thống bỏ qua `.git`.
 
-1. **Qua Web HUD (`+ Dự án mới`):** Nhập tên dự án và dán **đường dẫn thư mục trên máy** (`/duong/dan/du-an`) hoặc **link GitHub/GitLab `https://`** vào ô nhập dự án có sẵn *(nếu mở HUD từ xa qua LAN/Tailscale, dán Mã Bearer trước)*.
+1. **Qua Web HUD (`+ Dự án mới`):** Bấm **`Chọn thư mục từ máy`** (`Upload Folder`) hoặc **`Chọn tệp .zip`** (`Upload .zip`) ngay từ trình duyệt (dùng được cả khi DarkBox đặt trên máy chủ từ xa; tải thư mục từ trình duyệt tự bỏ qua `.git`, các tệp `.env`/khóa phổ biến và thư mục cache nặng), hoặc dán liên kết GitHub/GitLab `https://` hay đường dẫn thư mục trên máy chủ *(đường dẫn trên máy chủ khi truy cập từ xa cần dán Mã Bearer trong mục Khả năng & Công cụ)*. Có thể bỏ trống lệnh kiểm thử để tự nhận diện, sau đó bấm **`Bắt đầu chạy`** khi sẵn sàng.
 2. **Qua CLI hoặc copy thủ công vào Kho dự án:** Chạy `foundry -c foundry.toml init --new-run --title "<Tên>" --from <thu-muc-hoac-link-https>`, **hoặc** copy thư mục dự án sạch vào `darkbox-runs/<ten-du-an>/` rồi chọn ở mục **Kho dự án → Đổi dự án** trên HUD.
 3. **Nhờ AI ngoài đẩy vào qua MCP:** Bảo AI điều hành (Antigravity, Claude Code, Codex CLI, Cursor, Grok CLI, hoặc Web MCP) gọi công cụ `darkbox_projects(action="import", title="<Tên>", source="<thu-muc-hoac-link-https>", mission="...")`.
 
@@ -312,14 +318,14 @@ Bạn có thể đưa bất kỳ dự án đang làm dở nào vào DarkBox bằ
 | **RẤT NÊN CÓ** | **`PROJECT_BRAIN.md`** (hoặc `README.md` tóm tắt kiến trúc): liệt kê tính năng đã xong, URL/API đang chạy, lỗi còn tồn đọng và việc cần làm tiếp | Tránh đội AI sửa hỏng tính năng đang chạy tốt hoặc tốn 1–2 vòng chỉ để đoán cấu trúc dự án. |
 | **RẤT NÊN CÓ** | **`MISSION.md`** (hoặc mục tiêu ban đầu) + lệnh kiểm tra thật `verify_cmd` (VD: `pytest -q`, `npm test`, `cargo test`) + `.env.example` (chỉ có tên biến mẫu, không có giá trị thật) + dữ liệu test mẫu nhỏ | Cho cả Builder Zone 1 và Hội đồng Giám khảo Zone 2 tiêu chí ĐẠT/KHÔNG ĐẠT rõ ràng ngay từ vòng 1. |
 | **TÙY CHỌN** | Thư mục `.git/` và file `AGENTS.md` / `skills/` riêng của dự án | Giữ lịch sử commit và quy ước riêng (`.git/hooks` tự bị loại trừ khi import nội bộ). |
-| **TUYỆT ĐỐI KHÔNG ĐẨY** | File bí mật thật (`.env`, `.env.local`, `*.pem`, `*.key`, `id_ed25519`, token OAuth/API, bản dump DB khách hàng thật) | Cổng vệ sinh Layer 1 sẽ chặn ngay nếu phát hiện rò rỉ bí mật; lệnh `import` tự bỏ qua `.env*`. |
+| **TUYỆT ĐỐI KHÔNG ĐẨY** | File bí mật thật (`.env`, `.env.local`, `*.pem`, `*.key`, `id_ed25519`, token OAuth/API, bản dump DB khách hàng thật) | Hệ thống chỉ lọc một số tên tệp cụ thể. Hãy kiểm tra thư mục hoặc tệp nén và loại bỏ dữ liệu bí mật trước khi nhập. |
 | **KHÔNG CẦN ĐẨY** | Thư mục cache nặng & symlink (`node_modules/`, `.venv/`, `venv/`, `target/`, `dist/`, `.next/`, `__pycache__/`) | Làm phình kho lưu trữ và dễ gãy symlink khi đồng bộ Docker/KVM SSH; lệnh `import` và đồng bộ SSH tự bỏ qua để Zone 1 tự cài sạch. |
 | **GẮN THAY VÌ COPY** | Dữ liệu thô, video, bộ trọng số AI nặng (>100 MB) | Giữ `/workspace` nhẹ — gắn chỉ đọc qua `[environment].extra_mounts` thay vì copy vào thư mục dự án. |
 
 > **Câu lệnh mẫu nếu bạn nhờ AI (Antigravity / Codex / Claude / Cursor / Gemini Web) đẩy dự án có sẵn vào DarkBox:**
 > *"Hãy rà soát thư mục `<duong-dan-du-an>` trước: đảm bảo không copy file bí mật `.env`/key và bỏ qua cache nặng (`node_modules`, `.venv`, `target`); tạo hoặc cập nhật `PROJECT_BRAIN.md` ghi rõ tính năng đã xong, giới hạn hiện tại và lệnh test thật; sau đó đẩy dự án vào DarkBox bằng `darkbox_projects(action='import', title='...', source='...')` và gọi `darkbox_run_control(action='judge', mode='council')` để chấm hiện trạng gốc trước khi sửa code."*
 
-> **Theo dõi hạn mức (Quota) 5h / 7 ngày:** HUD tự đọc hạn mức còn lại từ log phiên Codex (`sessions/**/*.jsonl`) và file `quota_live.json` trong từng hồ sơ AGY (`agy`) hoặc Grok (`grok`). Trên Linux/macOS, hàm `darkbox_foundry.quota.probe_grok_billing(profile_dir)` lấy trực tiếp phần trăm tuần + giờ reset SuperGrok từ CLI `grok` chính hãng (tốn 0 token LLM) và tự hiện email đăng nhập từ `.grok/auth.json`.
+> **Theo dõi hạn mức 5 giờ / 7 ngày:** HUD tự đọc hạn mức còn lại từ log phiên Codex (`sessions/**/*.jsonl`) và tệp `quota_live.json` trong từng hồ sơ AGY (`agy`) hoặc Grok (`grok`). Dùng `foundry -c foundry.toml quota --probe-grok` (hoặc `POST /api/accounts/connect` với `action: "refresh_quota"` trên Linux/macOS) để lấy phần trăm tuần + giờ đặt lại SuperGrok từ CLI `grok` chính hãng (tốn 0 token LLM), hoặc `foundry quota --write <thu-muc-ho-so> --h5 <pct> --week <pct>` để ghi nguyên tử `quota_live.json`.
 
 ---
 
@@ -333,6 +339,7 @@ python3 -m unittest discover -s tests -v
 # 2. Kiểm tra trình cài đặt & kiểm thử trình duyệt thật Playwright (Desktop 1440×900 & Mobile 390×844)
 bash -n install.sh start.sh && ./install.sh --check
 python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-proof" --live-host 127.0.0.1
+python3 -m scripts.check_hud_layout --output evidence
 ```
 
 - **Bằng chứng kiểm chứng (`v0.4.3`):** Xem nhật ký đầy đủ các bài test unit, MCP `stdio` + HTTP `401`/`200` fail-closed, song ngữ `EN | VI`, gắn/gỡ công cụ, gói `packs/` đa nền tảng, tương thích Windows, Dual-Docker và ảnh chụp Playwright tại [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md).

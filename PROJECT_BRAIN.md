@@ -1,5 +1,60 @@
 # DarkBox Foundry 0.4.3
 
+## HUD polish · Gallery and pending role saves
+
+### Verified Features
+
+Linux verification passed with `Ran 277 tests in 74.262s` and `OK`. `scan_secret_hygiene(check_private_ips=True)` on the checkout returned `{'clean': True, 'hits': []}`. Chromium 159 ran `scripts/check_demo.py` against the disposable demo at `127.0.0.1` with `PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers` (`/opt/pw-browsers` is absent here; the cached shell symlinks to `/opt/google/chrome/chrome`). Desktop 1440×900 and mobile 390×844 returned HTTP 200, `overflow=0`, `historyOverlap=0`, `clipped=[]`, `errors=[]`, and `non_loopback=False` on this host. The two-peer fixture preview rendered `Alpha + Beta` at 97.2.
+
+- The scrollable preview grid has a 175 px limit. Chromium decoded 12 distinct images through the workspace API. At widths 1440, 1920 and 2560 px the advisor stayed at 150 px and preview measured 241, 237 and 237 px respectively. Opening the last image, keyboard focus, quota recovery and the Vietnamese demo footer passed.
+- Account saves validate immediately. A valid request during a run returns HTTP 200 with `queued=true` and `saved_to_disk=false`. An invalid request returns 400 and preserves the previous selection. Tests cover full runs, judge-only runs, external completion, demo isolation and write failure. A browser check removed the advisor during a running fixture and verified the roster and config after completion.
+- Keep only the six Zone 2 captures in `evidence/`, including `widescreen-1920x1080-12shots-vi.png`. Store the 15 supporting browser captures in `docs/assets/council-gaps/`. Both self-trial and UI craft now require the Multi-Item Stress Test.
+
+- **Docs-UI parity locked by regression tests:** Synced `README.md` (350 lines `<= 350`), `README.vi.md` (350 lines), and `darkbox_foundry/spec.py` (`import` topic) with the shipped HUD: removed retired `− 2× +` / `+ Add Failover Slot` descriptions, documented per-row `Primary`/`Backup` (`Chính`/`Dự bị`) role selectors, `+ Add Account` (`+ Thêm tài khoản`), 5h/7d quota chips, `#quotaNotice` (`Show benched cards` / `Hide benched cards` & `Hiện thẻ tạm rút` / `Ẩn thẻ tạm rút`), dedicated `Start Run` (`Bắt đầu chạy`), direct browser `Upload Folder` / `Upload .zip` (noting demo disables import and browser folder upload skips `.git` and common secret/cache files), valid CLI flag order (`foundry -c foundry.toml serve`), and widescreen layout. Locked in `tests/test_hud_ux_widescreen.py`.
+- **HUD desktop affordance, VI consistency & Council/Quota clarity (`darkbox_foundry/hud.py`, `darkbox_foundry/live.py`):**
+  - Added visible desktop borders and surface tint to `#noteBtn` (`Note only` / `Ghi chú`) and `#orderBtn` (`Newest first` / `Mới nhất trước`) so secondary controls read unmistakably as buttons. `#pauseBtn` is red only with `.is-live` during an active run, so an idle **Ready to run** / **Sẵn sàng** header is not paired with a red **Pause**.
+  - Unified Vietnamese static labels (`#backendPill` → `Cục bộ`, `#pilotLabel` → `Grok · Demo · Chỉ đọc`, `#projectModal` using `máy chủ` / `tệp .zip` / `Mã nguồn` + unclipped placeholder + localized `1 tệp` / `Bỏ chọn`, separated `.slot-rm` `×` button outside `.slot-pill`, translated fixed demo sample judge summaries while keeping original `BOARD.md` messages untouched for `scripts/check_demo.py`).
+  - Moved `#slotState` out of `#review` (Zone 2 Council) into Team & Arsenal (preserving `#slotState` id for `scripts/check_demo.py`), added `backup_exhausted_window` in `live.role_snapshot` so `#quotaNotice` explains when backups are also exhausted (`Dự bị cũng hết hạn mức 5 giờ` / `Backup also out of 5h quota`), and aligned `scripts/check_hud_layout.py` fixture roster names.
+
+- Onboarding check on a clean profile passed with `python3 -m darkbox_foundry.cli up --no-serve` followed by `python3 -m darkbox_foundry.cli -c foundry.toml serve --host "$LAN" --port 0`. Opening Accounts & Roles in Chrome showed `Live config` and `Save Roles to foundry.toml` over HTTP 200.
+
+
+### Canonical Patterns & Do-Not-Copy Legacy
+
+- Keep grid tracks aligned at the start and scroll the gallery internally. Measure both adjacent panels with 12 decoded images at desktop and widescreen sizes.
+- Commit the last valid roster under `worker_lock` in both worker finalizers. Read the latest TOML before writing atomically. Publish the roster only after success. A failed write leaves the active roster intact and shows a retry message.
+
+- Global CLI flags (`-c` / `--config`) MUST precede subcommands (`foundry -c foundry.toml serve`, never `foundry serve -c foundry.toml`); locked by `test_config_flag_precedes_serve_in_account_guidance`.
+- Never reintroduce retired stepper/checkbox wizard controls (`− 2× +`, `+ Add Failover Slot`) into `README.md` or `README.vi.md`; locked by `test_readmes_match_current_account_and_project_controls`.
+- Keep `.ghost` desktop buttons bordered and `.slot-rm` (`×`) outside `.slot-pill` so destructive actions never sit flush against quota chips.
+- Keep `#slotState` outside `#review` (inside Team & Arsenal) while preserving `#slotState` text format for `scripts/check_demo.py`.
+- In `web.py` `/api/live`, sample `running` and preview status under `worker_lock` BEFORE reading `BOARD.md` / `verdicts/*.json` so `running=False` can never return a torn pre-verdict board snapshot (locked in `tests/test_judge_only.py`).
+- Use `live.role_snapshot` for consistent identity, `has_healthy_backup`, and `backup_exhausted_window` (only reporting a uniform backup limit without leaking backup paths or emails). Fresh `quota.exhausted=false` supersedes stale pipeline results without mutating executor state.
+- When an SSH verification request lacks a target, Layer 1 uses the isolated Docker verifier. Writable Linux builders inherit the calling non-root UID/GID; the default image, read-only verifier, and Docker Council use UID 10001.
+- For browser evidence, isolate `HOME` and `USERPROFILE`, clear `CODEX_HOME` and vendor quota overrides, reject non-`example.com` emails, and remove stale PNGs from `evidence/` before capturing the final 6 screenshots.
+- `scripts/check_hud_layout.py` measures the source and test command placeholders against usable input width at 390 px in both languages. It also selects a real folder on desktop and checks the Vietnamese file count and clear button. A separate LAN test imported a folder and ZIP without launching a round, then started it through **Start Run**.
+
+### Known Limits
+
+The HUD lists the 12 newest image files even in a 50-image workspace. Pending changes live in the HUD process until the run ends. A process crash loses the queue. Demo and embedded sessions without a config path apply roles in memory. Next release check should repeat the browser tests on native Windows and macOS.
+
+Backup readiness uses locally available login and quota data. Session expiry requires vendor confirmation. Missing reset times omit the countdown. Browser tests use disposable local telemetry and simulated CLI turns. Native Windows and macOS remain unverified in this round.
+
+### Exact Test Commands
+
+Run from the checkout. The Docker image is needed for the eight container checks. For the browser checks, set `LAN` to a trusted local interface address and `DEMO_URL` to a fresh demo on that interface. Keep traces outside the project.
+
+```sh
+docker build -f Dockerfile.sandbox -t darkbox-foundry-sandbox:latest .
+python3 -m py_compile darkbox_foundry/*.py scripts/*.py tests/*.py
+python3 -m unittest discover -s tests -q
+# This checkout host has no /opt/pw-browsers. Point Playwright at the cache that symlinks to system Chrome:
+PLAYWRIGHT_BROWSERS_PATH=/tmp/pw-browsers python3 scripts/check_demo.py "$DEMO_URL" "$HOME/foundry-browser-proof" --live-host "$LAN"
+python3 -m scripts.check_hud_layout --host "$LAN" --browser /usr/bin/google-chrome --output evidence
+python3 scripts/capture_council_gaps.py --output docs/assets/council-gaps --browser /opt/google/chrome/chrome
+python3 -c 'from darkbox_foundry.judge import scan_secret_hygiene as scan; result=scan(check_private_ips=True); print(result); assert result["clean"]'
+```
+
 ## Current release
 
 Round 014 reads a display email from the active isolated CLI profile at request time. HUD role rows use `account_email` and account slots use `email`. Missing identities stay blank, including the unbound Command Advisor. The demo uses example.com addresses. CLI profiles isolate files while accounts determine quota pools. Keep the HUD private. MCP filters profile emails from tool responses.

@@ -540,9 +540,12 @@ print(json.dumps({'pass': True, 'score': 98, 'summary': socket.gethostname() + '
             for d in (self.root, ws, ws / "inbox", arsenal, prof_b1, prof_b2, prof_j1, prof_j2):
                 os.chmod(d, 0o777)
 
+        # Linux binds writable Zone 1 outputs to the non-root caller. The
+        # read-only Zone 2 checks below always require the sandbox UID.
+        builder_uid = os.geteuid() if sys.platform == "linux" and os.geteuid() and os.getegid() else 10001
         z1_checks = (
             "import errno, os, pathlib, shutil, socket; "
-            "assert os.geteuid() == 10001, f'expected uid 10001, got {os.geteuid()}'; "
+            f"assert os.geteuid() == {builder_uid} != 0, ('unexpected builder UID', os.geteuid()); "
             "assert pathlib.Path('/.dockerenv').exists(); "
             f"assert socket.gethostname() != {HOST_HOSTNAME!r}; "
             "assert [n for _, n in socket.if_nameindex()] == ['lo']; "

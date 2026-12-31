@@ -261,6 +261,35 @@ class RemoteWorkspaceCacheSkipTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     download_round(cfg, ws, {})
 
+    def test_download_round_propagates_remote_file_deletions(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = pathlib.Path(td) / "ws"
+            (ws / "evidence").mkdir(parents=True)
+            (ws / "evidence" / "keep.txt").write_text("keep\n", encoding="utf-8")
+            (ws / "evidence" / "obsolete.txt").write_text("stale\n", encoding="utf-8")
+            baseline = {
+                "evidence/keep.txt": ("f", 5, 0),
+                "evidence/obsolete.txt": ("f", 6, 0),
+            }
+            cfg = SSHConfig(host="example.org", user="foundry", remote_workspace="/workspace/round-2")
+
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tf:
+                ti = tarfile.TarInfo("evidence/keep.txt")
+                data = b"keep\n"
+                ti.size = len(data)
+                tf.addfile(ti, io.BytesIO(data))
+            tar_bytes = buf.getvalue()
+
+            def fake_run(argv, stdout=None, **kw):
+                stdout.write(tar_bytes)
+                return mock.Mock(returncode=0)
+
+            with mock.patch("darkbox_foundry.remote_workspace.subprocess.run", side_effect=fake_run):
+                download_round(cfg, ws, baseline)
+            self.assertTrue((ws / "evidence" / "keep.txt").is_file())
+            self.assertFalse((ws / "evidence" / "obsolete.txt").exists())
+
 
 class AutoVerifyAndSSHLayer1Tests(unittest.TestCase):
     def test_detect_verify_cmd_covers_stacks_and_empty_workspace(self):

@@ -510,7 +510,8 @@ def run_layer1_checks(
     if backend not in ("local", "docker", "ssh", "demo") or judge_backend not in ("host", "docker"):
         raise ValueError("Invalid backend")
     parsed_ssh = parse_ssh_config(ssh_config, require_host=False) if ssh_config is not None else None
-    use_docker = (backend == "docker") or (judge_backend == "docker")
+    # An SSH verifier without a remote target must still run in isolation.
+    use_docker = backend == "docker" or judge_backend == "docker" or (backend == "ssh" and parsed_ssh is None)
     use_ssh = (backend == "ssh" and judge_backend == "host" and parsed_ssh is not None)
 
     eff_verify: Optional[List[str]] = list(verify_cmd) if verify_cmd else None

@@ -187,6 +187,61 @@ profile_dir = "{b_prof.as_posix()}"
         self.assertGreater(idx_judge, idx_selected)
         self.assertIn(".replace(/ · Advisor\\b/g,' · Cố vấn')", HUD_HTML)
 
+    def test_widescreen_layout_skill_and_quota_autohide_contracts(self) -> None:
+        ui_skill = (REPO_ROOT / "skills" / "darkbox-ui-craft" / "SKILL.md").read_text(encoding="utf-8")
+        for marker in (
+            "Widescreen Dashboard Utilization",
+            "1920x1080",
+            "2K",
+            "auto-fit",
+            "0px",
+            "Multi-Item Stress Test",
+            ">= 12",
+            "align-items: start",
+            "max-height: 175px",
+            "#pilot <= 260px",
+            "#shots <= 320px",
+        ):
+            self.assertIn(marker, ui_skill, f"darkbox-ui-craft/SKILL.md missing {marker!r}")
+
+        trial_skill = (REPO_ROOT / "skills" / "darkbox-self-trial" / "SKILL.md").read_text(encoding="utf-8")
+        for marker in (
+            "Multi-Item Stress Test",
+            ">= 12",
+            "at least 12 real items",
+            "#pilot <= 260px",
+            "#shots <= 320px",
+        ):
+            self.assertIn(marker, trial_skill, f"darkbox-self-trial/SKILL.md missing {marker!r}")
+
+        # Widescreen CSS must not regress to the narrow 1510px cap or fixed 7-column ghost-gap track
+        self.assertNotIn(".wrap{max-width:1510px", HUD_HTML)
+        self.assertNotIn("#agents{grid-template-columns:repeat(7,minmax(0,1fr))}", HUD_HTML)
+        for css_marker in (
+            ".wrap{width:100%;max-width:2560px;margin:0 auto;padding:0 clamp(16px,1.4vw,28px)}",
+            "#agents:empty{display:none}",
+            "@media(min-width:1600px){",
+            "repeat(auto-fit,minmax(min(100%,195px),1fr))",
+        ):
+            self.assertIn(css_marker, HUD_HTML, f"HUD_HTML missing widescreen CSS {css_marker!r}")
+
+        # Quota auto-hide strip + bilingual EN/VI controls + backup & recovery guards
+        for hud_marker in (
+            'id="quotaNotice"',
+            'id="quotaCount"',
+            'id="quotaDetails"',
+            'id="toggleBenched"',
+            "has_healthy_backup",
+            "q.exhausted!==false",
+            "'Show benched cards':'Hiện thẻ tạm rút'",
+            "'Hide benched cards':'Ẩn thẻ tạm rút'",
+            "'5h exhausted':'Hết 5 giờ'",
+            "'7d exhausted':'Hết 7 ngày'",
+            "'Resets in':'hồi sau'",
+            "Đang tạm rút $1 tài khoản hết hạn mức",
+        ):
+            self.assertIn(hud_marker, HUD_HTML, f"HUD_HTML missing quota auto-hide marker {hud_marker!r}")
+
 
 if __name__ == "__main__":
     unittest.main()

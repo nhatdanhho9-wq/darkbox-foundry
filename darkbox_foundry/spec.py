@@ -19,11 +19,12 @@ Zero external Python runtime dependencies (Python >= 3.11 stdlib + Git).
 ## CLI Commands (short `foundry` or `python3 -m darkbox_foundry.cli`)
 - `foundry spec [topic]`             Compact agent spec; topics: {", ".join(SPEC_TOPICS)}
 - `foundry doctor [--write-config foundry.toml] [--backend local|docker|ssh] [--seed-profiles]`
-- `foundry up [--port 8787]`         1-command onboarding (doctor -> config -> init/sync/cap -> HUD or demo)
+- `foundry up [--live] [--port 8787]`  Prepare and open HUD (demo below 2 logins unless --live)
 - `foundry demo [--port 8080]`       Zero-credential interactive Live Web HUD preview
 - `foundry init [--new-run] [--title NAME] [--from PATH_OR_HTTPS_GIT]`  Archive-First init or import
 - `foundry sync-skills`              Sync 1 rules file + SKILL.md library into all vendor CLI profiles
 - `foundry capabilities`             Probe [[tools]], PATH toolchains & $EVO_ARSENAL -> CAPABILITY_MAP.md
+- `foundry quota [--probe-grok | --write DIR --h5 PCT --week PCT]`  Inspect or update local 5h/7d quota snapshots
 - `foundry run --serve 8787 [--verify-cmd "pytest -q"] [--mission-file MISSION.md]`
 - `foundry serve --host 127.0.0.1 --port 8787`   Start Live Web HUD + HTTP MCP (`/mcp`)
 - `foundry judge [--mode fast|council]`          Run Layer 1 + Zone 2 Judge Council only (skip Builders)
@@ -99,8 +100,8 @@ Key workflows:
 5. Hotplug tool/device: `darkbox_tools(action="attach", name="...", endpoint="...", usage_hint="...")`.
 """,
     "import": """# foundry spec import
-3 ways to load an existing codebase (Archive-First: current workspace is archived before swap; existing PROJECT_BRAIN.md & .git preserved):
-1. Web HUD: `+ New Project` -> paste local folder path or public `https://` GitHub/GitLab URL (Bearer token required remotely).
+3 ways to load an existing codebase (Archive-First: current workspace is archived before swap; disabled in `demo`; folder/URL imports preserve `.git` & `PROJECT_BRAIN.md`):
+1. Web HUD: `+ New Project` -> `Upload Folder` or `Upload .zip` directly from the browser (works remotely; folder upload skips `.git`, common `.env`/key files & caches), or paste a local server folder path / public `https://` GitHub/GitLab URL (paste Bearer token under Capabilities & Tools when accessing remotely).
 2. CLI: `foundry -c foundry.toml init --new-run --title "<Name>" --from <folder-or-https-url>`
    (or copy clean folder into `darkbox-runs/<slug>/` and pick it in HUD Saved Projects).
 3. MCP: `darkbox_projects(action="import", title="<Name>", source="<folder-or-https-url>", mission="...")`.

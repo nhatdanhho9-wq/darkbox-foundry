@@ -1,10 +1,12 @@
 # DarkBox Foundry
 
+> **AI has no limits. Only your imagination does.**
+
 [English](README.md) | [Tiếng Việt](README.vi.md)
 
 **Dual-Zone Multi-CLI Agent Factory: give two or more coding CLIs a shared workspace, a live 4-stage pipeline HUD, a read-only Command Advisor, and an independent multi-vendor Judge Council.**
 
-[![Version](https://img.shields.io/badge/version-0.4.3-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22C55E?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.4.3-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor--3-role-verification) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22C55E?style=flat-square)](LICENSE)
 
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
@@ -15,12 +17,10 @@ You can sign the same account into multiple isolated CLI profiles, for example a
 
 **What DarkBox is for (Software Factory vs. Live ERP/CRM):** DarkBox Foundry is an **autonomous software & R&D factory**, not a live accounting or ERP runtime. If you want a custom mini-company stack (backend, frontend, CRM, inventory, invoicing, cash flow, profit reporting, or email-triage assistants), use DarkBox to **build, verify, patch, and continuously upgrade** that deterministic application and its database — then run the finished system independently in production instead of letting LLM rounds keep inventory or financial ledgers directly in prompts.
 
----
-
 ## 3 Onboarding Paths
 
 ### Path 1 — Zero-Prereq Blank Machine (`install.sh` / `install.ps1`)
-Download just `install.sh` or `install.ps1` from your trusted repository (no Git checkout needed; both accept `FOUNDRY_REPO_URL`). On fresh Linux, macOS, headless VPS, or clean Windows 10/11 (`winget`), it installs prerequisites, optional Docker and vendor CLIs (`codex`, `claude`, `opencode`), clones/updates the repo, and launches `foundry up`.
+Download just `install.sh` or `install.ps1` from your trusted repository (e.g. `curl -fsSLO <repo-raw-url>/install.sh`; no Git checkout needed, both accept `FOUNDRY_REPO_URL`). On fresh Linux, macOS, headless VPS, or clean Windows 10/11 (`winget`), it installs prerequisites, optional Docker and vendor CLIs (`codex`, `claude`, `opencode`), clones/updates the repo, and launches `foundry up`.
 
 ```bash
 # Linux / macOS / headless VPS (--check / --dry-run supported)
@@ -29,7 +29,7 @@ printf "Repository HTTPS clone URL: "; read -r repo
 bash install.sh --repo "$repo" --install-clis "codex claude"
 # Headless server ($DISPLAY empty): tunnel HUD locally & sign in without a browser
 ssh -L 8787:127.0.0.1:8787 <user>@<your-server-host>
-codex login --device-auth
+codex login --device-auth     # or `claude login` for Claude Code
 ```
 
 ```powershell
@@ -39,19 +39,19 @@ codex login --device-auth
 ```
 
 ### Path 2 — 1-Command Launcher (`foundry up` / `start.sh` / `start.bat`) or 0-Credential `demo`
-Inside a fresh clone (Python `>= 3.11` + Git, zero `pip` deps required):
+From a fresh clone with Python 3.11+ and Git, choose one launch method. No Python packages are required.
 
 ```bash
-# Instant 0-credential interactive HUD (4-Stage Pipeline + Demo Command Advisor + Pulse preview)
+# Preview with sample accounts and limits. Changes disappear on exit.
 python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080
-# 1-command onboarding: doctor + optional Docker build (--no-docker-build) + foundry.toml + init/sync/capabilities + HUD
-./start.sh                    # or: start.bat on Windows
+# Or create or reuse foundry.toml and open the live HUD, even before login. Skip the optional Docker build with --no-docker-build.
+./start.sh --live             # Windows users can run start.bat --live
 # Optional editable install for the short `foundry` command (venv avoids PEP 668 on Ubuntu 24.04 / Debian 12+)
 python3 -m venv .venv && . .venv/bin/activate
-python -m pip install -e . && foundry up --host 127.0.0.1 --port 8787
+python -m pip install -e . && foundry up --live
 ```
 
-Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) (or `:8787` with `foundry up`). The Web HUD has no built-in login and binds loopback (`127.0.0.1`) by default; pass `--host 0.0.0.0` only on a trusted LAN or behind an authenticated reverse proxy ([`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)).
+Open the [demo on port 8080](http://127.0.0.1:8080/) or the [live HUD on port 8787](http://127.0.0.1:8787/). Plain `foundry up` also uses 8787 and opens a disposable demo if it detects fewer than two signed-in slots. The HUD has no built-in login and binds to loopback by default. Pass `--host 0.0.0.0` only on a trusted LAN or behind an authenticated reverse proxy ([`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)).
 
 ## 1-Prompt AI Install (Path 3 — You Don't Need to Learn DarkBox; Your Agent Does)
 
@@ -97,7 +97,7 @@ Dogfooding DarkBox Foundry on itself across 13+ autonomous rounds revealed an ho
   1. **Impatient human UX deadlocks:** Automated tests verify invariants ("1 profile = 1 role") and pass happily, while a real user trying to move an existing profile from Builder to Judge hits a two-way trap — or creates 6 Codex slots and needs a **per-row `Device Login`** button rather than guessing which slot a global bottom button targets.
   2. **Live third-party protocol quirks:** Real-world clients behave differently from specs — connecting consumer **Gemini Web** over MCP exposed undocumented requirements (`HEAD /mcp`, OAuth 2.1 RFC 7591 DCR + PKCE `S256`, and `Transfer-Encoding: chunked` without `Content-Length`) that unit mocks never hit.
   3. **Product scope & feel:** Deciding what matters to real users and stopping over-engineering still belongs to the Human Operator (steered directly through a **Commander AI** via MCP or Command Advisor).
-- **How DarkBox closes the loop:** Every real-world defect caught by a human is codified straight back into the shared starter `skills/` (8 curated Apache-2.0 lifecycle skills, see [Built-in `.md` Harness & 8 Renovated Skills](#built-in-md-harness--8-renovated-skills)) and synced across all vendor CLIs via `foundry sync-skills`, so future rounds catch those classes of bugs automatically. After a human or Commander AI edits code directly, click **Re-run Judge** (`POST /api/judge` or MCP `darkbox_run_control(action="judge")`) to re-run only Layer 1 + Zone 2 Judge Council without spending another Zone 1 Builder round.
+- **How DarkBox closes the loop:** Every real-world defect caught by a human is codified straight back into the shared starter `skills/` (9 curated Apache-2.0 skills, see [Built-in `.md` Harness, `foundry spec` & 9 Renovated Skills](#built-in-md-harness-foundry-spec--9-renovated-skills)) and synced across all vendor CLIs via `foundry sync-skills`, so future rounds catch those classes of bugs automatically. After a human or Commander AI edits code directly, click **Re-run Judge** (`POST /api/judge` or MCP `darkbox_run_control(action="judge")`) to re-run only Layer 1 + Zone 2 Judge Council without spending another Zone 1 Builder round.
 
 ### 3-Role Verification Model (Builder Team + Technical/Security Judges + Blind End-User Trialist)
 
@@ -116,17 +116,19 @@ Dogfooding DarkBox Foundry on itself across 13+ autonomous rounds revealed an ho
 
 ## Reading a live run
 
-1. Open **Pulse Monitor** in the demo: the gallery shows four HTTP responses (`3/4` pass because redirects count as healthy), and **Open Live App** opens the sample page in a new tab.
+1. Open **Pulse Monitor** in `foundry demo`. The gallery shows four HTTP responses (`3/4` pass because redirects count as healthy). **Open Live App** opens the sample page in a new tab.
+   Quota and 12-shot widescreen proof live in `evidence/` (sample profiles). Extra demo flow shots live in `docs/assets/council-gaps/` (`demo-vi-1440.png`, `demo-simulate-vi.png`, `demo-running-vi.png`, `demo-advisor-vi.png`, `preview-pulse-vi.png`, `mcp-modal-vi-1440.png`, `switch-modal-vi-1440.png`, `attach-tool-vi-1440.png`, `capabilities-vi-1440.png`, `accounts-opencode-vi.png`, plus 390px copies). **Simulate Live** and **Open Live App** (`/demo/pulse`) exist only in `foundry demo`. Board messages stay in their original language.
 2. Ask the Command Advisor how to test the empty window, review the proposed plan, and send it to the board (saves a note without launching a round).
-3. Use **Send & Run** to start builders (demo runs simulate turns; real runs require signed-in profiles and a working backend).
-4. Watch the 4-stage pipeline and agent cards as builders finish: slot numbers identify the active account without publishing profile paths, and failover counts span the current process.
+3. Click **Start Run** in the header to launch rounds on the current project, or use **Send & Run** in the board composer to post a new directive and start builders (**Note only** saves without running).
+4. Watch the 4-stage pipeline and agent cards as builders finish: slot numbers identify the active account without publishing profile paths, and failover counts span the current process. On widescreen (`1920×1080` / `2K`) the dashboard fills the full window width and remaining cards expand smoothly across one row when a card drops out.
+   If an account hits a 5h or 7d limit or enters cooldown with no healthy backup available, the HUD hides its card and shows a notice strip above the team with account, reason and reset countdown when available. Click **Show benched cards** to inspect it (button switches to **Hide benched cards**) or **Accounts & Roles** to manage backups. The card returns automatically when quota recovers.
 5. Check Layer 1 before reading Council votes: a failed gate skips the Council, a fast review can be provisional, and the pipeline returns to idle when the loop stops.
 
 ### Connecting Accounts & Live Command Advisor (Web UI Wizard + Host/Docker Modes)
 
-If `foundry up` opens the disposable demo, exit with Ctrl+C and run `foundry serve` at `http://127.0.0.1:8787/` to connect real accounts. Click **`Accounts & Roles`** (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to manage all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth safely (never touches `~/.ssh` or `~/.aws`), run **per-row `Device Login` / `Re-login`** directly on each Codex profile slot (or per-row `Copy login` for terminal CLIs), assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Command Advisor**, move or auto-swap a profile's role in 1 click without checkbox deadlocks, scale parallel peers from the same vendor (`− 2× +`, each automatically provisioned its own isolated profile), append `+ Add Failover Slot` (backups rotate on 429 and do not count as a second peer), and click **Save Roles to foundry.toml** (`Preview only` in demo).
+Run `foundry up --live` or `./start.sh --live` once. Open the [HUD](http://127.0.0.1:8787/), click **Accounts & Roles** and check for **Live config**. The CLI attaches `foundry.toml` automatically. Import an existing login from `$HOME` or use **Device Login** / **Re-login** for Codex and **Copy login** for the other CLIs. Each row shows login status and any available 5h/7d quota data. Click **+ Add Account** to add a profile. Choose **Off (Unused)**, **Builder · Primary**, **Builder · Backup**, **Judge · Primary**, **Judge · Backup** or **Command Advisor** in its dropdown. Host mode disables judge roles for `opencode`. Primary accounts run in parallel. A backup can replace the primary it is paired with on errors or quota limits. Click **Save Roles to foundry.toml** to keep changes across restarts (saves submitted during an active run are queued and auto-applied when the run finishes). **Apply in Memory** appears only on an embedded HUD without a config file. **Preview only** in the demo never writes roles.
 
-The header splits engine state (**HUD idle** / **Running** / **Paused** / **Ready to run**) from logins (**Sign in** / **Accounts OK** / **Demo only**). Each profile belongs to one role (older shared folders are split in draft); `agy` passes `--no-server` so each `profile_dir` uses its own OAuth home. Docker starts offline (`docker_network = "bridge"` + `allow_oauth_egress = true` is opt-in for trusted cloud builds), and `preview_cmd` runs only with `backend = "local"`. **Command Advisor** respects `judge_backend` (`"host"` read-only on an empty scratch dir, or `"docker"` `:ro` enclave); repeat setup without rebuilding via `foundry up --no-docker-build --no-serve`.
+The header splits engine state (**HUD idle** / **Running** / **Paused** / **Ready to run**) from logins (**Sign in** / **Accounts OK** / **Demo only**). Each profile belongs to one role (older shared folders are split in draft); `agy` passes `--no-server` so each `profile_dir` uses its own OAuth home. Docker starts offline (`docker_network = "bridge"` + `allow_oauth_egress = true` is opt-in for trusted cloud builds), and `preview_cmd` runs only with `backend = "local"`. **Command Advisor** respects `judge_backend` (`"host"` read-only on an empty scratch dir, or `"docker"` `:ro` enclave). To reopen an existing config without setup, run `foundry -c foundry.toml serve`.
 
 ## System Requirements
 
@@ -164,9 +166,9 @@ flowchart LR
 
 ### Switch projects or run two boxes
 
-Select a project under **Saved Projects**, then choose **Switch Project**. **Stop, Archive & Switch Here** waits for the running turn and archives the current workspace. **Keep Running & Open Separate Box** opens a copy with isolated project files, ops directory and HUD process. Both boxes share AI account quotas. Use **Open Separate Box** to visit the new port.
+Select a project under **Saved Projects** to open the **Switch Project** dialog. **Stop, Archive & Switch Here** waits for the running turn and archives the current workspace. **Keep Running & Open Separate Box** opens a copy with isolated project files, ops directory and HUD process. Both boxes share AI account quotas. Use **Open Separate Box** to visit the new port.
 
-For automation use `POST /api/switch` or `darkbox_projects` with action `switch`, the archived `run_name` and `mode` set to `stop_and_switch` or `spawn_separate`. Omitting the mode during a run returns HTTP 409. **Simulate Live** in the demo previews activity, cooldowns and sample quota rings without running a CLI.
+For automation use `POST /api/switch` or `darkbox_projects` with action `switch`, the archived `run_name` and `mode` set to `stop_and_switch` or `spawn_separate`. Omitting the mode during a run returns HTTP 409. In `foundry demo`, **Simulate Live** previews activity, cooldowns and sample quota rings without running a CLI.
 
 ### Keep a local app running between rounds
 
@@ -204,7 +206,7 @@ reasoning_effort = "high"
 
 #### Reading local quota data
 
-The 5h and weekly gauges show **remaining** percentages from the active profile. Codex uses that profile as `CODEX_HOME` and writes `sessions/**/*.jsonl`. Foundry reads the latest matching token-count event. If it reports only a reset time, the clock keeps counting down and the percentage shows `--`. For Antigravity (`agy`) and xAI Grok (`grok`), put `quota_live.json` in each profile with `h5_pct`, `week_pct` (or `credit_usage_percent`), `h5_reset`, and `week_reset` (Unix seconds or ISO-8601 UTC). Optional `FOUNDRY_AGY_QUOTA_FILE` / `FOUNDRY_GROK_QUOTA_FILE` overrides apply per adapter. On POSIX hosts, `darkbox_foundry.quota.probe_grok_billing(profile_dir)` can refresh Grok's weekly SuperGrok billing snapshot via the official `grok` CLI startup check without spending any LLM tokens.
+The 5h and weekly gauges show **remaining** percentages from the active profile. Codex uses that profile as `CODEX_HOME` and writes `sessions/**/*.jsonl`. Foundry reads the latest matching token-count event. If it reports only a reset time, the clock keeps counting down and the percentage shows `--`. For Antigravity (`agy`) and xAI Grok (`grok`), run `foundry -c foundry.toml quota` to inspect local snapshots, `foundry -c foundry.toml quota --probe-grok` (or `POST /api/accounts/connect` with `action: "refresh_quota"` on POSIX) to refresh Grok's weekly SuperGrok snapshot via the official `grok` CLI without spending LLM tokens, or `foundry quota --write <profile_dir> --h5 <pct> --week <pct> --h5-reset <ts> --week-reset <ts>` to update `quota_live.json` atomically (`FOUNDRY_AGY_QUOTA_FILE` / `FOUNDRY_GROK_QUOTA_FILE` overrides also apply per adapter).
 
 The reader makes no network requests during HUD rendering. A missing local record, including sessions written only inside a container or remote VM, can leave a gauge unavailable. A rate-limited slot waits for the CLI's retry interval or five hours if none is reported. Turn counts and cooldowns live in the running server. They reset when you restart it or replace the roster.
 
@@ -307,8 +309,8 @@ Run `python3 -m darkbox_foundry.cli spec [topic]` for a ~750-token agent cheat-s
 2. **Keep private company/infra rules outside public Git:** Point `[foundry].rules_file` and `[environment].extra_skill_dirs` to local private folders — `sync-skills` maps them cleanly into every vendor (`codex`: `AGENTS.md` + `skills/`, `claude`: `.claude/CLAUDE.md` + `.claude/skills/`, `grok`: `.grok/AGENTS.md|GROK.md` + `.grok/skills/`, `agy`: `.gemini/GEMINI.md` + `.gemini/config/skills/`, `opencode`: `.config/opencode/AGENTS.md` + `skills/`). You can also drop community skills (`npx skills add ...`) into `./skills/` and re-sync.
 
 ### Archive-First (Zero `rm -rf`) & Importing an Existing Project
-New projects (`init --new-run` or HUD **+ New Project**) archive the active workspace into `darkbox-runs/<YYYYMMDD_HHMMSS>_<label>/` while keeping `$EVO_ARSENAL` intact. Load an existing codebase in **3 ways** (preserves `.git` and `PROJECT_BRAIN.md`):
-1. **Web HUD (`+ New Project`):** Paste a local folder path (`/path/to/repo`) or public `https://` GitHub/GitLab URL (paste Bearer token first when accessing remotely).
+New projects (`init --new-run` or HUD **+ New Project**) archive the active workspace into `darkbox-runs/<YYYYMMDD_HHMMSS>_<label>/` while keeping `$EVO_ARSENAL` intact. Outside `demo`, you can import code in **3 ways**. A server folder keeps its Git history, an HTTPS clone takes the latest commit, and browser uploads omit `.git`. Existing `PROJECT_BRAIN.md` files carry over.
+1. **Web HUD (`+ New Project`):** Click **`Upload Folder`** or **`Upload .zip`** from your browser (works with remote servers; browser folder upload skips `.git`, common `.env`/key files, and caches), or paste a public `https://` GitHub/GitLab URL or server folder path (remote paths need local access or pasting the Bearer token in **Capabilities & Tools**). Leave verify command blank to auto-detect, then click **Start Run** when ready (or check immediate start).
 2. **CLI / Manual Archive:** Run `foundry -c foundry.toml init --new-run --title "<Name>" --from <folder-or-https-url>` (or copy a clean folder into `darkbox-runs/<slug>/` and pick it in **Saved Projects**).
 3. **Commander AI (MCP):** Call `darkbox_projects(action="import", title="<Name>", source="<folder-or-https-url>", mission="...")`.
 
@@ -316,7 +318,7 @@ New projects (`init --new-run` or HUD **+ New Project**) archive the active work
 |---|---|
 | **MUST INCLUDE** | Source code, tests, dependency manifests/lockfiles (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`). |
 | **STRONGLY RECOMMENDED** | `PROJECT_BRAIN.md` (verified features, live URLs, known bugs, next steps), `MISSION.md` / goal + real `verify_cmd`, `.env.example` (blank keys), small test fixtures, optional `.git/` and project `AGENTS.md`/`skills/`. |
-| **NEVER PUSH** | Real secrets (`.env`, `.env.local`, `*.pem`, `*.key`, OAuth/API tokens, prod DB dumps — Layer 1 blocks leaks; `import` auto-skips `.env*`). |
+| **NEVER PUSH** | Real secrets (`.env`, `.env.local`, `*.pem`, `*.key`, OAuth/API tokens, production database dumps). Remove these before importing. The importer filters specific filenames, so review the folder or archive first. |
 | **DO NOT PUSH** | Heavy caches & symlinks (`node_modules/`, `.venv/`, `target/`, `dist/`, `.next/`, `__pycache__/` — auto-skipped by `import` & SSH sync). Mount >100 MB datasets/media read-only via `[environment].extra_mounts`. |
 
 > **AI Push Prompt:** *"Audit `<folder>`: exclude `.env`/keys and caches (`node_modules`, `.venv`, `target`), write/update `PROJECT_BRAIN.md` (working features, gaps, exact test cmd), call `darkbox_projects(action='import', title='...', source='...')`, then run `darkbox_run_control(action='judge', mode='council')` for a baseline before editing."*
@@ -336,6 +338,7 @@ python3 -m unittest discover -s tests -v
 # 2. Blank-machine installer check & browser E2E (on a trusted LAN or local loopback)
 bash -n install.sh start.sh && ./install.sh --check
 python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-proof" --live-host 127.0.0.1
+python3 -m scripts.check_hud_layout --output evidence
 ```
 
 - **Linux + Docker release verification (`v0.4.3`):** All unit, built-in MCP (`stdio` + fail-closed `HTTP 401` Bearer token), bilingual `EN | VI` + `report_language`, hotplug `+ Attach Tool / Device` + `extra_devices`, cross-platform `packs/`, Windows 11 concurrency/compat, Accounts & Roles wizard, host/Docker Command Advisor, partial `builders_ready`, `blind_user_trial`, `preview_cmd`, Dual-Docker enclave, real loopback OpenSSH (`sshd`), and HTTP tests pass with `0 skipped`; see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).

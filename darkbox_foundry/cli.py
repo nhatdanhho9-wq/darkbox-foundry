@@ -1,4 +1,4 @@
-"""DarkBox Foundry CLI (`foundry spec | up | doctor | demo | init | sync-skills | capabilities | run | serve | judge | mcp | list-runs | switch-run`)."""
+"""DarkBox Foundry CLI (`foundry spec | up | doctor | demo | init | sync-skills | capabilities | quota | run | serve | judge | mcp | list-runs | switch-run`)."""
 from __future__ import annotations
 
 import argparse
@@ -42,6 +42,12 @@ from .doctor import (
     validate_cli_slots,
 )
 from .judge import run_hybrid_judge
+from .quota import (
+    collect_quota_report,
+    probe_configured_grok_quotas,
+    profile_quota_status,
+    write_quota_snapshot,
+)
 from .sandbox import run_foundry_loop
 from .skill_sync import sync_all_profiles
 from .spec import SPEC_TOPICS, render_spec
@@ -223,16 +229,18 @@ def _up(args: argparse.Namespace) -> int:
         if result:
             print(output.getvalue(), file=sys.stderr)
             return result
-    launch = "serve" if slots >= 2 else "demo"
+    launch = "serve" if args.live or slots >= 2 else "demo"
     if launch == "demo":
         if not args.no_serve:
             print("Starting the disposable demo. Changes here are previews only. Press Ctrl+C to exit.")
+            print("Use foundry up --live to save roles before signing in.")
         command = ["foundry", "--config", str(config), "serve", "--port", str(args.port)]
         launch_hint = subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
         print(f"To connect real accounts, run {launch_hint} and open Accounts & Roles. Select two builders.")
         print("Use codex login --device-auth or claude login. Check readiness with foundry doctor.")
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
-        print(f"Open an SSH tunnel from your workstation: ssh -L {args.port}:127.0.0.1:{args.port} user@host")
+        if args.port:
+            print(f"Open an SSH tunnel from your workstation: ssh -L {args.port}:127.0.0.1:{args.port} user@host")
         print("Codex on a server without a browser: codex login --device-auth")
     if args.no_serve:
         return 0
@@ -253,7 +261,9 @@ def main(argv: List[str] | None = None) -> int:
 
     p_up = sub.add_parser("up", help="Prepare Foundry and launch the HUD or credential-free demo")
     p_up.add_argument("--no-docker-build", action="store_true", help="Skip the optional sandbox build")
-    p_up.add_argument("--no-serve", action="store_true", help="Prepare the project and exit")
+    launch_mode = p_up.add_mutually_exclusive_group()
+    launch_mode.add_argument("--live", action="store_true", help="Open the config-backed HUD even before signing in")
+    launch_mode.add_argument("--no-serve", action="store_true", help="Prepare the project and exit")
     p_up.add_argument("--host", default="127.0.0.1")
     p_up.add_argument("--port", type=int, default=8787)
 
@@ -278,6 +288,18 @@ def main(argv: List[str] | None = None) -> int:
     p_cap = sub.add_parser("capabilities", help="Probe declared [[tools]], toolchains & Shared Arsenal ($EVO_ARSENAL) and write /workspace/CAPABILITY_MAP.md")
     p_cap.add_argument("--pack", action="append", default=[], help="Optional environment pack TOML to merge")
     p_cap.add_argument("--no-write", action="store_true", help="Print discovered capabilities JSON without writing CAPABILITY_MAP.md")
+
+    p_quota = sub.add_parser("quota", help="Inspect local 5h/7d quota telemetry, probe Grok billing, or write quota_live.json")
+    p_quota.add_argument("--probe-grok", action="store_true", help="Refresh Grok weekly billing snapshots via the official grok CLI (POSIX)")
+    p_quota.add_argument("--write", default="", metavar="PROFILE_DIR", help="Atomically write quota_live.json inside PROFILE_DIR (for agy/grok)")
+    p_quota.add_argument("--h5", type=float, default=None, help="Remaining 5-hour quota percentage (0-100) for --write")
+    p_quota.add_argument("--week", type=float, default=None, help="Remaining weekly quota percentage (0-100) for --write")
+    p_quota.add_argument("--h5-reset", default=None, help="5-hour reset time (Unix epoch or ISO-8601 UTC, or 'clear') for --write")
+    p_quota.add_argument("--week-reset", default=None, help="Weekly reset time (Unix epoch or ISO-8601 UTC, or 'clear') for --write")
+    p_quota.add_argument("--cooldown-reset", default=None, help="Optional cooldown reset time (Unix epoch, ISO-8601 UTC, or 'clear') for --write")
+    p_quota.add_argument("--profile", action="append", default=[], help="Target one or more profile directories directly without foundry.toml")
+    p_quota.add_argument("--adapter", choices=["codex", "agy", "grok", "claude", "opencode"], default="agy", help="Adapter when inspecting --profile without foundry.toml")
+    p_quota.add_argument("--timeout", type=float, default=10.0, help="Per-profile timeout seconds for --probe-grok")
 
     p_run = sub.add_parser("run", help="Run the Dual-Zone multi-vendor build + judge loop (supports --serve <PORT> one-terminal HUD)")
     p_run.add_argument("--mission-file", default="", help="Optional markdown mission brief (omit for blank zero-scripting mode)")
@@ -361,6 +383,48 @@ def main(argv: List[str] | None = None) -> int:
     if args.cmd == "demo":
         from .demo import serve_demo
         return serve_demo(args.host, args.port, **({"mcp_token": args.mcp_token} if args.mcp_token else {}))
+
+    if args.cmd == "quota" and (args.write or args.profile):
+        if args.write:
+            try:
+                snap = write_quota_snapshot(
+                    args.write,
+                    h5_pct=args.h5,
+                    week_pct=args.week,
+                    h5_reset=args.h5_reset,
+                    week_reset=args.week_reset,
+                    cooldown_resets_at=args.cooldown_reset,
+                )
+            except (ValueError, OSError) as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=False))
+                return 2
+            payload = {
+                "ok": True,
+                "action": "write",
+                "profile_dir": str(pathlib.Path(args.write).expanduser()),
+                "quota_file": str(pathlib.Path(args.write).expanduser() / "quota_live.json"),
+                "snapshot": snap,
+            }
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+            return 0
+        if args.probe_grok:
+            payload = probe_configured_grok_quotas(profile_dirs=args.profile, timeout_sec=args.timeout)
+            payload["entries"] = [
+                {"role": "profile", "id": pathlib.Path(p).name or p, "adapter": "grok", "profile_dir": p,
+                 "quota": profile_quota_status("grok", p)}
+                for p in args.profile
+            ]
+        else:
+            payload = {
+                "ok": True,
+                "entries": [
+                    {"role": "profile", "id": pathlib.Path(p).name or p, "adapter": args.adapter, "profile_dir": p,
+                     "quota": profile_quota_status(args.adapter, p)}
+                    for p in args.profile
+                ],
+            }
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
 
     if args.cmd == "doctor":
         seeded: Optional[Dict[str, Any]] = None
@@ -526,6 +590,15 @@ def main(argv: List[str] | None = None) -> int:
             cap_path = write_capability_map(paths["workspace_dir"], caps)
             caps["written_to"] = str(cap_path)
         res = {"ok": True, "capabilities": caps}
+    elif args.cmd == "quota":
+        if args.probe_grok:
+            probe_res = probe_configured_grok_quotas(
+                builders, judges, fcfg.get("copilot"), timeout_sec=args.timeout
+            )
+            rep = collect_quota_report(builders, judges, fcfg.get("copilot"))
+            res = {**probe_res, "entries": rep["entries"]}
+        else:
+            res = collect_quota_report(builders, judges, fcfg.get("copilot"))
     elif args.cmd == "judge":
         builder_profiles = [pathlib.Path(p).expanduser() for b in builders for p in b.profile_dirs]
         res = run_hybrid_judge(
