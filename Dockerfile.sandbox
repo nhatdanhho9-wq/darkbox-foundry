@@ -1,25 +1,37 @@
 # DarkBox Foundry v0.4.3 — Zone 1 Dirty Build Sandbox Image (Zero Production Secrets)
 #
-# Build with default CLIs (codex + claude):
+# Default lightweight build (Python 3.12 + Node 22 + C/C++ + Codex & Claude CLIs):
 #   docker build -f Dockerfile.sandbox -t darkbox-foundry-sandbox:latest .
 #
 # Select specific CLIs (space- or comma-separated: codex, claude, opencode, all, none):
 #   docker build -f Dockerfile.sandbox --build-arg INSTALL_CLIS="codex claude opencode" -t darkbox-foundry-sandbox:latest .
-#   docker build -f Dockerfile.sandbox --build-arg INSTALL_CLIS="codex" -t darkbox-foundry-sandbox:latest .
-#   docker build -f Dockerfile.sandbox --build-arg INSTALL_CLIS="none" -t darkbox-foundry-sandbox:latest .
+#
+# Enable real headless browser QA inside Docker (Chromium + Playwright, non-root safe):
+#   docker build -f Dockerfile.sandbox --build-arg INSTALL_BROWSER=1 -t darkbox-foundry-sandbox:latest .
+#
+# Add optional language/runtime toolchains (rust, go, ffmpeg, adb, db, all):
+#   docker build -f Dockerfile.sandbox \
+#     --build-arg INSTALL_CLIS="codex claude" \
+#     --build-arg INSTALL_BROWSER=1 \
+#     --build-arg INSTALL_TOOLCHAINS="rust go ffmpeg adb db" \
+#     -t darkbox-foundry-sandbox:latest .
 #
 # Optional extra npm CLI packages:
 #   docker build -f Dockerfile.sandbox --build-arg EXTRA_NPM_PACKAGES="typescript tsx" -t darkbox-foundry-sandbox:latest .
 FROM ubuntu:24.04
 
 ARG INSTALL_CLIS="codex claude"
+ARG INSTALL_BROWSER="0"
+ARG INSTALL_TOOLCHAINS=""
 ARG EXTRA_NPM_PACKAGES=""
 ARG NODE_MAJOR="22"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     EVO_ARSENAL=/arsenal \
     NPM_CONFIG_PREFIX=/usr/local \
-    PATH="/arsenal/bin:/usr/local/bin:/usr/bin:/bin" \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
+    RUSTUP_HOME=/opt/rust/rustup \
+    PATH="/arsenal/bin:/opt/rust/cargo/bin:/usr/local/bin:/usr/bin:/bin" \
     PYTHONPATH="/arsenal/lib"
 
 # Base build & runtime toolchains + Node.js 22 LTS (required by modern AI CLIs)
@@ -32,11 +44,52 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && test "$(node -p 'process.versions.node.split(".")[0]')" = "${NODE_MAJOR:-22}" \
     && rm -rf /var/lib/apt/lists/*
 
+# Optional language & system toolchains (space- or comma-separated: rust, go, ffmpeg, adb, db, all)
+# Every substitution uses a :- default so envsubst never blanks variables.
+RUN set -eux; \
+    raw="$(echo "${INSTALL_TOOLCHAINS:-}" | tr ',' ' ')"; \
+    apt_pkgs=""; \
+    want_rust="0"; \
+    for item in ${raw:-}; do \
+      case "${item:-}" in \
+        none|"") ;; \
+        rust)   want_rust="1" ;; \
+        go)     apt_pkgs="${apt_pkgs:-} golang-go" ;; \
+        ffmpeg) apt_pkgs="${apt_pkgs:-} ffmpeg" ;; \
+        adb)    apt_pkgs="${apt_pkgs:-} adb" ;; \
+        db)     apt_pkgs="${apt_pkgs:-} sqlite3 postgresql-client redis-tools" ;; \
+        all)    want_rust="1"; apt_pkgs="${apt_pkgs:-} golang-go ffmpeg adb sqlite3 postgresql-client redis-tools" ;; \
+        *) echo "Unsupported INSTALL_TOOLCHAINS entry: ${item:-} (expected: rust|go|ffmpeg|adb|db|all)" >&2; exit 1 ;; \
+      esac; \
+    done; \
+    if [ -n "${apt_pkgs:-}" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends ${apt_pkgs:-} && rm -rf /var/lib/apt/lists/*; \
+    fi; \
+    if [ "${want_rust:-0}" = "1" ]; then \
+      mkdir -p /opt/rust/rustup /opt/rust/cargo; \
+      RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo \
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo sh -s -- -y --profile minimal --no-modify-path; \
+      chmod -R a+rX /opt/rust; \
+      /opt/rust/cargo/bin/rustc --version && /opt/rust/cargo/bin/cargo --version; \
+    fi
+
+# Optional Chromium + Playwright for real headless UI testing & screenshots inside Docker
+RUN set -eux; \
+    case "${INSTALL_BROWSER:-0}" in \
+      1|true|TRUE|yes|YES) \
+        pip3 install --break-system-packages --no-cache-dir playwright; \
+        mkdir -p /opt/pw-browsers; \
+        PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers playwright install --with-deps chromium; \
+        chmod -R a+rX /opt/pw-browsers; \
+        rm -rf /var/lib/apt/lists/* ;; \
+      0|false|FALSE|no|NO|"") ;; \
+      *) echo "Unsupported INSTALL_BROWSER value: ${INSTALL_BROWSER:-0} (expected: 0|1|true|false)" >&2; exit 1 ;; \
+    esac
+
 # Install selectable vendor AI CLIs into /usr/local/bin so `--backend docker` never hits
 # `executable file not found in $PATH`. (For standalone vendor CLIs such as `grok` or `agy`,
 # mount their binary into `/arsenal/bin` or layer your vendor installer on top of this image.)
-# Every substitution uses a :- default. envsubst deletes a bare reference when the
-# variable is unset, which would request the empty NodeSource setup URL (HTTP 404).
 RUN set -eux; \
     raw="$(echo "${INSTALL_CLIS:-codex claude}" | tr ',' ' ')"; \
     pkgs=""; \
@@ -63,10 +116,10 @@ RUN set -eux; \
     done
 
 # Non-root workspace user so build agents never run as container root
-ENV PATH="/arsenal/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ENV PATH="/arsenal/bin:/opt/rust/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 RUN useradd -m -u 10001 -s /bin/bash foundry \
-    && mkdir -p /workspace /arsenal/bin /arsenal/lib /arsenal/skills /profile \
-    && chown -R foundry:foundry /workspace /arsenal /profile
+    && mkdir -p /workspace /arsenal/bin /arsenal/lib /arsenal/skills /profile /home/foundry/.cargo \
+    && chown -R foundry:foundry /workspace /arsenal /profile /home/foundry/.cargo
 
 USER foundry
 WORKDIR /workspace

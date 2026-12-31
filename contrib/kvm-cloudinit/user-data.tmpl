@@ -6,6 +6,7 @@
 #   __SSH_AUTHORIZED_KEY__ Operator Ed25519/RSA public key
 #   __REMOTE_WORKSPACE__   Absolute Zone 1 workspace path (e.g. /workspace)
 #   __REMOTE_ARSENAL__     Absolute Shared Arsenal path (e.g. /opt/evo-arsenal)
+#   __EXTRA_PROVISIONING__ Optional runcmd lines (Node 22 + CLIs, Chromium/Playwright, toolchains)
 
 hostname: __VM_HOSTNAME__
 manage_etc_hosts: true
@@ -40,13 +41,24 @@ write_files:
       AllowAgentForwarding no
       AllowTcpForwarding no
       AllowUsers __FOUNDRY_USER__
+  - path: /etc/profile.d/darkbox-foundry.sh
+    owner: root:root
+    permissions: "0644"
+    content: |
+      export EVO_ARSENAL="__REMOTE_ARSENAL__"
+      export PLAYWRIGHT_BROWSERS_PATH="/opt/pw-browsers"
+      export RUSTUP_HOME="/opt/rust/rustup"
+      export PATH="__REMOTE_ARSENAL__/bin:/opt/rust/cargo/bin:$PATH"
+      export PYTHONPATH="__REMOTE_ARSENAL__/lib${PYTHONPATH:+:$PYTHONPATH}"
 
 runcmd:
   - mkdir -p __REMOTE_WORKSPACE__ __REMOTE_ARSENAL__/bin __REMOTE_ARSENAL__/lib __REMOTE_ARSENAL__/skills /home/__FOUNDRY_USER__/.darkbox-profiles
   - chown -R __FOUNDRY_USER__:__FOUNDRY_USER__ __REMOTE_WORKSPACE__ __REMOTE_ARSENAL__ /home/__FOUNDRY_USER__/.darkbox-profiles
   - chmod 0750 /home/__FOUNDRY_USER__/.darkbox-profiles
+  - grep -q '^PLAYWRIGHT_BROWSERS_PATH=' /etc/environment 2>/dev/null || echo 'PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers' >> /etc/environment
+  - grep -q '^RUSTUP_HOME=' /etc/environment 2>/dev/null || echo 'RUSTUP_HOME=/opt/rust/rustup' >> /etc/environment
   - systemctl enable --now docker || true
   - systemctl reload ssh || systemctl reload sshd || true
-  - touch /var/lib/cloud/instance/foundry-ready
+__EXTRA_PROVISIONING__  - touch /var/lib/cloud/instance/foundry-ready
 
 final_message: "DarkBox Foundry Zone 1 KVM guest __VM_HOSTNAME__ ready after $UPTIME seconds."

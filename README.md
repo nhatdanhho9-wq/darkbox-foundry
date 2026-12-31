@@ -238,9 +238,11 @@ Docker defaults are fail-closed (`docker_network = "none"`, `/profile` omitted, 
 # 1. Audit CLIs, $HOME OAuth sessions, >= 2 slot readiness, & Docker image
 python3 -m darkbox_foundry.cli doctor --write-config foundry.toml
 
-# 2. Build the hardened Zone 1 sandbox image with selectable vendor CLIs (codex, claude, opencode, all, none)
+# 2. Build the hardened Zone 1 sandbox image (add INSTALL_BROWSER=1 for Chromium/Playwright QA and INSTALL_TOOLCHAINS for rust/go/ffmpeg/adb/db)
 docker build -f Dockerfile.sandbox \
   --build-arg INSTALL_CLIS="codex claude" \
+  --build-arg INSTALL_BROWSER=1 \
+  --build-arg INSTALL_TOOLCHAINS="rust go ffmpeg adb db" \
   -t darkbox-foundry-sandbox:latest .
 
 # 3. Initialize Archive-First workspace & sync universal rules/skills across every vendor
@@ -250,6 +252,8 @@ python3 -m darkbox_foundry.cli -c foundry.toml sync-skills
 # 4. Run the Dual-Zone loop + Live Web HUD in one terminal (or `foundry serve` / `foundry judge`)
 python3 -m darkbox_foundry.cli -c foundry.toml run --serve 8787 --verify-cmd "python3 -m unittest discover -v"
 ```
+
+> **Docker Sandbox vs. Sidecar Services (Postgres/Redis) vs. KVM:** DarkBox intentionally **never mounts `/var/run/docker.sock`** into Zone 1 builders (mounting `docker.sock` grants instant host-root escape). For 90% of projects, a single `Dockerfile.sandbox` container (`INSTALL_BROWSER=1` + needed `INSTALL_TOOLCHAINS`) is everything the AI team needs. If your project needs extra test services (PostgreSQL, Redis, MinIO, or another test container), run them on the host (`docker compose up -d`) and attach them via `host.docker.internal` + **+ Attach Tool / Device** (`[[tools]]`) — builders can also post `ACTION_NEEDED:` when a host service is missing. Only projects that must run Docker-in-Docker or `systemd` inside the sandbox itself need `backend = "ssh"` pointing to an isolated KVM VM (`contrib/kvm-cloudinit/`).
 
 > **Minimum `>= 2` CLI Slots Enforcement:** `run` validates `>= 2` builder slots before launching (`MIN_CLI_SLOTS_REQUIRED`, exit code `2` if `< 2`; pass `--allow-single-slot` only for single-agent debugging, or use `foundry demo` for zero-AI preview).
 

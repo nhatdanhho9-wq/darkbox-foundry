@@ -258,6 +258,11 @@ class TestDoctorAndCliV03(unittest.TestCase):
     def test_dockerfile_sandbox_supports_selectable_install_clis(self) -> None:
         df = (REPO_ROOT / "Dockerfile.sandbox").read_text(encoding="utf-8")
         self.assertIn("ARG INSTALL_CLIS=", df)
+        self.assertIn("ARG INSTALL_BROWSER=", df)
+        self.assertIn("ARG INSTALL_TOOLCHAINS=", df)
+        self.assertIn("PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers", df)
+        self.assertIn("Unsupported INSTALL_TOOLCHAINS entry", df)
+        self.assertIn("Unsupported INSTALL_BROWSER value", df)
         self.assertIn(f"DarkBox Foundry v{darkbox_foundry.__version__}", df)
         self.assertIn('ARG NODE_MAJOR="22"', df)
         self.assertIn("https://deb.nodesource.com/setup_${NODE_MAJOR:-22}.x", df)
@@ -273,6 +278,8 @@ class TestDoctorAndCliV03(unittest.TestCase):
 
         dc = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("INSTALL_CLIS:", dc)
+        self.assertIn("INSTALL_BROWSER:", dc)
+        self.assertIn("INSTALL_TOOLCHAINS:", dc)
 
     def test_cli_run_enforces_min_2_cli_slots_and_validate_helper(self) -> None:
         with tempfile.TemporaryDirectory() as td:

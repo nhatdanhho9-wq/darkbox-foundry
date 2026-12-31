@@ -59,7 +59,7 @@ ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_foundry -N "" -C "darkbox-foundry-z1"
   --disk-gb 80 \
   --dry-run
 
-# Launch headless VM (remove --dry-run)
+# Launch headless VM with Node 22 + CLIs, Playwright Chromium, and full toolchains (remove --dry-run)
 sudo ./contrib/kvm-cloudinit/create_kvm_vm.sh \
   --name foundry-z1 \
   --distro ubuntu2404 \
@@ -67,8 +67,13 @@ sudo ./contrib/kvm-cloudinit/create_kvm_vm.sh \
   --ssh-pubkey ~/.ssh/id_ed25519_foundry.pub \
   --ip-cidr 198.51.100.20/24 \
   --gateway 198.51.100.1 \
-  --bridge virbr-foundry
+  --bridge virbr-foundry \
+  --install-clis "codex claude" \
+  --install-browser \
+  --install-toolchains "rust go ffmpeg adb db"
 ```
+
+`create_kvm_vm.sh` automatically prints the matching `[foundry]` + `[ssh]` block ready to paste into `foundry.toml`. For standalone vendor CLIs such as `agy` or `grok`, copy their binaries into `/opt/evo-arsenal/bin` on the guest (already on `$PATH` via `/etc/profile.d/darkbox-foundry.sh`).
 
 ---
 

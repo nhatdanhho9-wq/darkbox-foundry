@@ -394,6 +394,9 @@ class TestSSHBackend(unittest.TestCase):
                     "--base-image", "/tmp/ubuntu.img",
                     "--ssh-pubkey", str(key.with_suffix(".pub")), "--work-dir", directory.name,
                     "--runtime", "libvirt",
+                    "--install-clis", "codex claude",
+                    "--install-browser",
+                    "--install-toolchains", "rust go adb db",
                     "--dry-run",
                 ],
                 capture_output=True, text=True, timeout=15,
@@ -401,9 +404,17 @@ class TestSSHBackend(unittest.TestCase):
             self.assertEqual(dry_virt.returncode, 0, dry_virt.stderr)
             self.assertIn("virt-install", dry_virt.stdout)
             self.assertIn("cloud-localds", dry_virt.stdout)
+            self.assertIn('backend = "ssh"', dry_virt.stdout)
+            self.assertIn('host = "198.51.100.20"', dry_virt.stdout)
 
             user_data = key.parent / "user-data"
-            self.assertIn("package_update: true", user_data.read_text())
+            ud_text = user_data.read_text(encoding="utf-8")
+            self.assertIn("package_update: true", ud_text)
+            self.assertIn("@openai/codex", ud_text)
+            self.assertIn("@anthropic-ai/claude-code", ud_text)
+            self.assertIn("playwright install --with-deps chromium", ud_text)
+            self.assertIn("golang-go", ud_text)
+            self.assertIn("sh.rustup.rs", ud_text)
             dry_qemu = subprocess.run(
                 [
                     "bash", str(kit / "create_kvm_vm.sh"),
@@ -416,10 +427,21 @@ class TestSSHBackend(unittest.TestCase):
             )
             self.assertEqual(dry_qemu.returncode, 0, dry_qemu.stderr)
             self.assertIn("qemu-system-x86_64", dry_qemu.stdout)
-            self.assertIn("package_update: false", user_data.read_text())
-            self.assertNotIn("packages:", user_data.read_text())
+            self.assertIn("package_update: false", user_data.read_text(encoding="utf-8"))
+            self.assertNotIn("packages:", user_data.read_text(encoding="utf-8"))
             self.assertIn("-display none", dry_qemu.stdout)
             self.assertNotIn("-nographic", dry_qemu.stdout)
+
+            bad_combo = subprocess.run(
+                [
+                    "bash", str(kit / "create_kvm_vm.sh"),
+                    "--base-image", "/tmp/ubuntu.img",
+                    "--ssh-pubkey", str(key.with_suffix(".pub")), "--work-dir", directory.name,
+                    "--offline", "--install-browser", "--dry-run",
+                ],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(bad_combo.returncode, 2)
 
             for fw_backend, marker in (("nft", "darkbox_foundry_l3"), ("iptables", "DARKBOX_FOUNDRY_Z1")):
                 fw = subprocess.run(

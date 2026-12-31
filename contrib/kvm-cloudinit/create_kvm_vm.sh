@@ -25,6 +25,9 @@ DNS_2="1.1.1.1"
 BRIDGE="virbr-foundry"
 RUNTIME="auto"
 WORK_DIR=""
+INSTALL_CLIS=""
+INSTALL_BROWSER=0
+INSTALL_TOOLCHAINS=""
 DRY_RUN=0
 OFFLINE=0
 
@@ -53,6 +56,9 @@ Options:
   --runtime <auto|libvirt|qemu>
                               Hypervisor launcher (default: auto)
   --work-dir <dir>            Directory for overlay disk & seed.iso (default: /var/lib/darkbox-kvm/<name>)
+  --install-clis <list>       Optional Node 22 + vendor CLIs via cloud-init (codex, claude, opencode, all, none)
+  --install-browser           Install Playwright + headless Chromium into /opt/pw-browsers during cloud-init
+  --install-toolchains <list> Optional guest toolchains (rust, go, ffmpeg, adb, db, all)
   --offline                   Skip guest package downloads on isolated networks
   --dry-run                   Render templates and print commands without launching a VM
   -h, --help                  Show this help text
@@ -80,6 +86,9 @@ while [[ $# -gt 0 ]]; do
     --qemu) RUNTIME="qemu"; shift ;;
     --runtime) RUNTIME="$2"; shift 2 ;;
     --out-dir|--work-dir) WORK_DIR="$2"; shift 2 ;;
+    --install-clis) INSTALL_CLIS="$2"; shift 2 ;;
+    --install-browser) INSTALL_BROWSER=1; shift ;;
+    --install-toolchains) INSTALL_TOOLCHAINS="$2"; shift 2 ;;
     --offline) OFFLINE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -109,6 +118,10 @@ if [[ "$DISTRO" != "ubuntu2404" && "$DISTRO" != "debian12" ]]; then
 fi
 if [[ "$RUNTIME" != "auto" && "$RUNTIME" != "libvirt" && "$RUNTIME" != "qemu" ]]; then
   echo "Unsupported --runtime: $RUNTIME (expected auto, libvirt, or qemu)" >&2
+  exit 2
+fi
+if [[ "$OFFLINE" -eq 1 && ( -n "$INSTALL_CLIS" || "$INSTALL_BROWSER" -eq 1 || -n "$INSTALL_TOOLCHAINS" ) ]]; then
+  echo "Cannot combine --offline with --install-clis, --install-browser, or --install-toolchains." >&2
   exit 2
 fi
 if [[ "$DRY_RUN" -eq 0 && ( -z "$SSH_PUBKEY" || ! -f "$SSH_PUBKEY" ) ]]; then
@@ -160,13 +173,88 @@ render_template() {
   local dst="$2"
   python3 - "$src" "$dst" \
     "$VM_NAME" "$FOUNDRY_USER" "$PUBKEY_CONTENT" "$REMOTE_WORKSPACE" "$REMOTE_ARSENAL" \
-    "$VM_IFACE" "$IP_CIDR" "$GATEWAY" "$DNS_1" "$DNS_2" "$OFFLINE" <<'PY'
+    "$VM_IFACE" "$IP_CIDR" "$GATEWAY" "$DNS_1" "$DNS_2" "$OFFLINE" \
+    "$INSTALL_CLIS" "$INSTALL_BROWSER" "$INSTALL_TOOLCHAINS" <<'PY'
 import pathlib, sys
-src, dst, vm_name, user, pubkey, ws, ars, iface, ip_cidr, gw, dns1, dns2, offline = sys.argv[1:]
+(
+    src, dst, vm_name, user, pubkey, ws, ars,
+    iface, ip_cidr, gw, dns1, dns2, offline,
+    install_clis, install_browser, install_toolchains,
+) = sys.argv[1:]
+
+extra_cmds = []
+if offline != "1":
+    cli_tokens = [t.strip().lower() for t in install_clis.replace(",", " ").split() if t.strip()]
+    npm_pkgs = []
+    for tok in cli_tokens:
+        if tok == "none":
+            continue
+        elif tok == "codex":
+            npm_pkgs.append("@openai/codex")
+        elif tok == "claude":
+            npm_pkgs.append("@anthropic-ai/claude-code")
+        elif tok == "opencode":
+            npm_pkgs.append("opencode-ai")
+        elif tok == "all":
+            npm_pkgs.extend(["@openai/codex", "@anthropic-ai/claude-code", "opencode-ai"])
+        else:
+            sys.stderr.write(f"Unsupported --install-clis entry: {tok} (expected: codex|claude|opencode|all|none)\n")
+            raise SystemExit(2)
+    npm_pkgs = list(dict.fromkeys(npm_pkgs))
+    if npm_pkgs:
+        extra_cmds.append("curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource.sh && bash /tmp/nodesource.sh && rm -f /tmp/nodesource.sh && apt-get install -y --no-install-recommends nodejs")
+        extra_cmds.append("npm install -g --no-audit --no-fund " + " ".join(npm_pkgs))
+
+    tc_tokens = [t.strip().lower() for t in install_toolchains.replace(",", " ").split() if t.strip()]
+    apt_pkgs = []
+    want_rust = False
+    for tok in tc_tokens:
+        if tok == "none":
+            continue
+        elif tok == "rust":
+            want_rust = True
+        elif tok == "go":
+            apt_pkgs.append("golang-go")
+        elif tok == "ffmpeg":
+            apt_pkgs.append("ffmpeg")
+        elif tok == "adb":
+            apt_pkgs.append("adb")
+        elif tok == "db":
+            apt_pkgs.extend(["sqlite3", "postgresql-client", "redis-tools"])
+        elif tok == "all":
+            want_rust = True
+            apt_pkgs.extend(["golang-go", "ffmpeg", "adb", "sqlite3", "postgresql-client", "redis-tools"])
+        else:
+            sys.stderr.write(f"Unsupported --install-toolchains entry: {tok} (expected: rust|go|ffmpeg|adb|db|all|none)\n")
+            raise SystemExit(2)
+    apt_pkgs = list(dict.fromkeys(apt_pkgs))
+    if apt_pkgs:
+        extra_cmds.append("apt-get update && apt-get install -y --no-install-recommends " + " ".join(apt_pkgs))
+    if want_rust:
+        extra_cmds.append(
+            "mkdir -p /opt/rust/rustup /opt/rust/cargo && "
+            "RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo "
+            "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | "
+            "RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo sh -s -- -y --profile minimal --no-modify-path && "
+            "chmod -R a+rX /opt/rust && "
+            "ln -sf /opt/rust/cargo/bin/rustc /usr/local/bin/rustc && "
+            "ln -sf /opt/rust/cargo/bin/cargo /usr/local/bin/cargo"
+        )
+    if install_browser == "1":
+        extra_cmds.append(
+            "pip3 install --break-system-packages --no-cache-dir playwright && "
+            "mkdir -p /opt/pw-browsers && "
+            "PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers playwright install --with-deps chromium && "
+            "chmod -R a+rX /opt/pw-browsers"
+        )
+
+extra_block = "".join(f'  - "{cmd}"\n' for cmd in extra_cmds)
+
 text = pathlib.Path(src).read_text(encoding="utf-8")
 repl = {
     "__PACKAGE_SETUP__": ("package_update: false" if offline == "1" else
                           pathlib.Path(src).with_name("packages.tmpl").read_text(encoding="utf-8").rstrip()),
+    "__EXTRA_PROVISIONING__": extra_block,
     "__VM_HOSTNAME__": vm_name,
     "__FOUNDRY_USER__": user,
     "__SSH_AUTHORIZED_KEY__": pubkey,
@@ -206,6 +294,28 @@ if [[ "$SELECTED_RUNTIME" == "auto" ]]; then
 fi
 
 BASE_IMG_DISPLAY="${BASE_IMAGE:-/path/to/${DISTRO}.qcow2}"
+GUEST_IP="${IP_CIDR%%/*}"
+KEY_PATH_HINT="${SSH_PUBKEY%.pub}"
+KEY_PATH_HINT="${KEY_PATH_HINT:-~/.ssh/id_ed25519_foundry}"
+
+print_foundry_snippet() {
+  cat <<EOF
+
+# Paste into foundry.toml to target this KVM Zone 1 VM:
+[foundry]
+backend = "ssh"
+judge_backend = "docker"
+
+[ssh]
+host = "${GUEST_IP}"
+user = "${FOUNDRY_USER}"
+port = 22
+key_path = "${KEY_PATH_HINT}"
+remote_workspace = "${REMOTE_WORKSPACE}"
+remote_arsenal = "${REMOTE_ARSENAL}"
+strict_host_key_checking = "accept-new"
+EOF
+}
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "[DRY-RUN] Rendered cloud-init files in ${WORK_DIR}:"
@@ -219,6 +329,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   else
     echo "[DRY-RUN] qemu-system-x86_64 -name ${VM_NAME} -enable-kvm -cpu host -smp ${VCPUS} -m ${RAM_MB} -display none -serial file:${WORK_DIR}/serial.log -daemonize -pidfile ${WORK_DIR}/${VM_NAME}.pid -drive file=${OVERLAY_IMG},format=qcow2,if=virtio -drive file=${SEED_ISO},format=raw,media=cdrom,readonly=on -netdev bridge,id=net0,br=${BRIDGE} -device virtio-net-pci,netdev=net0"
   fi
+  print_foundry_snippet
   exit 0
 fi
 
@@ -263,3 +374,4 @@ else
 fi
 
 echo "Provisioned DarkBox Foundry KVM Zone 1 VM '${VM_NAME}' (runtime=${SELECTED_RUNTIME}, ip=${IP_CIDR})."
+print_foundry_snippet

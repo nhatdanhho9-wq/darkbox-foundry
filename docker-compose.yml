@@ -6,6 +6,8 @@ services:
       dockerfile: Dockerfile.sandbox
       args:
         INSTALL_CLIS: ${INSTALL_CLIS:-codex claude}
+        INSTALL_BROWSER: ${INSTALL_BROWSER:-0}
+        INSTALL_TOOLCHAINS: ${INSTALL_TOOLCHAINS:-}
     image: darkbox-foundry-sandbox:latest
     container_name: darkbox-zone1-sandbox
     init: true
