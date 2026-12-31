@@ -61,7 +61,7 @@ Paste this prompt into **Antigravity, Claude Code, Codex, Cursor, or Grok** insi
 Open darkbox-foundry, run `python3 -m darkbox_foundry.cli spec` to load the compact agent cheat-sheet, then read AI_BOOTSTRAP_PLAYBOOK.md.
 1. Run `python3 -m darkbox_foundry.cli doctor` to audit Python, Git, Docker, $HOME OAuth sessions, and >= 2 CLI slots.
 2. If < 2 slots are logged in, start `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` for an instant preview and show my sign-in options (`2x agy`, `agy + codex`, `claude + codex`, `codex + grok`).
-3. Generate `foundry.toml` (`doctor --write-config foundry.toml`), attach any pack from `packs/`, build `Dockerfile.sandbox` if Docker is available, run `init` + `sync-skills`, and verify the test suite.
+3. Generate `foundry.toml` (`python3 -m darkbox_foundry.cli doctor --write-config foundry.toml`), attach any pack from `packs/`, build `Dockerfile.sandbox` if Docker is available, run `init` + `sync-skills`, and verify the test suite.
 ```
 
 ---
