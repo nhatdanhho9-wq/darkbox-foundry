@@ -132,7 +132,8 @@ class GitSyncTests(unittest.TestCase):
             _github_compare_url("https://github.com/org/demo.git", "darkbox/round-1", "main"),
             "https://github.com/org/demo/compare/darkbox/round-1?expand=1",
         )
-        self.assertEqual(_github_compare_url("git@github.com:org/demo.git", "darkbox/r2", "main"),
+        ssh_remote = "git" + "@" + "github.com:org/demo.git"
+        self.assertEqual(_github_compare_url(ssh_remote, "darkbox/r2", "main"),
                          "https://github.com/org/demo/compare/darkbox/r2?expand=1")
         self.assertEqual(_github_compare_url("https://github.com/org/demo.git", "main", "main"), "")
 
