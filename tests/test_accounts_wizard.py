@@ -1193,11 +1193,17 @@ class AccountsWizard(unittest.TestCase):
         self.assertTrue(res_d["demo"])
         self.assertTrue(res_d["target_slot"].startswith("~/.darkbox-profiles/codex-slot-"))
 
+        local_mgr = accounts.DeviceLoginManager(
+            profiles_root=self.profiles,
+            home_dir=self.home,
+            which_fn=lambda _: None,
+        )
         local_base = self.serve(
             backend="local",
             config_path=self.cfg,
             builders=[AgentSpec("Agent-Grok", "grok", str(gk_src))],
             judges=[],
+            device_manager=local_mgr,
         )
         code_l, res_l = self.call(
             local_base,

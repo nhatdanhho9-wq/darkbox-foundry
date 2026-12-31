@@ -1450,7 +1450,11 @@ def create_hud_server(
                     self._send(500, json.dumps({"ok": False, "error": f"Failed to clone profile ({type(exc).__name__})."}).encode("utf-8"), "application/json")
                     return
                 target_path = res.pop("target_path", None)
-                if isinstance(target_path, pathlib.Path) and adapter in ("codex", "agy", "grok"):
+                if (
+                    isinstance(target_path, pathlib.Path)
+                    and adapter in ("codex", "agy", "grok")
+                    and "quota_live.json" not in (res.get("copied") or ())
+                ):
                     _schedule_quota_probe(adapter, target_path, force=False)
                 payload = {
                     **res,
