@@ -248,9 +248,12 @@ def create_hud_server(
                 demo_connected=demo_connected,
             )
 
-        return dict(builders=[row(b) for b in builders],
-                    judges=[dict(row(j), focus=j.focus) for j in judges],
-                    advisor_agent=row(advisor))
+        b_rows = [row(b) for b in builders]
+        j_rows = [dict(row(j), focus=j.focus) for j in judges]
+        a_row = row(advisor)
+        if backend != "demo":
+            quota.unify_shared_email_role_quotas([*b_rows, *j_rows, a_row])
+        return dict(builders=b_rows, judges=j_rows, advisor_agent=a_row)
 
     # One complete, validated roster per HUD. A newer valid save replaces the
     # pending one. Keep the running worker's snapshot intact until it exits.
@@ -393,8 +396,11 @@ def create_hud_server(
             return snapshot
 
     advisor_brief: Dict[str, Any] = {"text": "", "ts": "", "source_verdict_ts": "", "running": False, "error": ""}
+    project_epoch = 0
 
     def _clear_advisor_brief() -> None:
+        nonlocal project_epoch
+        project_epoch += 1
         advisor_brief.update({"text": "", "ts": "", "source_verdict_ts": "", "running": False, "error": ""})
 
     def _trigger_auto_brief() -> None:
@@ -407,6 +413,7 @@ def create_hud_server(
             return
         if advisor_brief.get("running"):
             return
+        brief_epoch = project_epoch
         advisor_brief["running"] = True
         advisor_brief["error"] = ""
 
@@ -424,6 +431,9 @@ def create_hud_server(
                         judge_backend=judge_backend, report_language=languages["report_language"],
                         allow_oauth_egress=allow_oauth_egress,
                     )
+                if brief_epoch != project_epoch:
+                    advisor_brief["running"] = False
+                    return
                 advisor_brief.update({
                     "text": reply,
                     "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -432,6 +442,9 @@ def create_hud_server(
                     "error": "",
                 })
             except Exception as exc:
+                if brief_epoch != project_epoch:
+                    advisor_brief["running"] = False
+                    return
                 advisor_brief["running"] = False
                 advisor_brief["error"] = f"Auto-brief skipped ({type(exc).__name__})."
 
@@ -1051,20 +1064,20 @@ def create_hud_server(
 
             if action == "device_login":
                 target_ad = adapter or "codex"
-                if target_ad != "codex":
+                if target_ad not in accounts.DEVICE_LOGIN_ADAPTERS:
                     cmd = accounts.VENDOR_LOGIN_CMDS.get(target_ad, f"{target_ad} login")
                     self._send(
                         400,
                         json.dumps({
                             "ok": False,
-                            "error": f"Browser Device Login is supported for Codex. For {target_ad}, run `{cmd}` in your terminal.",
+                            "error": f"Browser Device Login is supported for Codex and Grok. For {target_ad}, run `{cmd}` in your terminal.",
                             "login_cmd": cmd,
                         }).encode("utf-8"),
                         "application/json",
                     )
                     return
                 if backend == "demo":
-                    sess = dev_mgr.start_demo_codex_login(slot_dir)
+                    sess = dev_mgr.start_demo_device_login(target_ad, slot_dir)
                     payload = {
                         "ok": True,
                         "demo": True,
@@ -1075,14 +1088,14 @@ def create_hud_server(
                     self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
                     return
                 try:
-                    sess = dev_mgr.start_codex_login(slot_dir)
+                    sess = dev_mgr.start_device_login(target_ad, slot_dir)
                 except (ValueError, FileNotFoundError) as exc:
                     self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
                     return
                 except OSError as exc:
                     self._send(
                         502,
-                        json.dumps({"ok": False, "error": f"Failed to start Codex device login ({type(exc).__name__})."}).encode("utf-8"),
+                        json.dumps({"ok": False, "error": f"Failed to start {target_ad} device login ({type(exc).__name__})."}).encode("utf-8"),
                         "application/json",
                     )
                     return
@@ -1103,7 +1116,7 @@ def create_hud_server(
                     self._send(404, b'{"ok":false,"error":"Device login session not found."}', "application/json")
                     return
                 if backend == "demo" and sess.get("logged_in"):
-                    demo_connected.add("codex")
+                    demo_connected.add(sess.get("adapter") or "codex")
                 payload = {
                     "ok": True,
                     "demo": backend == "demo",

@@ -335,15 +335,15 @@ def check_config(page, url: str, output: Path) -> None:
     expect(loc("#accountsQuotaAlert")).to_contain_text("Đăng nhập vào hồ sơ đã chọn")
     expect(loc("#accountsQuotaAlert")).not_to_contain_text("Tạm rút")
     capture(page, output, "accounts-live-vi-1440.png")
-    pair = loc('[data-vendor="agy"] .slot-pair')
-    expect(pair).to_contain_text("Dự bị cho builder")
+    backup_sel = loc('[data-vendor="agy"] select[data-kind="builder_backup"]')
+    expect(backup_sel).to_have_attribute("title", "Dự bị cho builder")
     for width, height in ((1440, 900), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
-        pair.evaluate("el => el.scrollIntoView({block:'center', behavior:'instant'})")
-        expect(pair).to_be_in_viewport(ratio=1)
+        backup_sel.evaluate("el => el.scrollIntoView({block:'center', behavior:'instant'})")
+        expect(backup_sel).to_be_in_viewport(ratio=1)
         expect(loc("#saveAccountsBtn")).to_be_in_viewport(ratio=1)
         if width == 390:
-            backup = pair.locator("..")
+            backup = backup_sel.locator("xpath=ancestor::div[contains(@class,'slot-row')]")
             email = backup.locator(".slot-email")
             expect(email).to_be_in_viewport(ratio=1)
             if email.evaluate("el => el.getClientRects().length") != 1:

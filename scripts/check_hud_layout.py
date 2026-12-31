@@ -276,7 +276,7 @@ def check(page, url, primary, backup):
     expect(loc("#accountsQuotaAlert")).to_contain_text("Hết 7 ngày", timeout=12000)
     expect(loc("#accountsQuotaAlert")).not_to_contain_text(re.compile(r"\b(?:5h|7d|\d+h\d+m)\b"))
     expect(loc('[data-vendor="agy"] .acc-top .sub')).to_contain_text("2 xây dựng + 1 dự bị · 2 giám khảo")
-    expect(loc('[data-vendor="agy"] .slot-pair')).to_contain_text("Dự bị cho agent-03")
+    expect(loc('[data-vendor="agy"] select[data-kind="builder_backup"]')).to_have_attribute("title", "Dự bị cho agent-03")
     expect(loc('[data-vendor="agy"] [data-copy-slot-cmd]').first).to_have_attribute(
         "title", 'HOME="$HOME/.darkbox-profiles/agent-01" agy login')
     expect(loc('[data-vendor="codex"] [data-import-one]')).to_contain_text("Nhập từ $HOME vào")

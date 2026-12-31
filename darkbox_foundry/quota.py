@@ -574,7 +574,7 @@ def read_codex_quota(codex_home=None):
         if result["total_tokens"] is None:
             result["total_tokens"] = row["total_tokens"]
         if _has_window(row):
-            return dict(row, total_tokens=result["total_tokens"])
+            return dict(row, total_tokens=result["total_tokens"], updated_at=int(stamp // 1_000_000_000))
     return _apply_relay_cache(result, profile)
 
 
@@ -587,6 +587,7 @@ def read_agy_quota(profile_dir=None):
     try:
         if path.is_symlink() or not path.is_file():
             return out
+        mtime = int(path.stat().st_mtime)
         with path.open("rb") as stream:
             data = _obj(json.loads(stream.read(65537)))
     except (OSError, ValueError, RecursionError):
@@ -599,6 +600,9 @@ def read_agy_quota(profile_dir=None):
     reset = _epoch(data.get("cooldown_resets_at") or data.get("resets_at"))
     if reset and reset > time.time():
         out["resets_at"] = out["cooldown_resets_at"] = reset
+    upd = _epoch(data.get("updated_at")) or mtime
+    if out.get("source") != "unavailable":
+        out["updated_at"] = upd
     return out
 
 
@@ -612,6 +616,7 @@ def read_grok_quota(profile_dir=None):
     try:
         if path.is_symlink() or not path.is_file():
             return out
+        mtime = int(path.stat().st_mtime)
         with path.open("rb") as stream:
             data = _obj(json.loads(stream.read(65537)))
     except (OSError, ValueError, RecursionError):
@@ -631,6 +636,9 @@ def read_grok_quota(profile_dir=None):
     reset = _epoch(data.get("cooldown_resets_at") or data.get("resets_at"))
     if reset and reset > time.time():
         out["resets_at"] = out["cooldown_resets_at"] = reset
+    upd = _epoch(data.get("updated_at")) or mtime
+    if out.get("source") != "unavailable":
+        out["updated_at"] = upd
     return out
 
 
@@ -811,7 +819,7 @@ def _snapshot_status(q, now_ts, cooldown_until_epoch=None):
         or (w7 is not None and w7 <= 10.0 and (w7_reset is None or w7_reset > now_ts))
         or token_low
     )
-    return {
+    res = {
         "source": q.get("source", "unavailable"),
         **{key: q[key] for key in (*_BALANCE_KEYS, "expires_at") if key in q},
         "token_remaining_pct": q.get("token_remaining_pct") if _is_token_mode(q) else None,
@@ -826,6 +834,102 @@ def _snapshot_status(q, now_ts, cooldown_until_epoch=None):
         "exhausted_window": exhausted_window,
         "low": low,
     }
+    if q.get("updated_at") is not None:
+        res["updated_at"] = int(q["updated_at"])
+    return res
+
+
+def unify_shared_email_slot_quotas(slot_details):
+    """Align window-based quota snapshots across isolated profiles signed into the exact same email.
+
+    When multiple CLI profiles share one vendor account (e.g. a Builder + Judge both logged into
+    the same ChatGPT Plus email), each profile writes its own session log. Pick the freshest CLI
+    snapshot (highest `updated_at`) per email so every row displays the same up-to-date quota.
+    Relay token-balance profiles keep their independent API-key balances untouched.
+    """
+    best_by_email = {}
+    for item in slot_details:
+        email = str(item.get("email") or "").strip().lower()
+        q = item.get("quota")
+        if not email or not isinstance(q, dict):
+            continue
+        if q.get("source") in (None, "", "unavailable", "relay", "demo"):
+            continue
+        if q.get("five_hour_pct") is None and q.get("weekly_pct") is None:
+            continue
+        upd = int(q.get("updated_at") or 0)
+        cur = best_by_email.get(email)
+        if cur is None or upd > cur[0]:
+            best_by_email[email] = (upd, q)
+    if not best_by_email:
+        return slot_details
+    shared_keys = (
+        "source", "five_hour_pct", "weekly_pct", "five_hour_resets_at",
+        "weekly_resets_at", "resets_at", "exhausted", "exhausted_window", "low", "updated_at",
+    )
+    for item in slot_details:
+        email = str(item.get("email") or "").strip().lower()
+        q = item.get("quota")
+        if not email or email not in best_by_email or not isinstance(q, dict):
+            continue
+        if q.get("source") == "relay":
+            continue
+        best_q = best_by_email[email][1]
+        if best_q is q:
+            continue
+        for k in shared_keys:
+            if k in best_q:
+                q[k] = best_q[k]
+        if item.get("error") in ("", "quota_exhausted"):
+            item["error"] = "quota_exhausted" if q.get("exhausted") else ""
+    return slot_details
+
+
+def unify_shared_email_role_quotas(role_rows):
+    """Apply the freshest CLI window snapshot across live HUD cards sharing the same `(adapter, email)`."""
+    best = {}
+    for row in role_rows:
+        if not isinstance(row, dict):
+            continue
+        ad = str(row.get("adapter") or "").strip().lower()
+        email = str(row.get("account_email") or "").strip().lower()
+        q = row.get("quota")
+        if not ad or not email or not isinstance(q, dict):
+            continue
+        if q.get("source") in (None, "", "unavailable", "relay", "demo"):
+            continue
+        if q.get("five_hour_remaining_pct") is None and q.get("weekly_remaining_pct") is None:
+            continue
+        upd = int(q.get("updated_at") or 0)
+        key = (ad, email)
+        cur = best.get(key)
+        if cur is None or upd > cur[0]:
+            best[key] = (upd, q)
+    if not best:
+        return role_rows
+    shared_keys = (
+        "source", "five_hour_remaining_pct", "weekly_remaining_pct",
+        "five_hour_resets_at", "weekly_resets_at", "resets_at",
+        "cooldown_resets_at", "exhausted", "exhausted_window", "updated_at",
+    )
+    for row in role_rows:
+        if not isinstance(row, dict):
+            continue
+        ad = str(row.get("adapter") or "").strip().lower()
+        email = str(row.get("account_email") or "").strip().lower()
+        q = row.get("quota")
+        key = (ad, email)
+        if not ad or not email or key not in best or not isinstance(q, dict):
+            continue
+        if q.get("source") == "relay":
+            continue
+        best_q = best[key][1]
+        if best_q is q:
+            continue
+        for k in shared_keys:
+            if k in best_q:
+                q[k] = best_q[k]
+    return role_rows
 
 
 def quota_backoff_seconds(adapter, profile_dir, *, now=None):

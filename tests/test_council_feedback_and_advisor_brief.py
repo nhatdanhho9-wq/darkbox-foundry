@@ -250,8 +250,77 @@ class CouncilFeedbackAndAdvisorBriefTests(unittest.TestCase):
             "'Council Brief':'Tổng hợp đề xuất'",
             "'Send Plan & Run':'Gửi kế hoạch & Chạy tiếp'",
             "d.advisor_brief",
+            ".replace(/^Votes: /,'Phiếu chấm: ')",
+            ".replace(/^Blockers \\((\\d+)\\):$/,'Vướng mắc ($1):')",
         ):
             self.assertIn(snippet, HUD_HTML)
+        self.assertNotIn('<span class="slot-pair">', HUD_HTML)
+
+    def test_shared_email_quota_sync_grok_device_login_and_fast_judge_preserves_council_feedback(self) -> None:
+        from darkbox_foundry import accounts, quota
+
+        # 1. Shared-email freshest quota sync (without touching relay token profiles)
+        slots = [
+            {
+                "path": "~/p-old", "email": "same@example.com", "authenticated": True, "error": "",
+                "quota": {"source": "codex", "five_hour_pct": 41.0, "weekly_pct": 67.0, "exhausted": False, "low": False, "updated_at": 1000},
+            },
+            {
+                "path": "~/p-new", "email": "same@example.com", "authenticated": True, "error": "",
+                "quota": {"source": "codex", "five_hour_pct": 22.0, "weekly_pct": 64.0, "exhausted": False, "low": False, "updated_at": 2000},
+            },
+            {
+                "path": "~/p-relay", "email": "same@example.com", "authenticated": True, "error": "",
+                "quota": {"source": "relay", "remaining_tokens": 50000000, "tokens_used": 10000000, "exhausted": False, "low": False, "updated_at": 500},
+            },
+        ]
+        quota.unify_shared_email_slot_quotas(slots)
+        self.assertEqual(slots[0]["quota"]["five_hour_pct"], 22.0)
+        self.assertEqual(slots[0]["quota"]["weekly_pct"], 64.0)
+        self.assertEqual(slots[2]["quota"]["source"], "relay")
+        self.assertEqual(slots[2]["quota"]["remaining_tokens"], 50000000)
+
+        # 2. Grok device-auth URL + code parsing & demo device login
+        url, code = accounts.parse_device_auth_output(
+            "To sign in, open this URL in your browser:\n\n"
+            "  https://accounts.x.ai/oauth2/device?user_code=ZCS8-JEM9\n\n"
+            "Confirm this code in your browser:\n\n  ZCS8-JEM9\n"
+        )
+        self.assertEqual(url, "https://accounts.x.ai/oauth2/device?user_code=ZCS8-JEM9")
+        self.assertEqual(code, "ZCS8-JEM9")
+
+        with tempfile.TemporaryDirectory(prefix="foundry-grok-dev-") as td:
+            root = pathlib.Path(td)
+            mgr = accounts.DeviceLoginManager(profiles_root=root / "profiles", home_dir=root)
+            demo_sess = mgr.start_demo_device_login("grok", "~/.darkbox-profiles/grok-slot-2")
+            self.assertEqual(demo_sess["adapter"], "grok")
+            self.assertEqual(demo_sess["verification_url"], accounts.GROK_DEVICE_URL)
+            self.assertTrue(demo_sess["user_code"])
+
+            # 3. Fast judge must not overwrite existing full Council COUNCIL_FEEDBACK.md
+            ws, ops = root / "ws", root / "ops"
+            ws.mkdir()
+            (ws / "README.md").write_text("# App\n", encoding="utf-8")
+            (ws / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+            (ops / "COUNCIL_FEEDBACK.md").parent.mkdir(parents=True, exist_ok=True)
+            (ops / "COUNCIL_FEEDBACK.md").write_text("KEEP_FULL_COUNCIL_FEEDBACK\n", encoding="utf-8")
+
+            def fake_fast_judge(spec, prompt, cwd, **kwargs):
+                return ExecResult(
+                    ok=True, rc=0,
+                    stdout=json.dumps({"pass": False, "score": 70, "blockers": ["Fast only"], "strengths": [], "summary": "Fast"}),
+                    stderr="", elapsed_sec=0.2, rate_limited=False, cmd=[],
+                )
+
+            run_hybrid_judge(
+                ws, ops, [AgentSpec("Judge-1", "codex", str(root / "jp"))],
+                verify_cmd=[sys.executable, "-c", "print('ok')"],
+                mode="fast",
+                executor=fake_fast_judge,
+                backend="local",
+                judge_backend="host",
+            )
+            self.assertEqual((ops / "COUNCIL_FEEDBACK.md").read_text(encoding="utf-8"), "KEEP_FULL_COUNCIL_FEEDBACK\n")
 
 
 if __name__ == "__main__":

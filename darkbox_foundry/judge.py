@@ -1532,11 +1532,12 @@ def run_hybrid_judge(
     }
 
     persist(out)
-    feedback_md = format_council_feedback_markdown(out, previous_verdict=prev_council)
     fb_dest = ops_room_dir / "COUNCIL_FEEDBACK.md"
-    fb_tmp = fb_dest.with_suffix(".tmp")
-    fb_tmp.write_text(feedback_md, encoding="utf-8")
-    fb_tmp.replace(fb_dest)
+    if mode == "council" or not fb_dest.is_file():
+        feedback_md = format_council_feedback_markdown(out, previous_verdict=prev_council)
+        fb_tmp = fb_dest.with_suffix(".tmp")
+        fb_tmp.write_text(feedback_md, encoding="utf-8")
+        fb_tmp.replace(fb_dest)
     with rboard.open("a", encoding="utf-8") as fh:
         fh.write(
             f"\n## [HYBRID JUDGE — {out['ts']} — mode={mode}]\n"

@@ -27,7 +27,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec
-from .quota import has_codex_relay_config, profile_quota_status
+from .quota import has_codex_relay_config, profile_quota_status, unify_shared_email_slot_quotas
 from .doctor import (
     VENDOR_CATALOG,
     _find_first_auth,
@@ -38,7 +38,9 @@ from .doctor import (
 
 SUPPORTED_ADAPTERS: Tuple[str, ...] = ("codex", "agy", "claude", "grok", "opencode")
 COPILOT_ADAPTERS = frozenset({"codex", "agy", "claude", "grok"})
+DEVICE_LOGIN_ADAPTERS = frozenset({"codex", "grok"})
 CODEX_DEVICE_URL = "https://auth.openai.com/codex/device"
+GROK_DEVICE_URL = "https://accounts.x.ai/oauth2/device"
 
 VENDOR_META: Dict[str, Dict[str, Any]] = {
     str(v["adapter"]): dict(v) for v in VENDOR_CATALOG
@@ -54,7 +56,7 @@ VENDOR_LOGIN_CMDS: Dict[str, str] = {
     "codex": "codex login --device-auth",
     "agy": "agy login",
     "claude": "claude login",
-    "grok": "grok login",
+    "grok": "grok login --device-auth",
     "opencode": "opencode auth login",
 }
 
@@ -278,13 +280,20 @@ def resolve_isolated_slot_dir(
     return cand
 
 
+def _check_adapter_auth(adapter: str, slot_dir: pathlib.Path) -> bool:
+    ad = str(adapter or "codex").strip().lower()
+    meta = VENDOR_META.get(ad)
+    if not meta:
+        return False
+    return _find_first_auth(slot_dir, meta["profile_auth_paths"]) is not None
+
+
 def _check_codex_auth(slot_dir: pathlib.Path) -> bool:
-    codex_paths = VENDOR_META["codex"]["profile_auth_paths"]
-    return _find_first_auth(slot_dir, codex_paths) is not None
+    return _check_adapter_auth("codex", slot_dir)
 
 
 class DeviceLoginManager:
-    """Manage background `codex login --device-auth` sessions safely per slot."""
+    """Manage background `codex` / `grok` `login --device-auth` sessions safely per slot."""
 
     def __init__(
         self,
@@ -305,18 +314,20 @@ class DeviceLoginManager:
 
     def _public_view(self, session: Dict[str, Any]) -> Dict[str, Any]:
         slot_path = session.get("_slot_path")
+        ad = str(session.get("adapter") or "codex").strip().lower()
+        label = "Grok" if ad == "grok" else "Codex"
         if (
             not session.get("demo")
             and session.get("status") in ("starting", "awaiting_auth")
             and isinstance(slot_path, pathlib.Path)
-            and _check_codex_auth(slot_path)
+            and _check_adapter_auth(ad, slot_path)
         ):
             session["status"] = "logged_in"
             session["logged_in"] = True
-            session["message"] = "Codex authenticated in isolated profile slot."
+            session["message"] = f"{label} authenticated in isolated profile slot."
         return {
             "session_id": session["session_id"],
-            "adapter": session["adapter"],
+            "adapter": ad,
             "slot_dir": session["slot_dir"],
             "status": session["status"],
             "verification_url": session["verification_url"],
@@ -327,19 +338,27 @@ class DeviceLoginManager:
             "elapsed_sec": round(max(0.0, time.monotonic() - session["_started"]), 1),
         }
 
-    def start_demo_codex_login(self, slot_dir: Optional[str] = None) -> Dict[str, Any]:
-        display_slot = _validate_slot_string(slot_dir) if slot_dir else "~/.darkbox-profiles/codex-main"
+    def start_demo_device_login(self, adapter: str = "codex", slot_dir: Optional[str] = None) -> Dict[str, Any]:
+        ad = str(adapter or "codex").strip().lower()
+        if ad not in DEVICE_LOGIN_ADAPTERS:
+            raise ValueError(f"Browser Device Login is supported for Codex and Grok, not {adapter!r}.")
+        display_slot = _validate_slot_string(slot_dir) if slot_dir else f"~/.darkbox-profiles/{ad}-main"
         sid = "demo-" + uuid.uuid4().hex[:10]
+        is_grok = ad == "grok"
         rec = {
             "session_id": sid,
-            "adapter": "codex",
+            "adapter": ad,
             "slot_dir": display_slot,
             "status": "awaiting_auth",
-            "verification_url": CODEX_DEVICE_URL,
-            "user_code": "DEMO-9K4X",
+            "verification_url": GROK_DEVICE_URL if is_grok else CODEX_DEVICE_URL,
+            "user_code": "GROK-7X2P" if is_grok else "DEMO-9K4X",
             "logged_in": False,
             "demo": True,
-            "message": "Demo preview: real mode spawns `codex login --device-auth` with isolated CODEX_HOME.",
+            "message": (
+                "Demo preview: real mode spawns `grok login --device-auth` with isolated HOME."
+                if is_grok
+                else "Demo preview: real mode spawns `codex login --device-auth` with isolated CODEX_HOME."
+            ),
             "_started": time.monotonic(),
             "_polls": 0,
         }
@@ -347,23 +366,33 @@ class DeviceLoginManager:
             self._sessions[sid] = rec
             return self._public_view(rec)
 
-    def start_codex_login(
+    def start_demo_codex_login(self, slot_dir: Optional[str] = None) -> Dict[str, Any]:
+        return self.start_demo_device_login("codex", slot_dir)
+
+    def start_device_login(
         self,
+        adapter: str = "codex",
         slot_dir: Optional[str] = None,
         *,
         initial_wait_sec: float = 2.5,
     ) -> Dict[str, Any]:
+        ad = str(adapter or "codex").strip().lower()
+        if ad not in DEVICE_LOGIN_ADAPTERS:
+            raise ValueError(f"Browser Device Login is supported for Codex and Grok, not {adapter!r}.")
         target = resolve_isolated_slot_dir(
             slot_dir,
-            adapter="codex",
+            adapter=ad,
             profiles_root=self.profiles_root,
             home_dir=self.home_dir,
         )
-        binary = self.which_fn("codex")
+        binary = self.which_fn(ad)
         if not binary:
-            raise FileNotFoundError("`codex` CLI not found in PATH. Install with: npm install -g @openai/codex")
+            hint = str(VENDOR_META.get(ad, {}).get("install_hint") or f"install {ad}")
+            raise FileNotFoundError(f"`{ad}` CLI not found in PATH. Install with: {hint}")
         target.mkdir(parents=True, exist_ok=True)
         display_slot = _display_path(target, self.home_dir)
+        label = "Grok" if ad == "grok" else "Codex"
+        default_url = GROK_DEVICE_URL if ad == "grok" else CODEX_DEVICE_URL
 
         # Terminate any prior pending login targeting the same slot to prevent lock contention.
         with self._lock:
@@ -377,7 +406,8 @@ class DeviceLoginManager:
                             pass
 
         env = dict(os.environ)
-        env["CODEX_HOME"] = str(target)
+        if ad == "codex":
+            env["CODEX_HOME"] = str(target)
         env["HOME"] = str(target)
         if os.name == "nt":
             env["USERPROFILE"] = str(target)
@@ -404,14 +434,14 @@ class DeviceLoginManager:
         ready = threading.Event()
         rec: Dict[str, Any] = {
             "session_id": sid,
-            "adapter": "codex",
+            "adapter": ad,
             "slot_dir": display_slot,
             "status": "starting",
-            "verification_url": CODEX_DEVICE_URL,
+            "verification_url": default_url,
             "user_code": "",
             "logged_in": False,
             "demo": False,
-            "message": "Starting `codex login --device-auth`…",
+            "message": f"Starting `{ad} login --device-auth`…",
             "_started": time.monotonic(),
             "_slot_path": target,
             "_proc": proc,
@@ -430,7 +460,7 @@ class DeviceLoginManager:
                         joined = "".join(chunks[-40:])
                         url, code = parse_device_auth_output(joined)
                         with self._lock:
-                            if url:
+                            if url and not (ad == "grok" and url == CODEX_DEVICE_URL):
                                 rec["verification_url"] = url
                             if code:
                                 rec["user_code"] = code
@@ -438,17 +468,17 @@ class DeviceLoginManager:
                                     rec["status"] = "awaiting_auth"
                                     rec["message"] = "Open the verification link and enter the one-time code."
                                 ready.set()
-                            if _check_codex_auth(target):
+                            if _check_adapter_auth(ad, target):
                                 rec["status"] = "logged_in"
                                 rec["logged_in"] = True
-                                rec["message"] = "Codex authenticated in isolated profile slot."
+                                rec["message"] = f"{label} authenticated in isolated profile slot."
                                 ready.set()
                 rc = proc.wait(timeout=max(5, self.timeout_sec))
                 with self._lock:
-                    if rc == 0 or _check_codex_auth(target):
+                    if rc == 0 or _check_adapter_auth(ad, target):
                         rec["status"] = "logged_in"
                         rec["logged_in"] = True
-                        rec["message"] = "Codex authenticated in isolated profile slot."
+                        rec["message"] = f"{label} authenticated in isolated profile slot."
                     elif rec["status"] != "logged_in":
                         rec["status"] = "failed"
                         rec["message"] = f"Device login exited with status {rc}."
@@ -493,6 +523,14 @@ class DeviceLoginManager:
         with self._lock:
             return self._public_view(rec)
 
+    def start_codex_login(
+        self,
+        slot_dir: Optional[str] = None,
+        *,
+        initial_wait_sec: float = 2.5,
+    ) -> Dict[str, Any]:
+        return self.start_device_login("codex", slot_dir, initial_wait_sec=initial_wait_sec)
+
     def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             rec = self._sessions.get(session_id)
@@ -503,7 +541,8 @@ class DeviceLoginManager:
                 if rec["_polls"] >= 2 and not rec["logged_in"]:
                     rec["status"] = "logged_in"
                     rec["logged_in"] = True
-                    rec["message"] = "Demo preview: simulated Codex device authentication complete."
+                    lbl = "Grok" if rec.get("adapter") == "grok" else "Codex"
+                    rec["message"] = f"Demo preview: simulated {lbl} device authentication complete."
             return self._public_view(rec)
 
     def list_sessions(self) -> List[Dict[str, Any]]:
@@ -824,6 +863,7 @@ def collect_accounts_state(
                 slot_details.append({"path": s, "authenticated": auth_ok, "source": src,
                                      "email": profile_email(ad, resolved, home_dir=eff_home) if auth_ok else "",
                                      "quota": q_st, "error": slot_err})
+            unify_shared_email_slot_quotas(slot_details)
             authed_isolated = sum(1 for item in slot_details if item["authenticated"] and item["source"] == "profile")
             if authed_isolated > isolated_count:
                 isolated_count = authed_isolated
@@ -876,7 +916,7 @@ def collect_accounts_state(
             "focus": focus,
             "login_cmd": VENDOR_LOGIN_CMDS[ad],
             "install_hint": str(meta["install_hint"]),
-            "supports_device_login": ad == "codex",
+            "supports_device_login": ad in DEVICE_LOGIN_ADAPTERS,
             "supports_judge": supports_judge,
             "judge_warning": judge_warning,
             "supports_copilot": ad in COPILOT_ADAPTERS,

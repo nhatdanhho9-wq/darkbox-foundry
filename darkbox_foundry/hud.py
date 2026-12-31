@@ -940,6 +940,8 @@ function verdictLineVi(line){
     .replace(/^Council: (\d+\/\d+) valid votes, (\d+) approved, (\d+) required$/,
       'Hội đồng: $1 phiếu hợp lệ, $2 đồng ý, cần ít nhất $3')
     .replace(/^Council skipped \((layer1_failed|no_judges_configured)\)$/,(_,reason)=>'Bỏ qua hội đồng · '+tr(reason))
+    .replace(/^Votes: /,'Phiếu chấm: ')
+    .replace(/^Blockers \((\d+)\):$/,'Vướng mắc ($1):')
     .replace(/^Warnings: /,'Cảnh báo: ').replace(/^Blockers: /,'Vướng mắc: ');
 }
 function board(md){
@@ -1674,17 +1676,18 @@ function renderDeviceBox(sess){
   box.hidden=false;
   const done=!!sess.logged_in||sess.status==='logged_in';
   const failed=sess.status==='failed';
+  const adLabel=(sess.adapter==='grok'?'Grok':'Codex');
   const badge=done?'<span class="acc-badge ok">Logged in</span>':failed?'<span class="acc-badge off">Failed</span>':'<span class="acc-badge off">Waiting for browser login…</span>';
-  const url=sess.verification_url||'https://auth.openai.com/codex/device';
+  const url=sess.verification_url||(sess.adapter==='grok'?'https://accounts.x.ai/oauth2/device':'https://auth.openai.com/codex/device');
   const code=sess.user_code||'';
   box.innerHTML=`
-    <div class="spread"><b>Codex Device Login (${esc(sess.slot_dir)})</b>${badge}</div>
+    <div class="spread"><b>${esc(adLabel)} Device Login (${esc(sess.slot_dir)})</b>${badge}</div>
     <p class="sub">${esc(sess.message||'')}</p>
     ${done?'':`<div>1. Open <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)} ↗</a></div>`}
     ${code&&!done?`<div class="device-code"><span>2. Enter one-time code:</span><strong>${esc(code)}</strong><button type="button" class="acc-mini" id="copyDeviceCodeBtn">Copy Code</button></div>`:''}
   `;
   const copyBtn=$('copyDeviceCodeBtn');
-  if(copyBtn) copyBtn.onclick=()=>copyText(code,'Copied Codex device code');
+  if(copyBtn) copyBtn.onclick=()=>copyText(code,`Copied ${adLabel} device code`);
 }
 const MIN_SLOTS_WARN='Select at least two Primary Builder accounts. Backup accounts only step in on errors or quota limits.';
 function ensureAssignments(v){
@@ -1846,10 +1849,20 @@ function renderAccountsModal(){
       const rm=v.profile_dirs.length>1?`<button type="button" class="slot-rm" title="Remove account slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
       const identity=p+(authed&&detail.email?' · '+detail.email:'');
       const pill=`<span class="${pillCls}"><span class="${markCls}">${mark}</span><span class="identity" title="${esc(identity)}">${esc(p)}${authed&&detail.email?' <span class="slot-email">· '+esc(detail.email)+'</span>':''}</span>${qBadge}</span>`;
+      const adTitle=v.adapter==='grok'?'Grok':'Codex';
       const rowLogin=v.supports_device_login
-        ?`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-device-slot="${idx}:${si}" aria-label="Device Login for ${esc(p)}" title="Run Codex Device Login for ${esc(p)}">${authed?'Re-login':'Device Login'}</button>`
+        ?`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-device-slot="${idx}:${si}" aria-label="Device Login for ${esc(p)}" title="Run ${esc(adTitle)} Device Login for ${esc(p)}">${authed?'Re-login':'Device Login'}</button>`
         :`<button type="button" class="acc-mini slot-login" data-copy-slot-cmd="${idx}:${si}" aria-label="Copy login command for ${esc(p)}" title="${esc(slotLoginCommand(v,p))}">Copy login</button>`;
-      const roleSelect=`<select class="slot-role-select" data-slot-assign="${idx}:${si}" data-kind="${esc(curRole)}" aria-label="Role for ${esc(p)}">
+      let pairTip='';
+      if(curRole.endsWith('_backup')){
+        const primaries=curRole==='builder_backup'?bp:curRole==='judge_backup'?jp:ap;
+        const previous=v.backup_for?.[p]||[];
+        const retained=primaries.filter(path=>previous.includes(path));
+        const targets=retained.length?retained:primaries;
+        const names=targets.map(path=>primaries.some(other=>other!==path&&slotName(other)===slotName(path))?path:slotName(path));
+        if(names.length)pairTip=`Backup for ${names.join(', ')}`;
+      }
+      const roleSelect=`<select class="slot-role-select" data-slot-assign="${idx}:${si}" data-kind="${esc(curRole)}" aria-label="Role for ${esc(p)}"${pairTip?` title="${esc(pairTip)}"`:''}>
         <option value="" ${curRole===''?'selected':''}>Off (Unused)</option>
         <option value="builder_primary" ${curRole==='builder_primary'?'selected':''}>Builder · Primary</option>
         <option value="builder_backup" ${curRole==='builder_backup'?'selected':''}>Builder · Backup</option>
@@ -1858,17 +1871,8 @@ function renderAccountsModal(){
         <option value="advisor" ${curRole==='advisor'?'selected':''} ${v.supports_copilot?'':'disabled'}>Command Advisor</option>
         ${curRole==='advisor_backup'?'<option value="advisor_backup" selected>Advisor · Backup</option>':''}
       </select>`;
-      let pair='';
-      if(curRole.endsWith('_backup')){
-        const primaries=curRole==='builder_backup'?bp:curRole==='judge_backup'?jp:ap;
-        const previous=v.backup_for?.[p]||[];
-        const retained=primaries.filter(path=>previous.includes(path));
-        const targets=retained.length?retained:primaries;
-        const names=targets.map(path=>primaries.some(other=>other!==path&&slotName(other)===slotName(path))?path:slotName(path));
-        if(names.length)pair=`<span class="slot-pair">Backup for <code>${esc(names.join(', '))}</code></span>`;
-      }
       const command=v.supports_device_login?'':`<span class="acc-cmd"><code>${esc(slotLoginCommand(v,p))}</code></span>`;
-      return `<div class="slot-row">${pill}${pair}<span class="slot-actions">${rowLogin}${roleSelect}${rm}</span></div>${command}`;
+      return `<div class="slot-row">${pill}<span class="slot-actions">${rowLogin}${roleSelect}${rm}</span></div>${command}`;
     }).join('');
     return `<div class="acc-card" data-vendor="${esc(v.adapter)}">
       <div class="acc-top" data-position="CLI ${idx+1} of ${d.vendors.length}${idx+1<d.vendors.length?' ↓':''}">
@@ -2013,10 +2017,12 @@ async function importHomeLogin(adapter=''){
 }
 async function startCodexDeviceLogin(vendor,targetSlot=''){
   stopDevicePoll();
+  const ad=vendor.adapter||'codex';
+  const adLabel=ad==='grok'?'Grok':'Codex';
   const unauth=(vendor.profile_dirs||[]).find(p=>!(vendor.slots||[]).find(s=>s.path===p&&s.authenticated));
-  const slot=targetSlot||unauth||(vendor.profile_dirs&&vendor.profile_dirs[0])||'~/.darkbox-profiles/codex-main';
-  showAccBanner('Starting Codex Device Login…');
-  const res=await post('/api/accounts/connect',{action:'device_login',adapter:'codex',slot_dir:slot});
+  const slot=targetSlot||unauth||(vendor.profile_dirs&&vendor.profile_dirs[0])||`~/.darkbox-profiles/${ad}-main`;
+  showAccBanner(`Starting ${adLabel} Device Login…`);
+  const res=await post('/api/accounts/connect',{action:'device_login',adapter:ad,slot_dir:slot});
   if(!res||!res.session)return;
   renderDeviceBox(res.session);
   $('codexDeviceBox').scrollIntoView({behavior:'smooth',block:'nearest'});
@@ -2032,7 +2038,7 @@ async function startCodexDeviceLogin(vendor,targetSlot=''){
         if(data.ok){mergeAccountStatusPreservingDraft(data);renderAccountsModal();}
         if(data.session&&(data.session.logged_in||data.session.status==='failed')){
           stopDevicePoll();
-          showAccBanner(data.session.message||'Codex login updated.',data.session.logged_in?'good':'warn');
+          showAccBanner(data.session.message||`${adLabel} login updated.`,data.session.logged_in?'good':'warn');
         }
       }catch(_e){}
     },2000);
@@ -2242,7 +2248,7 @@ const vi={
  'HUD is up. Demo preview does not use host CLI logins.':'Bảng điều khiển đang hoạt động. Bản mô phỏng không dùng tài khoản CLI trên máy chủ.',
  'The foundry loop is idle. This is not an account login.':'Hệ thống đang nghỉ. Trạng thái này không cho biết bạn đã đăng nhập hay chưa.',
  '⚠ OpenCode lacks a native read-only CLI flag and is disabled for Host Zone 2 Judges (switch judge_backend to docker or pick another vendor).':'⚠ OpenCode không hỗ trợ chế độ chỉ đọc nên không thể làm giám khảo vùng 2 trên máy chạy Foundry. Hãy đặt judge_backend thành docker hoặc chọn nhà cung cấp khác.',
- 'Copied login command':'Đã sao chép lệnh đăng nhập','Copied Codex device code':'Đã sao chép mã thiết bị Codex',
+ 'Copied login command':'Đã sao chép lệnh đăng nhập','Copied Codex device code':'Đã sao chép mã thiết bị Codex','Copied Grok device code':'Đã sao chép mã thiết bị Grok',
  'Demo preview: simulated $HOME OAuth import (host files untouched).':'Mô phỏng nhập phiên OAuth từ $HOME. Không thay đổi tệp trên máy chủ.',
  'Role changes queued until the current run finishes.':'Đã xếp hàng đổi vai trò. Sẽ áp dụng khi lượt này kết thúc.',
  'Saving again replaces the queued changes.':'Lưu lại sẽ thay thế thay đổi đang chờ.',
@@ -2250,8 +2256,8 @@ const vi={
  'Demo preview: roles applied in memory (host files untouched).':'Đã áp dụng vai trò trong bộ nhớ mô phỏng. Không thay đổi tệp trên máy chủ.',
  'Demo preview: real mode spawns `codex login --device-auth` with isolated CODEX_HOME.':'Đang mô phỏng. Khi chạy thật, hệ thống dùng `codex login --device-auth` với CODEX_HOME riêng.',
  'Demo preview: simulated Codex device authentication complete.':'Đã mô phỏng xong việc xác thực thiết bị Codex.',
- 'Starting `codex login --device-auth`…':'Đang chạy `codex login --device-auth`…',
- 'Codex authenticated in isolated profile slot.':'Đã xác thực Codex trong hồ sơ riêng.',
+ 'Starting `codex login --device-auth`…':'Đang chạy `codex login --device-auth`…','Starting `grok login --device-auth`…':'Đang chạy `grok login --device-auth`…',
+ 'Codex authenticated in isolated profile slot.':'Đã xác thực Codex trong hồ sơ riêng.','Grok authenticated in isolated profile slot.':'Đã xác thực Grok trong hồ sơ riêng.',
  'Open the verification link and enter the one-time code.':'Mở liên kết xác thực và nhập mã dùng một lần.',
  'Device login timed out before authorization completed.':'Đã hết thời gian đăng nhập thiết bị trước khi cấp quyền xong.',
  'No new $HOME OAuth sessions were copied (already imported or not logged in on $HOME).':'Không có phiên OAuth mới để sao chép. Phiên đã được nhập hoặc bạn chưa đăng nhập trong $HOME.',
@@ -2278,7 +2284,7 @@ const vi={
  'Assign another profile or turn off its role before removing this slot.':'Chọn hồ sơ khác hoặc bỏ chọn vai trò trước khi xóa hồ sơ này.',
  'Shared profiles were separated in this draft. Import your home login for the main profile and sign in separately for each new slot.':'Các hồ sơ dùng chung đã được tách trong bản nháp. Nhập phiên đăng nhập chính rồi đăng nhập riêng từng hồ sơ mới.',
  '1. Open':'1. Mở','2. Enter one-time code:':'2. Nhập mã dùng một lần:','Importing $HOME OAuth session(s)…':'Đang nhập phiên OAuth từ $HOME…',
- 'Starting Codex Device Login…':'Đang đăng nhập Codex bằng thiết bị…','Complete sign-in in your browser using the verification link and one-time code below.':'Hoàn tất đăng nhập trong trình duyệt bằng liên kết và mã dùng một lần bên dưới.',
+ 'Starting Codex Device Login…':'Đang đăng nhập Codex bằng thiết bị…','Starting Grok Device Login…':'Đang đăng nhập Grok bằng thiết bị…','Grok login updated.':'Đã cập nhật đăng nhập Grok.','Complete sign-in in your browser using the verification link and one-time code below.':'Hoàn tất đăng nhập trong trình duyệt bằng liên kết và mã dùng một lần bên dưới.',
  'Applies the roster in memory. No config file is attached.':'Áp dụng danh sách trong bộ nhớ. Chưa liên kết tệp cấu hình.',
  'Changes last until shutdown. To save roles, start with foundry -c foundry.toml serve and assign them there.':'Thay đổi chỉ có hiệu lực đến khi tắt. Để lưu, chạy foundry -c foundry.toml serve rồi gán vai trò trong phiên đó.',
  'CLI not on PATH':'Không tìm thấy CLI trên PATH','Profile ready':'Hồ sơ sẵn sàng','Demo round started. No AI connected.':'Đã bắt đầu vòng mô phỏng. Chưa kết nối AI.',
@@ -2381,7 +2387,8 @@ function tr(s){
     .replace(/^Each profile can serve one role: moved (.+) to (.+)\.$/,'Mỗi hồ sơ một vai trò: đã chuyển $1 sang $2.')
     .replace(/^Moved (.+) to (.+) so (.+) is now unassigned\.$/,'Đã chuyển $1 sang $2; $3 hiện không gán vai trò.')
     .replace(/^Turned off (.+) because its last profile was unassigned\.$/,'Đã tắt vai trò $1 do bỏ gán hồ sơ cuối cùng.')
-    .replace(/^Run Codex Device Login for /,'Đăng nhập thiết bị Codex cho ')
+    .replace(/^Run (Codex|Grok) Device Login for /,'Đăng nhập thiết bị $1 cho ')
+    .replace(/^Backup for /,'Dự bị cho ')
     .replace(/^Device Login for /,'Đăng nhập thiết bị cho ')
     .replace(/^Copy login command for /,'Sao chép lệnh đăng nhập cho ')
     .replace(/^Copied login command for /,'Đã sao chép lệnh đăng nhập cho ')
@@ -2391,7 +2398,7 @@ function tr(s){
     .replace(/^Saved roles to (.+) and reloaded live roster\.$/,'Đã lưu vai trò vào $1 và cập nhật danh sách.')
     .replace(/^Imported OAuth session\(s\) for (.+) into isolated profiles\.$/,'Đã nhập phiên OAuth của $1 vào hồ sơ riêng.')
     .replace(/^Writes (.+) and reloads the roster\.$/,'Ghi $1 và tải lại danh sách.')
-    .replace(/^Codex Device Login/,'Đăng nhập thiết bị Codex')
+    .replace(/^(Codex|Grok) Device Login/,'Đăng nhập thiết bị $1')
     .replace(/^Select at least one Primary (Builder|Judge) account for (\w+) before assigning a Backup\.$/,(_,r,a)=>`Chọn ít nhất 1 tài khoản ${r==='Builder'?'Xây dựng':'Giám khảo'} · Chính cho ${a} trước khi gắn Dự bị.`)
     .replace(/^Select at least one Primary (Builder|Judge) account for (\w+) before adding a Backup\.$/,(_,r,a)=>`Chọn ít nhất 1 tài khoản ${r==='Builder'?'Xây dựng':'Giám khảo'} · Chính cho ${a} trước khi gắn Dự bị.`)
     .replace(/^Role for /,'Vai trò cho ')
