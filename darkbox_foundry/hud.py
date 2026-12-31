@@ -445,6 +445,14 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #agents .advisor-card .role-tag{display:none}
 .role-tag{font:700 9.5px/1 var(--mono);letter-spacing:.4px;text-transform:uppercase;padding:2.5px 5px;border-radius:4px;border:1px solid var(--role-pill-bd);background:var(--role-pill-bg);color:var(--role-pill-fg);flex:none}
 #agents .role-card small{display:block;color:#bfc6d4;min-width:0;max-width:100%;overflow:hidden}
+#agents .vendor-row{display:flex;align-items:center;gap:5px;margin:4px 0 3px;min-width:0}
+#agents .vendor-pill{font:700 9.5px/1 var(--mono);letter-spacing:.35px;text-transform:uppercase;padding:2.5px 5px;border-radius:4px;border:1px solid #3f4656;background:#1a1e28;color:#dbe4f3;flex:none}
+#agents .vendor-pill.v-agy{border-color:#0284c7;background:#0d2538;color:#7dd3fc}
+#agents .vendor-pill.v-codex{border-color:#059669;background:#0c2c22;color:#6ee7b7}
+#agents .vendor-pill.v-grok{border-color:#7c3aed;background:#22193d;color:#ddd6fe}
+#agents .vendor-pill.v-claude{border-color:#ea580c;background:#341d0c;color:#fdba74}
+#agents .vendor-pill.v-opencode{border-color:#0891b2;background:#0e2b33;color:#67e8f9}
+#agents .model-chip{font:600 10.5px/1.25 var(--mono);color:#9fb0c9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 #agents .identity,.slot-pill .identity{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%}
 #agents .identity{display:block;font:11.5px/1.45 Arial,sans-serif;white-space:normal;overflow-wrap:anywhere;color:#bfc6d4}
 #agents .identity .slot-sep{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -546,7 +554,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
   <svg id="forge" viewBox="0 0 560 110" aria-hidden="true" fill="none" stroke="#ff903c"></svg>
   <div class="flex">
    <label id="savedLabel">Saved Projects <select id="runSelect" aria-label="Saved Projects"></select></label>
-   <button id="switchBtn">Switch Project</button><button id="newBtn">+ New Project</button>
+   <button id="newBtn">+ New Project</button>
   </div>
  </div>
  <nav id="quick" aria-label="Project overview">
@@ -637,6 +645,8 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 <dialog id="projectModal"><form id="projectForm">
  <h2>New project</h2><p class="sub">Your current workspace will be archived. Switch back at any time.</p>
  <label for="title">Project name</label><input id="title" required maxlength="96" autofocus>
+ <label for="projectSource">Import existing folder or GitHub URL (optional)</label><input id="projectSource" maxlength="512" placeholder="/path/to/repo or https://github.com/org/repo.git">
+ <p class="sub">Skips .env secrets, symlinks, node_modules, .venv and target/ automatically. Preserves existing PROJECT_BRAIN.md and Git history.</p>
  <label for="goal">Initial goal (optional, starts a run)</label><textarea id="goal" rows="4"></textarea>
  <p class="bad" id="projectError" role="alert"></p>
  <div class="flex"><button type="button" id="cancelBtn">Cancel</button><button class="primary">Create project</button></div>
@@ -876,12 +886,17 @@ function renderRoles(d,status){
       `<time>${Number(q.elapsed_sec||r.elapsed_sec||0).toFixed(1)}s</time>`;
     const label=advisor?'Command Advisor':a.id;
     const roleTag=role==='builders'?'Builder':advisor?'Advisor':'Judge';
+    const ad=String(a.adapter||'').toLowerCase();
+    const vendorNames={agy:'AGY',codex:'CODEX',grok:'GROK',claude:'CLAUDE',opencode:'OPENCODE',custom:'CLI'};
+    const vendorLabel=vendorNames[ad]||(ad?ad.toUpperCase():'');
+    const vendorRow=vendorLabel?`<div class="vendor-row"><span class="vendor-pill v-${esc(ad)}">${esc(vendorLabel)}</span>${a.model?`<span class="model-chip" title="${esc(a.model)}">${esc(a.model)}</span>`:''}</div>`:'';
     const slot=a.active_slot?`Slot ${a.active_slot}/${a.slot_count}`:(a.adapter?'Cooling down':'Unbound');
     const detail=slot+(a.account_email?' · '+a.account_email:'');
-    const extra=[advisor?a.adapter:'',a.failovers?a.failovers+' failovers':'',r.vision?'Vision':''].filter(Boolean).join(' · ');
+    const extra=[a.failovers?a.failovers+' failovers':'',r.vision?'Vision':''].filter(Boolean).join(' · ');
     const identityHtml=`${esc(slot)}${a.account_email?` <span class="slot-sep">·</span> <span class="slot-email">${esc(a.account_email)}</span>`:''}`;
     return `<div class="role-card ${role==='builders'?'builder':advisor?'advisor':'judge'}-card ${state}" data-role-type="${role}">
       <div class="role-top"><b title="${esc(a.model||a.adapter||'')}">${esc(label)}</b><span class="role-tag">${roleTag}</span></div>
+      ${vendorRow}
       <small><span class="identity" title="${esc(detail)}">${identityHtml}</span>${esc(extra)}</small>
       <span class="role-state"><i></i><span class="state-pill">${cooling?'COOLDOWN':started?'WORKING':'IDLE'}</span>${timer}</span>
       <span class="gauges">${gauge('5h',q.five_hour_remaining_pct,q.five_hour_resets_at)}${gauge('7d',q.weekly_remaining_pct,q.weekly_resets_at)}</span></div>`;
@@ -966,14 +981,15 @@ function render(d){
   const runs=d.runs.archived_runs, select=$('runSelect');
   const archives=document.documentElement.lang+JSON.stringify(runs.map(r=>r.name));
   if(select.dataset.archives!==archives){
-    const previous=select.value;
     select.dataset.archives=archives;
-    select.replaceChildren(...runs.slice().reverse().map(r=>new Option(r.name.replace(/^\d{8}_\d{6}_/,'').replaceAll('_',' ')+' ('+tr('archived')+')',r.name)));
-    if(!runs.length) select.add(new Option('Select saved project...',''));
-    if(runs.some(r=>r.name===previous))select.value=previous;
+    const opts=[new Option(tr(runs.length?'Select saved project...':'No archived projects'),'')];
+    for(const r of runs.slice().reverse()){
+      opts.push(new Option(r.name.replace(/^\d{8}_\d{6}_/,'').replaceAll('_',' ')+' ('+tr('archived')+')',r.name));
+    }
+    select.replaceChildren(...opts);
+    select.value='';
     select.disabled=!runs.length;
   }
-  $('switchBtn').disabled=!runs.length;
   $('switchRunning').hidden=!d.running;
   $('newBtn').disabled=d.running;
   $('judgeBtn').disabled=!!d.running;
@@ -1048,7 +1064,7 @@ async function post(path,data={}){
   try{
     const url=path.startsWith('/')?path:'/api/'+path;
     const headers={'Content-Type':'application/json'};
-    if(url.startsWith('/api/tools/')&&$('operatorToken').value)headers.Authorization='Bearer '+$('operatorToken').value;
+    if((url.startsWith('/api/tools/')||url==='/api/new-project')&&$('operatorToken').value)headers.Authorization='Bearer '+$('operatorToken').value;
     const r=await fetch(url,{method:'POST',headers,body:JSON.stringify(data)});
     const result=await r.json();
     if(!result.ok)throw Error(result.error||r.statusText);
@@ -1111,20 +1127,25 @@ $('cancelBtn').onclick=()=>$('projectModal').close();
 $('closeBtn').onclick=()=>$('fileModal').close();
 $('projectForm').onsubmit=async e=>{
   e.preventDefault();
-  const title=$('title').value.trim(), goal=$('goal').value.trim();
+  const title=$('title').value.trim(), goal=$('goal').value.trim(), source=$('projectSource').value.trim();
   if(!title){
     $('projectError').textContent='Enter a project name.';
     $('title').focus();
     return;
   }
-  if(await post('new-project',{title,goal,auto_run:!!goal,extra_rounds:3})){
+  const payload={title,goal,auto_run:!!goal,extra_rounds:3};
+  if(source)payload.source=source;
+  const res=await post('new-project',payload);
+  if(res){
     $('projectModal').close();
     $('projectForm').reset();
     $('humanInput').value='';
+    if(res.imported)tell('Project imported.');
   }
 };
-$('switchBtn').onclick=()=>{
+function openSwitchModal(){
   const select=$('runSelect'),modal=$('switchModal');
+  if(!select.value)return;
   modal.dataset.run=select.value;
   $('switchCurrent').textContent=$('foundryName').textContent;
   $('switchTarget').textContent=select.selectedOptions[0].text;
@@ -1132,8 +1153,10 @@ $('switchBtn').onclick=()=>{
   $('separateLink').hidden=true;
   $('cancelSwitch').textContent='Cancel';
   modal.showModal();
-};
+}
+$('runSelect').onchange=()=>openSwitchModal();
 $('cancelSwitch').onclick=()=>$('switchModal').close();
+$('switchModal').onclose=()=>{$('runSelect').value='';};
 $('switchModal').oncancel=e=>{if($('cancelSwitch').disabled)e.preventDefault();};
 async function switchProject(mode){
   const modal=$('switchModal'),buttons=modal.querySelectorAll('button');
@@ -1810,7 +1833,7 @@ const vi={
  'Plug in your device or local service, then ask Command Advisor or connect your own AI (Antigravity / Claude Code / Codex / Cursor / Grok / Web MCP) via MCP to wire and verify it in DarkBox.':'Cắm thiết bị hoặc khởi động dịch vụ cục bộ, rồi nhờ Cố Vấn Điều Hành hoặc kết nối AI của bạn (Antigravity / Claude Code / Codex / Cursor / Grok / Web MCP) qua MCP để thiết lập và kiểm tra trong DarkBox.',
  'Declared [[tools]], host PATH toolchains, and $EVO_ARSENAL bin/ are three separate counts. Online means that tool\'s check passed.':'Công cụ đã khai báo, bộ công cụ trên PATH và $EVO_ARSENAL bin/ được đếm riêng. Trực tuyến nghĩa là kiểm tra thành công.',
  'Team & Arsenal':'Nhóm & Kho công cụ','Remove':'Gỡ','online':'trực tuyến','offline':'ngoại tuyến','No custom tools configured.':'Chưa cấu hình công cụ riêng.',
- 'New project':'Dự án mới','Your current workspace will be archived. Switch back at any time.':'Dự án hiện tại sẽ được lưu. Bạn có thể quay lại bất cứ lúc nào.','Project name':'Tên dự án','Initial goal (optional, starts a run)':'Mục tiêu ban đầu (nếu nhập sẽ bắt đầu chạy)','Cancel':'Hủy','Create project':'Tạo dự án','Close':'Đóng',
+ 'New project':'Dự án mới','Your current workspace will be archived. Switch back at any time.':'Dự án hiện tại sẽ được lưu. Bạn có thể quay lại bất cứ lúc nào.','Project name':'Tên dự án','Import existing folder or GitHub URL (optional)':'Nhập thư mục có sẵn hoặc link GitHub (tùy chọn)','/path/to/repo or https://github.com/org/repo.git':'/duong/dan/du-an hoặc https://github.com/org/repo.git','Skips .env secrets, symlinks, node_modules, .venv and target/ automatically. Preserves existing PROJECT_BRAIN.md and Git history.':'Tự động bỏ qua file bí mật .env, symlink, node_modules, .venv và target/. Giữ nguyên PROJECT_BRAIN.md và lịch sử Git có sẵn.','Project imported.':'Đã nhập dự án có sẵn.','Importing projects is disabled in demo mode.':'Chế độ mô phỏng không hỗ trợ nhập dự án.','Initial goal (optional, starts a run)':'Mục tiêu ban đầu (nếu nhập sẽ bắt đầu chạy)','Cancel':'Hủy','Create project':'Tạo dự án','Close':'Đóng',
  'Only connect trusted clients. They can control projects, start runs and inspect screenshots.':'Chỉ kết nối ứng dụng đáng tin cậy. Ứng dụng có thể điều khiển dự án, chạy tác vụ và xem ảnh chụp.',
  'Local stdio':'stdio cục bộ','Remote HTTP':'HTTP từ xa','Run from the project directory in Antigravity, Claude Code, Cursor, Codex CLI or Grok CLI.':'Chạy từ thư mục dự án trong Antigravity, Claude Code, Cursor, Codex CLI hoặc Grok CLI.',
  'Use a trusted HTTPS endpoint for Web AI. Replace localhost with your reachable server address.':'Dùng HTTPS đáng tin cậy cho AI trên web. Thay localhost bằng địa chỉ máy chủ có thể truy cập.',
@@ -1870,7 +1893,7 @@ function tr(s){
 const originals=new WeakMap();
 function translateNode(node){
   const el=node.nodeType===3?node.parentElement:node;
-  if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub,#mcpCode,#modalTitle,#actionList,.tool b,.tool p,#chainBox,#arsenalDetail,.role-card:not(.advisor-card) .role-top b,#switchCurrent,#switchTarget,#separateBoxes small'))return;
+  if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub,#mcpCode,#modalTitle,#actionList,.tool b,.tool p,#chainBox,#arsenalDetail,.role-card:not(.advisor-card) .role-top b,.vendor-row,#switchCurrent,#switchTarget,#separateBoxes small'))return;
   // Preserve profile paths even if they happen to match a translated word.
   if(node.nodeType===3 && el.closest('.slot-pill'))return;
   const saved=originals.get(node)||{};

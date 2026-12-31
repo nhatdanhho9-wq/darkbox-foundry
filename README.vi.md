@@ -279,8 +279,10 @@ python3 -m darkbox_foundry.cli doctor --write-config foundry.toml
 # 2. Dựng image sandbox Zone 1 (chọn CLI cần cài: codex, claude, opencode, all, none)
 docker build -f Dockerfile.sandbox --build-arg INSTALL_CLIS="codex claude" -t darkbox-foundry-sandbox:latest .
 
-# 3. Khởi tạo không gian làm việc (tự lưu trữ dự án cũ vào darkbox-runs/) & đồng bộ luật/kỹ năng
+# 3. Khởi tạo không gian làm việc (hoặc nhập dự án có sẵn từ thư mục / link GitHub) & đồng bộ luật/kỹ năng
 python3 -m darkbox_foundry.cli -c foundry.toml init --title "Du An Dau Tien"
+python3 -m darkbox_foundry.cli -c foundry.toml init --new-run --title "Du An Co San" --from /duong/dan/du-an
+python3 -m darkbox_foundry.cli -c foundry.toml init --new-run --title "Repo GitHub" --from https://github.com/org/repo.git
 python3 -m darkbox_foundry.cli -c foundry.toml sync-skills
 
 # 4. Chạy vòng lặp Dual-Zone kèm Live Web HUD trên cùng 1 terminal (hoặc `foundry mcp` cho Commander AI)
@@ -290,6 +292,31 @@ python3 -m darkbox_foundry.cli -c foundry.toml run --serve 8787 --verify-cmd "py
 python3 -m darkbox_foundry.cli -c foundry.toml list-runs
 python3 -m darkbox_foundry.cli -c foundry.toml switch-run <archived_run_name>
 ```
+
+### Đưa Dự Án Đã Làm Sẵn Vào DarkBox (Thủ Công, Link GitHub, hoặc Nhờ AI Đẩy Vào)
+
+Bạn có thể đưa bất kỳ dự án đang làm dở nào vào DarkBox bằng **3 cách** (dự án đang chạy trong `/workspace` luôn được cất vào `darkbox-runs/` trước, giữ nguyên `PROJECT_BRAIN.md` và lịch sử Git có sẵn):
+
+1. **Qua Web HUD (`+ Dự án mới`):** Nhập tên dự án và dán **đường dẫn thư mục trên máy** (`/duong/dan/du-an`) hoặc **link GitHub/GitLab `https://`** vào ô nhập dự án có sẵn *(nếu mở HUD từ xa qua LAN/Tailscale, dán Mã Bearer trước)*.
+2. **Qua CLI hoặc copy thủ công vào Kho dự án:** Chạy `foundry -c foundry.toml init --new-run --title "<Tên>" --from <thu-muc-hoac-link-https>`, **hoặc** copy thư mục dự án sạch vào `darkbox-runs/<ten-du-an>/` rồi chọn ở mục **Kho dự án → Đổi dự án** trên HUD.
+3. **Nhờ AI ngoài đẩy vào qua MCP:** Bảo AI điều hành (Antigravity, Claude Code, Codex CLI, Cursor, Grok CLI, hoặc Web MCP) gọi công cụ `darkbox_projects(action="import", title="<Tên>", source="<thu-muc-hoac-link-https>", mission="...")`.
+
+**Bảng kiểm bắt buộc — Đẩy NHỮNG GÌ vào và KHÔNG ĐẨY gì (cho cả người làm thủ công lẫn khi nhờ AI đẩy folder dự án):**
+
+| Mức độ | Cần đưa vào / Tuyệt đối bỏ ra | Vì sao rất quan trọng trong DarkBox |
+|---|---|---|
+| **BẮT BUỘC CÓ** | Toàn bộ mã nguồn, bộ test và file khai báo thư viện (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, lockfile) | Để đội AI Zone 1 cài lại môi trường sạch và chạy lệnh test thật. |
+| **RẤT NÊN CÓ** | **`PROJECT_BRAIN.md`** (hoặc `README.md` tóm tắt kiến trúc): liệt kê tính năng đã xong, URL/API đang chạy, lỗi còn tồn đọng và việc cần làm tiếp | Tránh đội AI sửa hỏng tính năng đang chạy tốt hoặc tốn 1–2 vòng chỉ để đoán cấu trúc dự án. |
+| **RẤT NÊN CÓ** | **`MISSION.md`** (hoặc mục tiêu ban đầu) + lệnh kiểm tra thật `verify_cmd` (VD: `pytest -q`, `npm test`, `cargo test`) + `.env.example` (chỉ có tên biến mẫu, không có giá trị thật) + dữ liệu test mẫu nhỏ | Cho cả Builder Zone 1 và Hội đồng Giám khảo Zone 2 tiêu chí ĐẠT/KHÔNG ĐẠT rõ ràng ngay từ vòng 1. |
+| **TÙY CHỌN** | Thư mục `.git/` và file `AGENTS.md` / `skills/` riêng của dự án | Giữ lịch sử commit và quy ước riêng (`.git/hooks` tự bị loại trừ khi import nội bộ). |
+| **TUYỆT ĐỐI KHÔNG ĐẨY** | File bí mật thật (`.env`, `.env.local`, `*.pem`, `*.key`, `id_ed25519`, token OAuth/API, bản dump DB khách hàng thật) | Cổng vệ sinh Layer 1 sẽ chặn ngay nếu phát hiện rò rỉ bí mật; lệnh `import` tự bỏ qua `.env*`. |
+| **KHÔNG CẦN ĐẨY** | Thư mục cache nặng & symlink (`node_modules/`, `.venv/`, `venv/`, `target/`, `dist/`, `.next/`, `__pycache__/`) | Làm phình kho lưu trữ và dễ gãy symlink khi đồng bộ Docker/KVM SSH; lệnh `import` và đồng bộ SSH tự bỏ qua để Zone 1 tự cài sạch. |
+| **GẮN THAY VÌ COPY** | Dữ liệu thô, video, bộ trọng số AI nặng (>100 MB) | Giữ `/workspace` nhẹ — gắn chỉ đọc qua `[environment].extra_mounts` thay vì copy vào thư mục dự án. |
+
+> **Câu lệnh mẫu nếu bạn nhờ AI (Antigravity / Codex / Claude / Cursor / Gemini Web) đẩy dự án có sẵn vào DarkBox:**
+> *"Hãy rà soát thư mục `<duong-dan-du-an>` trước: đảm bảo không copy file bí mật `.env`/key và bỏ qua cache nặng (`node_modules`, `.venv`, `target`); tạo hoặc cập nhật `PROJECT_BRAIN.md` ghi rõ tính năng đã xong, giới hạn hiện tại và lệnh test thật; sau đó đẩy dự án vào DarkBox bằng `darkbox_projects(action='import', title='...', source='...')` và gọi `darkbox_run_control(action='judge', mode='council')` để chấm hiện trạng gốc trước khi sửa code."*
+
+> **Theo dõi hạn mức (Quota) 5h / 7 ngày:** HUD tự đọc hạn mức còn lại từ log phiên Codex (`sessions/**/*.jsonl`) và file `quota_live.json` trong từng hồ sơ AGY (`agy`) hoặc Grok (`grok`). Trên Linux/macOS, hàm `darkbox_foundry.quota.probe_grok_billing(profile_dir)` lấy trực tiếp phần trăm tuần + giờ reset SuperGrok từ CLI `grok` chính hãng (tốn 0 token LLM) và tự hiện email đăng nhập từ `.grok/auth.json`.
 
 ---
 

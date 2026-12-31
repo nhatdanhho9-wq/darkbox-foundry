@@ -34,6 +34,7 @@ from .separate_box import SeparateBoxManager
 from .ssh_backend import SSHConfig
 from .workspace import (
     ensure_arsenal,
+    import_project,
     init_workspace,
     inject_board_note,
     list_runs,
@@ -1289,14 +1290,37 @@ def create_hud_server(
             if parsed.path == "/api/new-project":
                 title = str(body.get("title") or "").strip()
                 goal = str(body.get("goal") or "").strip()
+                source = str(body.get("source") or "").strip()
                 if not title:
                     self._send(400, b'{"ok":false,"error":"missing_title"}', "application/json")
                     return
-                preview.stop()
-                res = init_workspace(
-                    workspace_dir, runs_archive_dir, arsenal_dir,
-                    new_run=True, archive_label=_infer_current_slug(), run_title=title, agent_count=len(builders_list),
-                )
+                if source:
+                    if backend == "demo":
+                        self._send(400, b'{"ok":false,"error":"Importing projects is disabled in demo mode."}', "application/json")
+                        return
+                    if not self._trusted_operator():
+                        self._send(401, b'{"ok":false,"error":"Local access or a valid Bearer token required."}', "application/json")
+                        return
+                    preview.stop()
+                    try:
+                        res = import_project(
+                            workspace_dir, runs_archive_dir, arsenal_dir, source,
+                            archive_label=_infer_current_slug(), run_title=title, agent_count=len(builders_list),
+                        )
+                    except ValueError as exc:
+                        preview.start()
+                        self._send(400, json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False).encode("utf-8"), "application/json")
+                        return
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        preview.start()
+                        self._send(500, json.dumps({"ok": False, "error": f"Import failed ({type(exc).__name__})."}).encode("utf-8"), "application/json")
+                        return
+                else:
+                    preview.stop()
+                    res = init_workspace(
+                        workspace_dir, runs_archive_dir, arsenal_dir,
+                        new_run=True, archive_label=_infer_current_slug(), run_title=title, agent_count=len(builders_list),
+                    )
                 _move_verdicts(res["archived_to"])
                 write_capability_map(workspace_dir, _capabilities(refresh=True))
                 if goal:

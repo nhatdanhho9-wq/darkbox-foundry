@@ -13,11 +13,15 @@ Design guarantees:
 from __future__ import annotations
 
 import datetime as dt
+import ipaddress
+import os
 import pathlib
 import re
 import shutil
 import subprocess
-from typing import Any, Dict, List, Optional
+import tempfile
+import urllib.parse
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def _git(workspace_dir: pathlib.Path, *args: str, **kwargs: Any) -> subprocess.CompletedProcess:
@@ -118,6 +122,233 @@ def init_workspace(
         _git(workspace_dir, "commit", "-q", "-m", "init workspace", check=False)
 
     return {"ok": True, "archived_to": archived_to, "workspace": str(workspace_dir), "arsenal": arsenal_info}
+
+
+IMPORT_SKIP_DIRS = frozenset({
+    ".venv", "venv", ".evo-venv", "node_modules", "__pycache__",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", ".next", ".nuxt",
+    "dist", "build", "target", ".tox",
+})
+_FORBIDDEN_IMPORT_NAMES = frozenset({".ssh", ".aws", ".gnupg", ".darkbox-profiles", ".kube", ".docker"})
+_SKIP_SECRET_FILES = frozenset({".env", ".env.local", ".env.production", ".env.prod"})
+
+
+def _validate_git_url(raw: str) -> str:
+    url = urllib.parse.urlsplit(raw)
+    if url.scheme != "https" or not url.hostname:
+        raise ValueError("Only public https:// Git URLs are supported for remote import.")
+    if url.username is not None or url.password is not None:
+        raise ValueError("Git URL must not embed credentials.")
+    if any(ch.isspace() or ord(ch) < 32 for ch in raw) or raw.startswith("-"):
+        raise ValueError("Malformed Git URL.")
+    host = url.hostname.strip().lower()
+    if host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
+        raise ValueError("Refusing to clone from loopback or local hostname.")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raise ValueError("Refusing to clone from private or loopback IP address.")
+    except ValueError as exc:
+        if "Refusing" in str(exc):
+            raise
+    if not url.path or url.path == "/":
+        raise ValueError("Git URL must point to a repository path.")
+    return raw
+
+
+def _validate_local_import_dir(
+    raw: str,
+    *,
+    workspace_dir: pathlib.Path,
+    runs_archive_dir: pathlib.Path,
+    arsenal_dir: pathlib.Path,
+) -> pathlib.Path:
+    if any(ord(ch) < 32 for ch in raw) or raw.startswith("-"):
+        raise ValueError("Invalid local source path.")
+    cand = pathlib.Path(raw).expanduser()
+    if cand.is_symlink():
+        raise ValueError("Refusing to import a symlink directory.")
+    if not cand.exists() or not cand.is_dir():
+        raise ValueError(f"Source directory not found: {raw}")
+    resolved = cand.resolve()
+    home = pathlib.Path.home().resolve()
+    if resolved == resolved.parent or resolved == home:
+        raise ValueError("Refusing to import filesystem root or $HOME directly.")
+    if any(part in _FORBIDDEN_IMPORT_NAMES for part in resolved.parts):
+        raise ValueError("Refusing to import credential or profile directories.")
+    for blocked in (workspace_dir.resolve(), runs_archive_dir.resolve(), arsenal_dir.resolve()):
+        if resolved == blocked or blocked.is_relative_to(resolved):
+            raise ValueError("Source directory cannot overlap active Foundry factory directories.")
+    return resolved
+
+
+def _copy_import_tree(src: pathlib.Path, dst: pathlib.Path) -> Tuple[int, List[str]]:
+    """Copy a local project directory safely, skipping heavy caches, symlinks, and .env secrets."""
+    copied = 0
+    skipped: List[str] = []
+    dst.mkdir(parents=True, exist_ok=True)
+    for root_s, dirs, files in os.walk(src, followlinks=False):
+        root_p = pathlib.Path(root_s)
+        rel_root = root_p.relative_to(src)
+        keep_dirs: List[str] = []
+        for d in sorted(dirs):
+            dp = root_p / d
+            if d in IMPORT_SKIP_DIRS or dp.is_symlink():
+                skipped.append((rel_root / d).as_posix() + "/")
+                continue
+            keep_dirs.append(d)
+        dirs[:] = keep_dirs
+        target_dir = dst / rel_root
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for name in sorted(files):
+            fp = root_p / name
+            rel = (rel_root / name).as_posix()
+            if fp.is_symlink():
+                skipped.append(rel)
+                continue
+            if name in _SKIP_SECRET_FILES or (rel_root.parts[:1] == (".git",) and "hooks" in rel_root.parts):
+                skipped.append(rel)
+                continue
+            try:
+                if fp.is_file():
+                    shutil.copy2(fp, target_dir / name)
+                    copied += 1
+            except OSError:
+                skipped.append(rel)
+    return copied, skipped
+
+
+def import_project(
+    workspace_dir: pathlib.Path,
+    runs_archive_dir: pathlib.Path,
+    arsenal_dir: pathlib.Path,
+    source: str,
+    *,
+    archive_label: str = "prev_run",
+    run_title: str = "",
+    agent_count: int = 4,
+    allow_local_paths: bool = True,
+) -> Dict[str, Any]:
+    """Import an existing local folder or public https:// Git repo into active workspace (Archive-First).
+
+    Stages the import into a temporary directory BEFORE archiving the active workspace so a
+    missing path or failed git clone never disturbs current work.
+    """
+    raw = str(source or "").strip()
+    if not raw:
+        raise ValueError("Import source path or https:// Git URL is required.")
+    is_url = bool(re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", raw))
+    if not is_url and not allow_local_paths:
+        raise ValueError("Local filesystem imports require trusted local access.")
+
+    arsenal_info = ensure_arsenal(arsenal_dir)
+    runs_archive_dir.mkdir(parents=True, exist_ok=True)
+    parent = workspace_dir.resolve().parent
+    parent.mkdir(parents=True, exist_ok=True)
+    stage_root = pathlib.Path(tempfile.mkdtemp(prefix=".foundry-import-", dir=str(parent)))
+    stage_dir = stage_root / "proj"
+    skipped: List[str] = []
+    source_kind = "git" if is_url else "local"
+    imported_files = 0
+    inferred_name = ""
+
+    try:
+        if is_url:
+            clean_url = _validate_git_url(raw)
+            inferred_name = pathlib.PurePosixPath(urllib.parse.urlsplit(clean_url).path).name
+            if inferred_name.endswith(".git"):
+                inferred_name = inferred_name[:-4]
+            env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+            r = subprocess.run(
+                ["git", "clone", "--depth", "1", "--single-branch", "--", clean_url, str(stage_dir)],
+                capture_output=True, text=True, timeout=120, env=env,
+            )
+            if r.returncode != 0:
+                err_tail = ((r.stderr or r.stdout or "").strip().splitlines() or ["git clone failed"])[-1][:180]
+                raise ValueError(f"Git clone failed: {err_tail}")
+            # Remove any symlinks or cache directories pulled in by git clone
+            for p in list(stage_dir.rglob("*")):
+                if p.is_symlink():
+                    skipped.append(p.relative_to(stage_dir).as_posix())
+                    p.unlink(missing_ok=True)
+            imported_files = sum(1 for p in stage_dir.rglob("*") if p.is_file() and ".git" not in p.relative_to(stage_dir).parts)
+        else:
+            src_dir = _validate_local_import_dir(
+                raw, workspace_dir=workspace_dir, runs_archive_dir=runs_archive_dir, arsenal_dir=arsenal_dir
+            )
+            inferred_name = src_dir.name
+            imported_files, skipped = _copy_import_tree(src_dir, stage_dir)
+
+        eff_title = (run_title or "").strip() or inferred_name or "Imported Project"
+        archived_to = ""
+        if workspace_dir.exists() and any(workspace_dir.iterdir()):
+            ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+            slug = _safe_slug(archive_label)
+            dst = runs_archive_dir / f"{ts}_{slug}"
+            suffix = 1
+            while dst.exists():
+                dst = runs_archive_dir / f"{ts}_{slug}_{suffix}"
+                suffix += 1
+            shutil.move(str(workspace_dir), str(dst))
+            archived_to = str(dst)
+        elif workspace_dir.exists():
+            shutil.rmtree(workspace_dir)
+
+        shutil.move(str(stage_dir), str(workspace_dir))
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
+
+    (workspace_dir / "inbox").mkdir(exist_ok=True)
+    (workspace_dir / "outbox").mkdir(exist_ok=True)
+
+    board = workspace_dir / "BOARD.md"
+    if not board.is_file():
+        now_s = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        src_note = raw if source_kind == "git" else pathlib.Path(raw).name
+        skip_note = f" Skipped {len(skipped)} cache/symlink/secret entries." if skipped else ""
+        board.write_text(
+            f"# Shared Message Board — {eff_title}\n"
+            f"- Imported ({source_kind}): `{src_note}` at `{now_s}` ({imported_files} files).{skip_note}\n\n"
+            f"## [Round 000]\n"
+            f"Existing project imported into workspace. All {agent_count} peer agents share this workspace, `BOARD.md`, `PROJECT_BRAIN.md`, and `$EVO_ARSENAL`.\n"
+            f"Read existing code, `PROJECT_BRAIN.md`, and tests FIRST before making surgical edits.\n"
+            f"Write your round update to `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` after each round).\n\n",
+            encoding="utf-8",
+        )
+
+    brain = workspace_dir / "PROJECT_BRAIN.md"
+    if not brain.is_file():
+        brain.write_text(
+            f"# Project Brain — {eff_title}\n\n"
+            f"Imported from existing {source_kind} project (`{imported_files}` files). Audit existing architecture and tests before changing code.\n\n"
+            "## Verified Implemented Features\n"
+            "- *(Audit existing repository modules and record verified behavior here)*\n\n"
+            "## Known Limits & Open Blockers\n"
+            "- *(None recorded yet)*\n\n"
+            "## Architecture Decisions & Next Steps\n"
+            "- Run existing test suite first, record baseline output, then execute requested changes surgically.\n",
+            encoding="utf-8",
+        )
+
+    if not (workspace_dir / ".git").is_dir():
+        _git(workspace_dir, "init", "-q", check=False)
+        _git(workspace_dir, "config", "user.email", "foundry@darkbox.local", check=False)
+        _git(workspace_dir, "config", "user.name", "darkbox-foundry", check=False)
+        _git(workspace_dir, "add", "-A", check=False)
+        _git(workspace_dir, "commit", "-q", "-m", f"import {eff_title}", check=False)
+
+    return {
+        "ok": True,
+        "imported": True,
+        "source_kind": source_kind,
+        "title": eff_title,
+        "imported_files": imported_files,
+        "skipped_count": len(skipped),
+        "skipped_sample": skipped[:12],
+        "archived_to": archived_to,
+        "workspace": str(workspace_dir),
+        "arsenal": arsenal_info,
+    }
 
 
 def _read_board_title(workspace_dir: pathlib.Path) -> str:

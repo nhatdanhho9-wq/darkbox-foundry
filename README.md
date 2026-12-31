@@ -204,9 +204,9 @@ reasoning_effort = "high"
 
 #### Reading local quota data
 
-The 5h and weekly gauges show **remaining** percentages from the active profile. Codex uses that profile as `CODEX_HOME` and writes `sessions/**/*.jsonl`. Foundry reads the latest matching token-count event. If it reports only a reset time, the clock keeps counting down and the percentage shows `--`. For Antigravity, put `quota_live.json` in each profile with `h5_pct`, `week_pct`, `h5_reset` and `week_reset` (Unix seconds). The optional `FOUNDRY_AGY_QUOTA_FILE` override applies to every AGY slot in the process.
+The 5h and weekly gauges show **remaining** percentages from the active profile. Codex uses that profile as `CODEX_HOME` and writes `sessions/**/*.jsonl`. Foundry reads the latest matching token-count event. If it reports only a reset time, the clock keeps counting down and the percentage shows `--`. For Antigravity (`agy`) and xAI Grok (`grok`), put `quota_live.json` in each profile with `h5_pct`, `week_pct` (or `credit_usage_percent`), `h5_reset`, and `week_reset` (Unix seconds or ISO-8601 UTC). Optional `FOUNDRY_AGY_QUOTA_FILE` / `FOUNDRY_GROK_QUOTA_FILE` overrides apply per adapter. On POSIX hosts, `darkbox_foundry.quota.probe_grok_billing(profile_dir)` can refresh Grok's weekly SuperGrok billing snapshot via the official `grok` CLI startup check without spending any LLM tokens.
 
-The reader makes no network requests. A missing local record, including sessions written only inside a container or remote VM, can leave a gauge unavailable. A rate-limited slot waits for the CLI's retry interval or five hours if none is reported. Turn counts and cooldowns live in the running server. They reset when you restart it or replace the roster.
+The reader makes no network requests during HUD rendering. A missing local record, including sessions written only inside a container or remote VM, can leave a gauge unavailable. A rate-limited slot waits for the CLI's retry interval or five hours if none is reported. Turn counts and cooldowns live in the running server. They reset when you restart it or replace the roster.
 
 ### 2. Realtime Read-Only Command Advisor (`[advisor]`) & Remote VM (`backend = "ssh"`)
 ```toml
@@ -303,31 +303,32 @@ You do **not** need to hand-write Markdown rules or skills to get started. `foun
 | [`darkbox-self-evolving-memory`](skills/darkbox-self-evolving-memory/SKILL.md) | Compound Learning | Captures verified tools/playbooks into `$EVO_ARSENAL` and turns recurring human/judge catches into permanent skills for future runs. |
 
 **Practical Advice on Using & Growing Your `.md` Files and Skills:**
-1. **Stay lean — quality beats dumping 50+ skills:** We ship **8 curated lifecycle skills** on purpose. Loading dozens of overlapping skills bloats prompts and triggers conflicting instructions. Keep global rules concise (`<= 1–2` pages) and add only domain-specific skills when a project actually needs them.
-2. **Turn every real mistake into a 1-line rule or `SKILL.md`:** Whenever you catch an AI repeating a quirk (API schema, brand style, deploy check, UX deadlock), write a short `SKILL.md` in `./skills/` (for that project) or `$EVO_ARSENAL/skills/` (shared across all projects) and run `foundry sync-skills`.
-3. **Keep private company/infra rules outside public Git:** Point `[foundry].rules_file` and `[environment].extra_skill_dirs` to local private folders (for example internal ERP conventions, proprietary prompts, or private server rules) — DarkBox syncs them into every vendor CLI without ever committing them to your public repository. You can also import community skills (for example `npx skills add vercel-labs/agent-browser`) into `./skills/` and run `sync-skills` to share them across all 5 CLIs:
+1. **Stay lean — quality beats dumping 50+ skills:** We ship **8 curated lifecycle skills** on purpose so prompts stay sharp and conflict-free. Add domain skills only when needed.
+2. **Turn every real mistake into a 1-line rule or `SKILL.md`:** Add short playbooks to `./skills/` (per-project) or `$EVO_ARSENAL/skills/` (reused across all future runs) and run `foundry sync-skills`.
+3. **Keep private company/infra rules outside public Git:** Point `[foundry].rules_file` and `[environment].extra_skill_dirs` to local private folders — `sync-skills` maps them cleanly into every vendor (`codex`: `AGENTS.md` + `skills/`, `claude`: `.claude/CLAUDE.md` + `.claude/skills/`, `grok`: `.grok/AGENTS.md|GROK.md` + `.grok/skills/`, `agy`: `.gemini/GEMINI.md` + `.gemini/config/skills/`, `opencode`: `.config/opencode/AGENTS.md` + `skills/`). You can also drop community skills (`npx skills add ...`) into `./skills/` and re-sync.
 
-| Vendor Adapter | Synced Rules Path | Synced Skills Directory |
-|---|---|---|
-| `codex` | `<profile>/AGENTS.md` | `<profile>/skills/<name>` |
-| `claude` | `<profile>/.claude/CLAUDE.md` | `<profile>/.claude/skills/<name>` |
-| `grok` | `<profile>/.grok/AGENTS.md` & `<profile>/.grok/GROK.md` | `<profile>/.grok/skills/<name>` |
-| `agy` | `<profile>/.gemini/GEMINI.md` | `<profile>/.gemini/config/skills/<name>` |
-| `opencode` | `<profile>/.config/opencode/AGENTS.md` | `<profile>/.config/opencode/skills/<name>` |
+### Archive-First (Zero `rm -rf`) & Importing an Existing Project
+New projects (`init --new-run` or HUD **+ New Project**) archive the active workspace into `darkbox-runs/<YYYYMMDD_HHMMSS>_<label>/` while keeping `$EVO_ARSENAL` intact. Load an existing codebase in **3 ways** (preserves `.git` and `PROJECT_BRAIN.md`):
+1. **Web HUD (`+ New Project`):** Paste a local folder path (`/path/to/repo`) or public `https://` GitHub/GitLab URL (paste Bearer token first when accessing remotely).
+2. **CLI / Manual Archive:** Run `foundry -c foundry.toml init --new-run --title "<Name>" --from <folder-or-https-url>` (or copy a clean folder into `darkbox-runs/<slug>/` and pick it in **Saved Projects**).
+3. **Commander AI (MCP):** Call `darkbox_projects(action="import", title="<Name>", source="<folder-or-https-url>", mission="...")`.
 
-### Archive-First Guarantee (Zero `rm -rf`)
-Starting a new project (`init --new-run` or HUD **+ New Project**) atomically archives the active workspace into `darkbox-runs/<YYYYMMDD_HHMMSS>_<label>/` while keeping `arsenal_dir` (`$EVO_ARSENAL`) intact:
+| Include / Exclude | Exact Files & Folders (Manual & AI-Assisted Import) |
+|---|---|
+| **MUST INCLUDE** | Source code, tests, dependency manifests/lockfiles (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`). |
+| **STRONGLY RECOMMENDED** | `PROJECT_BRAIN.md` (verified features, live URLs, known bugs, next steps), `MISSION.md` / goal + real `verify_cmd`, `.env.example` (blank keys), small test fixtures, optional `.git/` and project `AGENTS.md`/`skills/`. |
+| **NEVER PUSH** | Real secrets (`.env`, `.env.local`, `*.pem`, `*.key`, OAuth/API tokens, prod DB dumps — Layer 1 blocks leaks; `import` auto-skips `.env*`). |
+| **DO NOT PUSH** | Heavy caches & symlinks (`node_modules/`, `.venv/`, `target/`, `dist/`, `.next/`, `__pycache__/` — auto-skipped by `import` & SSH sync). Mount >100 MB datasets/media read-only via `[environment].extra_mounts`. |
+
+> **AI Push Prompt:** *"Audit `<folder>`: exclude `.env`/keys and caches (`node_modules`, `.venv`, `target`), write/update `PROJECT_BRAIN.md` (working features, gaps, exact test cmd), call `darkbox_projects(action='import', title='...', source='...')`, then run `darkbox_run_control(action='judge', mode='council')` for a baseline before editing."*
 
 ```bash
-python3 -m darkbox_foundry.cli -c foundry.toml init --new-run --archive-label alpha --title "Project Beta"
-python3 -m darkbox_foundry.cli -c foundry.toml list-runs
-python3 -m darkbox_foundry.cli -c foundry.toml switch-run <archived_run_name>
+python3 -m darkbox_foundry.cli -c foundry.toml init --new-run --title "Existing App" --from /path/to/my-repo
+python3 -m darkbox_foundry.cli -c foundry.toml init --new-run --title "GitHub App" --from https://github.com/org/repo.git
+python3 -m darkbox_foundry.cli -c foundry.toml list-runs && python3 -m darkbox_foundry.cli -c foundry.toml switch-run <run>
 ```
 
----
-
 ## Verification & Zero-Leak Hygiene
-
 ```bash
 # 1. Syntax & full stdlib test suite (0 external Python deps)
 python3 -m py_compile darkbox_foundry/*.py tests/*.py scripts/*.py

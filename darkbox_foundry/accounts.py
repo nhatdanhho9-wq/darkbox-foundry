@@ -166,7 +166,7 @@ def profile_email(
                     candidates.append(account)
             if ad == "agy" and rel.endswith("google_accounts.json"):
                 candidates.append(data.get("active"))
-            if ad == "opencode":
+            if ad in ("opencode", "grok"):
                 for val in data.values():
                     if isinstance(val, dict):
                         candidates.extend((val.get("email"), val.get("emailAddress"), val.get("account")))

@@ -1,10 +1,13 @@
 """Local-only quota telemetry. Only allowlisted numbers leave a profile."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import os
 import re
+import subprocess
+import tempfile
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -27,6 +30,14 @@ def _number(value):
 
 
 def _epoch(value):
+    if isinstance(value, str):
+        raw = value.strip()
+        if raw and ("T" in raw or "-" in raw):
+            try:
+                ts = dt.datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+                return int(ts) if 0 < ts < 253402300800 else None
+            except ValueError:
+                pass
     n = _number(value)
     return int(n) if n is not None and 0 < n < 253402300800 else None
 
@@ -158,6 +169,140 @@ def read_agy_quota(profile_dir=None):
     return out
 
 
+def read_grok_quota(profile_dir=None):
+    """Read local Grok plan quota snapshot (`<profile>/quota_live.json` or `FOUNDRY_GROK_QUOTA_FILE`)."""
+    out = unavailable()
+    override = os.environ.get("FOUNDRY_GROK_QUOTA_FILE")
+    if not override and not profile_dir:
+        return out
+    path = Path(override).expanduser() if override else Path(profile_dir).expanduser() / "quota_live.json"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return out
+        with path.open("rb") as stream:
+            data = _obj(json.loads(stream.read(65537)))
+    except (OSError, ValueError, RecursionError):
+        return out
+    for key, name in (("h5", "five_hour"), ("week", "weekly")):
+        pct = _number(data.get(key + "_pct"))
+        _window(out, name, pct, data.get(key + "_reset"))
+        if pct is not None:
+            out["source"] = "grok"
+    if out["weekly_remaining_pct"] is None:
+        used = _number(data.get("credit_usage_percent"))
+        if used is None:
+            used = _number(data.get("used_percent"))
+        if used is not None:
+            _window(out, "weekly", 100.0 - used, data.get("week_reset") or data.get("billing_period_end"))
+            out["source"] = "grok"
+    reset = _epoch(data.get("cooldown_resets_at") or data.get("resets_at"))
+    if reset and reset > time.time():
+        out["resets_at"] = out["cooldown_resets_at"] = reset
+    return out
+
+
+_GROK_BILLING_RE = re.compile(r'received "ext_method" response:\s*(\{"config":\{.*?"creditUsagePercent".*)')
+
+
+def probe_grok_billing(profile_dir, *, binary="grok", timeout_sec=10.0):
+    """Query the official `grok` CLI startup billing snapshot without burning LLM tokens (POSIX only).
+
+    Parses `x.ai/billing` from a temporary debug log and atomically writes `<profile>/quota_live.json`.
+    Returns the parsed payload dict on success, or `None` when unsupported or unavailable.
+    """
+    if os.name != "posix":
+        return None
+    try:
+        import fcntl
+        import pty
+        import select
+        import struct
+        import termios
+    except ImportError:
+        return None
+    prof = Path(profile_dir).expanduser().resolve()
+    if not prof.is_dir():
+        return None
+    fd, dbg_name = tempfile.mkstemp(prefix="foundry-grok-quota-", suffix=".log")
+    os.close(fd)
+    dbg_path = Path(dbg_name)
+    master = None
+    proc = None
+    try:
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
+        env = dict(os.environ, HOME=str(prof), TERM="xterm-256color")
+        proc = subprocess.Popen(
+            [binary, "--no-memory", "--debug", "--debug-file", str(dbg_path)],
+            stdin=slave, stdout=slave, stderr=slave, env=env, cwd=tempfile.gettempdir(), close_fds=True,
+        )
+        os.close(slave)
+        deadline = time.monotonic() + max(2.0, float(timeout_sec))
+        found = None
+        while time.monotonic() < deadline:
+            r, _, _ = select.select([master], [], [], 0.2)
+            if r:
+                try:
+                    chunk = os.read(master, 8192)
+                    if b"\x1b[6n" in chunk:
+                        os.write(master, b"\x1b[1;1R")
+                except OSError:
+                    break
+            if dbg_path.is_file():
+                try:
+                    text = dbg_path.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    text = ""
+                for m in _GROK_BILLING_RE.finditer(text):
+                    try:
+                        parsed = json.loads(m.group(1))
+                    except ValueError:
+                        continue
+                    cfg = _obj(parsed.get("config"))
+                    used = _number(cfg.get("creditUsagePercent"))
+                    if used is not None:
+                        period = _obj(cfg.get("currentPeriod"))
+                        end_raw = period.get("end") or cfg.get("billingPeriodEnd")
+                        found = {
+                            "week_pct": round(max(0.0, min(100.0, 100.0 - used)), 1),
+                            "used_percent": round(max(0.0, min(100.0, used)), 1),
+                            "week_reset": _epoch(end_raw),
+                            "period_type": str(period.get("type") or "USAGE_PERIOD_TYPE_WEEKLY"),
+                            "subscription_tier": str(parsed.get("subscription_tier") or ""),
+                            "updated_at": int(time.time()),
+                        }
+                        if found["week_pct"] <= 0.0 and found["week_reset"]:
+                            found["cooldown_resets_at"] = found["week_reset"]
+                        break
+            if found is not None:
+                break
+        if found is None:
+            return None
+        target = prof / "quota_live.json"
+        tmp = prof / ".quota_live.json.tmp"
+        tmp.write_text(json.dumps(found, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(target)
+        return found
+    except (OSError, ValueError):
+        return None
+    finally:
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        if master is not None:
+            try:
+                os.close(master)
+            except OSError:
+                pass
+        dbg_path.unlink(missing_ok=True)
+
+
 _RETRY = re.compile(r"\b(?:resets?|try again|retry)\s+in\s+", re.I)
 _UNIT = re.compile(r"(\d{1,8}(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])"
                    r"(?:[\s,]*(?:and\s+)?)", re.I)
@@ -189,6 +334,8 @@ def agent_quota(spec, demo=False, *, active_slot=None):
             out = read_codex_quota(profile)
         elif spec.adapter == "agy":
             out = read_agy_quota(profile)
+        elif spec.adapter == "grok":
+            out = read_grok_quota(profile)
     remaining = spec._cooldowns.get(profile, 0) - tick
     if remaining > 0:
         out["resets_at"] = out["cooldown_resets_at"] = round(now + remaining)

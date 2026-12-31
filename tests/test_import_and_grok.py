@@ -1,0 +1,239 @@
+"""Regression tests for Grok email/quota telemetry, existing-project import, and SSH cache filtering."""
+from __future__ import annotations
+
+import http.client
+import io
+import json
+import os
+import pathlib
+import tarfile
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+from darkbox_foundry.accounts import profile_email
+from darkbox_foundry.adapters import AgentSpec
+from darkbox_foundry.quota import agent_quota, read_grok_quota
+from darkbox_foundry.remote_workspace import download_round, upload_round
+from darkbox_foundry.ssh_backend import SSHConfig
+from darkbox_foundry.web import create_hud_server
+from darkbox_foundry.workspace import import_project, init_workspace
+
+
+class GrokEmailAndQuotaTests(unittest.TestCase):
+    def test_grok_nested_auth_email_detected(self):
+        with tempfile.TemporaryDirectory() as td:
+            prof = pathlib.Path(td) / "grok-slot"
+            (prof / ".grok").mkdir(parents=True)
+            (prof / ".grok" / "auth.json").write_text(
+                json.dumps({
+                    "https://auth.x.ai::11111111-2222-3333-4444-555555555555": {
+                        "email": "grok-builder@example.com",
+                        "user_id": "uid-123",
+                        "key": "not-a-real-key",
+                    }
+                }),
+                encoding="utf-8",
+            )
+            self.assertEqual(profile_email("grok", prof), "grok-builder@example.com")
+
+    def test_read_grok_quota_and_agent_quota_routing(self):
+        with tempfile.TemporaryDirectory() as td:
+            prof = pathlib.Path(td) / "grok-slot"
+            prof.mkdir()
+            (prof / "quota_live.json").write_text(
+                json.dumps({
+                    "credit_usage_percent": 44.0,
+                    "week_reset": "2027-01-01T03:49:40.965+00:00",
+                    "subscription_tier": "SuperGrok",
+                }),
+                encoding="utf-8",
+            )
+            q = read_grok_quota(prof)
+            self.assertEqual(q["source"], "grok")
+            self.assertEqual(q["weekly_remaining_pct"], 56.0)
+            self.assertEqual(q["weekly_resets_at"], 1798775380)
+
+            spec = AgentSpec(id="Agent-Grok", adapter="grok", profile_dir=str(prof), model="grok-4.7")
+            aq = agent_quota(spec)
+            self.assertEqual(aq["source"], "grok")
+            self.assertEqual(aq["weekly_remaining_pct"], 56.0)
+
+    def test_read_grok_quota_explicit_week_pct_and_env_override(self):
+        with tempfile.TemporaryDirectory() as td:
+            qf = pathlib.Path(td) / "grok_override.json"
+            qf.write_text(json.dumps({"week_pct": 72.5, "week_reset": 1800000000}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"FOUNDRY_GROK_QUOTA_FILE": str(qf)}):
+                q = read_grok_quota(None)
+            self.assertEqual(q["source"], "grok")
+            self.assertEqual(q["weekly_remaining_pct"], 72.5)
+            self.assertEqual(q["weekly_resets_at"], 1800000000)
+
+
+class ImportExistingProjectTests(unittest.TestCase):
+    def test_import_local_folder_preserves_brain_skips_secrets_and_caches(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws = root / "workspace"
+            runs = root / "runs"
+            ars = root / "arsenal"
+            init_workspace(ws, runs, ars, run_title="Old Active Project")
+            (ws / "old.txt").write_text("keep-in-archive\n", encoding="utf-8")
+
+            src = root / "existing-app"
+            src.mkdir()
+            (src / "app.py").write_text("print('hello')\n", encoding="utf-8")
+            (src / "PROJECT_BRAIN.md").write_text("# Existing Brain\nVerified feature X\n", encoding="utf-8")
+            (src / ".env").write_text("API_SECRET=should-never-copy\n", encoding="utf-8")
+            (src / ".env.example").write_text("API_SECRET=\n", encoding="utf-8")
+            (src / "node_modules" / "pkg").mkdir(parents=True)
+            (src / "node_modules" / "pkg" / "index.js").write_text("x=1\n", encoding="utf-8")
+            (src / ".venv" / "bin").mkdir(parents=True)
+            (src / ".venv" / "bin" / "python").write_text("bin\n", encoding="utf-8")
+
+            res = import_project(ws, runs, ars, str(src), archive_label="old_active", run_title="Existing App")
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["imported"])
+            self.assertEqual(res["source_kind"], "local")
+            self.assertTrue(pathlib.Path(res["archived_to"]).is_dir())
+            self.assertTrue((pathlib.Path(res["archived_to"]) / "old.txt").is_file())
+
+            self.assertTrue((ws / "app.py").is_file())
+            self.assertTrue((ws / ".env.example").is_file())
+            self.assertFalse((ws / ".env").exists())
+            self.assertFalse((ws / "node_modules").exists())
+            self.assertFalse((ws / ".venv").exists())
+            self.assertIn("Verified feature X", (ws / "PROJECT_BRAIN.md").read_text(encoding="utf-8"))
+            self.assertIn("Existing App", (ws / "BOARD.md").read_text(encoding="utf-8"))
+
+    def test_import_rejects_unsafe_sources_without_touching_workspace(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws = root / "workspace"
+            runs = root / "runs"
+            ars = root / "arsenal"
+            init_workspace(ws, runs, ars, run_title="Keep Safe")
+            (ws / "precious.txt").write_text("intact\n", encoding="utf-8")
+
+            priv_ip = ".".join(("192", "168", "1", "10"))
+            bad_sources = [
+                "file:///etc/passwd",
+                "ssh://git@example.com/org/repo.git",
+                "https://user:pass@example.com/org/repo.git",
+                "https://127.0.0.1/org/repo.git",
+                f"https://{priv_ip}/org/repo.git",
+                "https://localhost/org/repo.git",
+                str(root / "does-not-exist"),
+                str(pathlib.Path.home()),
+                str(ws),
+            ]
+            for bad in bad_sources:
+                with self.assertRaises(ValueError, msg=f"Should reject {bad}"):
+                    import_project(ws, runs, ars, bad, run_title="Bad")
+            self.assertEqual((ws / "precious.txt").read_text(encoding="utf-8"), "intact\n")
+            self.assertEqual(list(runs.iterdir()), [])
+
+    def test_web_api_and_mcp_import_project(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws = root / "workspace"
+            runs = root / "runs"
+            ars = root / "arsenal"
+            ops = root / "ops"
+            init_workspace(ws, runs, ars, run_title="Initial")
+
+            src = root / "my-repo"
+            src.mkdir()
+            (src / "main.py").write_text("x = 42\n", encoding="utf-8")
+            (src / ".env").write_text("SECRET=123\n", encoding="utf-8")
+
+            b1 = AgentSpec("A1", "codex", str(root / "p1"), model="gpt-6.3-astra")
+            b2 = AgentSpec("A2", "agy", str(root / "p2"), model="gemini-4-neon-xhigh")
+            srv = create_hud_server(
+                host="127.0.0.1", port=0, name="Import Test", backend="local",
+                workspace_dir=ws, runs_archive_dir=runs, arsenal_dir=ars, ops_room_dir=ops,
+                builders=[b1, b2], judges=[], mcp_token="test-token-1234567890abcdef1234567890abcd",
+            )
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                port = srv.server_port
+                # Test MCP darkbox_projects(action="import")
+                req = {
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {
+                        "name": "darkbox_projects",
+                        "arguments": {"action": "import", "title": "My Imported Repo", "source": str(src)},
+                    },
+                }
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+                conn.request(
+                    "POST", "/mcp", json.dumps(req),
+                    {"Content-Type": "application/json", "Authorization": "Bearer test-token-1234567890abcdef1234567890abcd"},
+                )
+                resp = conn.getresponse()
+                body = json.loads(resp.read().decode("utf-8"))
+                conn.close()
+                self.assertEqual(resp.status, 200)
+                self.assertFalse(body["result"]["isError"])
+                payload = json.loads(body["result"]["content"][0]["text"])
+                self.assertTrue(payload["imported"])
+                self.assertEqual(payload["source_kind"], "local")
+                self.assertTrue((ws / "main.py").is_file())
+                self.assertFalse((ws / ".env").exists())
+            finally:
+                srv.shutdown()
+                th.join(timeout=5)
+                srv.server_close()
+
+
+class RemoteWorkspaceCacheSkipTests(unittest.TestCase):
+    def test_download_round_skips_cache_symlinks_but_rejects_source_symlinks(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = pathlib.Path(td) / "ws"
+            ws.mkdir()
+            cfg = SSHConfig(host="example.org", user="foundry", remote_workspace="/workspace/round-1")
+
+            # Archive with a regular source file + symlink inside .venv (must be ignored!)
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tf:
+                ti = tarfile.TarInfo("app.py")
+                data = b"ok = True\n"
+                ti.size = len(data)
+                tf.addfile(ti, io.BytesIO(data))
+                sym = tarfile.TarInfo(".venv/bin/python")
+                sym.type = tarfile.SYMTYPE
+                sym.linkname = "/usr/bin/python3"
+                tf.addfile(sym)
+            good_tar = buf.getvalue()
+
+            def fake_run_ok(argv, stdout=None, **kw):
+                stdout.write(good_tar)
+                return mock.Mock(returncode=0)
+
+            with mock.patch("darkbox_foundry.remote_workspace.subprocess.run", side_effect=fake_run_ok):
+                download_round(cfg, ws, {})
+            self.assertEqual((ws / "app.py").read_text(encoding="utf-8"), "ok = True\n")
+            self.assertFalse((ws / ".venv").exists())
+
+            # Archive with a malicious symlink in source code (must STILL be rejected!)
+            bad_buf = io.BytesIO()
+            with tarfile.open(fileobj=bad_buf, mode="w") as tf:
+                sym2 = tarfile.TarInfo("evil_link.txt")
+                sym2.type = tarfile.SYMTYPE
+                sym2.linkname = "/etc/passwd"
+                tf.addfile(sym2)
+            bad_tar = bad_buf.getvalue()
+
+            def fake_run_bad(argv, stdout=None, **kw):
+                stdout.write(bad_tar)
+                return mock.Mock(returncode=0)
+
+            with mock.patch("darkbox_foundry.remote_workspace.subprocess.run", side_effect=fake_run_bad):
+                with self.assertRaises(ValueError):
+                    download_round(cfg, ws, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

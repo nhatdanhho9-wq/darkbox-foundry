@@ -46,7 +46,7 @@ from .skill_sync import sync_all_profiles
 from .ssh_backend import SSHConfig, parse_ssh_config
 from .web import create_hud_server
 from .hud_address import hud_url as format_hud_url
-from .workspace import init_workspace, list_runs, switch_run
+from .workspace import import_project, init_workspace, list_runs, switch_run
 
 
 # A wheel bundles the same starter files that live at the checkout root.
@@ -264,6 +264,7 @@ def main(argv: List[str] | None = None) -> int:
     p_init.add_argument("--new-run", action="store_true", help="Archive current workspace before creating a fresh one")
     p_init.add_argument("--archive-label", default="prev_run")
     p_init.add_argument("--title", default="DarkBox Foundry Run")
+    p_init.add_argument("--from", dest="import_from", default="", help="Optional existing local folder or https:// Git URL to import into active workspace")
     p_init.add_argument("--pack", action="append", default=[], help="Optional environment pack TOML to merge")
 
     p_sync = sub.add_parser("sync-skills", help="Sync shared AGENTS.md, SKILL.md library, and [environment].extra_skill_dirs across all CLIs")
@@ -458,15 +459,26 @@ def main(argv: List[str] | None = None) -> int:
         return 0
 
     if args.cmd == "init":
-        res = init_workspace(
-            paths["workspace_dir"],
-            paths["runs_archive_dir"],
-            paths["arsenal_dir"],
-            new_run=args.new_run,
-            archive_label=args.archive_label,
-            run_title=args.title,
-            agent_count=len(builders),
-        )
+        if getattr(args, "import_from", ""):
+            res = import_project(
+                paths["workspace_dir"],
+                paths["runs_archive_dir"],
+                paths["arsenal_dir"],
+                args.import_from,
+                archive_label=args.archive_label,
+                run_title=args.title if args.title != "DarkBox Foundry Run" else "",
+                agent_count=len(builders),
+            )
+        else:
+            res = init_workspace(
+                paths["workspace_dir"],
+                paths["runs_archive_dir"],
+                paths["arsenal_dir"],
+                new_run=args.new_run,
+                archive_label=args.archive_label,
+                run_title=args.title,
+                agent_count=len(builders),
+            )
         caps = discover_capabilities(
             workspace_dir=paths["workspace_dir"],
             arsenal_dir=paths["arsenal_dir"],
