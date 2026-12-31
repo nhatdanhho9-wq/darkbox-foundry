@@ -409,10 +409,11 @@ def agent_quota(spec, demo=False, *, active_slot=None):
             out = read_grok_quota(profile)
         # Reflect live 0% 5h/7d exhaustion as an active cooldown deadline so HUD alerts immediately
         st = profile_quota_status(spec.adapter, profile, now=now)
-        if st["exhausted"] and st["resets_at"] and st["resets_at"] > now:
-            out["resets_at"] = out["cooldown_resets_at"] = max(int(out.get("cooldown_resets_at") or 0), st["resets_at"])
-        out["exhausted"] = st["exhausted"]
-        out["exhausted_window"] = st["exhausted_window"]
+        if st["exhausted"]:
+            if st["resets_at"] and st["resets_at"] > now:
+                out["resets_at"] = out["cooldown_resets_at"] = max(int(out.get("cooldown_resets_at") or 0), st["resets_at"])
+            out["exhausted"] = True
+            out["exhausted_window"] = st["exhausted_window"]
     remaining = spec._cooldowns.get(profile, 0) - tick
     if remaining > 0:
         out["resets_at"] = out["cooldown_resets_at"] = round(now + remaining)
