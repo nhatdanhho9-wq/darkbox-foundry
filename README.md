@@ -97,7 +97,7 @@ Dogfooding DarkBox Foundry on itself across 13+ autonomous rounds revealed an ho
   1. **Impatient human UX deadlocks:** Automated tests verify invariants ("1 profile = 1 role") and pass happily, while a real user trying to move an existing profile from Builder to Judge hits a two-way trap — or creates 6 Codex slots and needs a **per-row `Device Login`** button rather than guessing which slot a global bottom button targets.
   2. **Live third-party protocol quirks:** Real-world clients behave differently from specs — connecting consumer **Gemini Web** over MCP exposed undocumented requirements (`HEAD /mcp`, OAuth 2.1 RFC 7591 DCR + PKCE `S256`, and `Transfer-Encoding: chunked` without `Content-Length`) that unit mocks never hit.
   3. **Product scope & feel:** Deciding what matters to real users and stopping over-engineering still belongs to the Human Operator (steered directly through a **Commander AI** via MCP or Command Advisor).
-- **How DarkBox closes the loop:** Every real-world defect caught by a human is codified straight back into the shared starter `skills/` ([`darkbox-peer-coordination`](skills/darkbox-peer-coordination/SKILL.md), [`darkbox-self-trial`](skills/darkbox-self-trial/SKILL.md), [`darkbox-ui-craft`](skills/darkbox-ui-craft/SKILL.md), [`darkbox-security-hygiene`](skills/darkbox-security-hygiene/SKILL.md), [`verification-first`](skills/verification-first/SKILL.md)) and synced across all vendor CLIs via `foundry sync-skills`, so future rounds catch those classes of bugs automatically. After a human or Commander AI edits code directly, click **Re-run Judge** (`POST /api/judge` or MCP `darkbox_run_control(action="judge")`) to re-run only Layer 1 + Zone 2 Judge Council without spending another Zone 1 Builder round.
+- **How DarkBox closes the loop:** Every real-world defect caught by a human is codified straight back into the shared starter `skills/` (8 curated Apache-2.0 lifecycle skills, see [Built-in `.md` Harness & 8 Renovated Skills](#built-in-md-harness--8-renovated-skills)) and synced across all vendor CLIs via `foundry sync-skills`, so future rounds catch those classes of bugs automatically. After a human or Commander AI edits code directly, click **Re-run Judge** (`POST /api/judge` or MCP `darkbox_run_control(action="judge")`) to re-run only Layer 1 + Zone 2 Judge Council without spending another Zone 1 Builder round.
 
 ### 3-Role Verification Model (Builder Team + Technical/Security Judges + Blind End-User Trialist)
 
@@ -276,8 +276,36 @@ Plug in the device or start the local service. Ask **Command Advisor** or an ext
 
 An online host probe alone cannot prove Docker access. On Linux, a trusted `[environment]` setting such as `extra_devices = ["/dev/video0"]` maps a device into Docker Zone 1 via `--device`. Check permissions first. On Windows, install the right driver and verify a private bridge from the container. For ADB (physical USB phones or PC emulators such as LDPlayer / BlueStacks / Android Studio Emulator), enable ADB/USB debugging and verify `adb devices` before attaching. For remote Linux hosts over Direct SSH or Tailscale SSH, configure `[ssh]` (`backend = "ssh"`) or attach a `[[tools]]` entry; full client & plug-in recipes live in **[`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md)**. Never expose the ADB port publicly. Review trusted TOML probes carefully because compound commands execute on the host.
 
-### Universal Rule & Skill Sync (`sync-skills`)
-One `AGENTS.md` + `skills/<name>/SKILL.md` (shipping with 5 Apache-2.0 starter skills: `verification-first`, `darkbox-peer-coordination`, `darkbox-self-trial`, `darkbox-ui-craft`, and `darkbox-security-hygiene`, plus `[environment].extra_skill_dirs` and `$EVO_ARSENAL/skills/`) syncs automatically across every vendor (real copies in Docker/SSH mode; hidden `.foundry-backup` backups for conflicts). You can also drop any community skill (for example via `npx skills add vercel-labs/agent-browser` or `npx skills add heygen-com/hyperframes`) into `./skills/` and run `sync-skills` to share it across all 5 CLIs:
+### Built-in `.md` Harness & 8 Renovated Skills
+
+You do **not** need to hand-write Markdown rules or skills to get started. `foundry init` + `foundry sync-skills` automatically provisions the entire shared `.md` memory harness and syncs **8 renovated, zero-bloat Apache-2.0 skills** across all 5 vendor CLIs:
+
+| Markdown File | Created / Synced By | What It Holds & How It Helps the AI Team |
+|---|---|---|
+| [`rules/AGENTS.example.md`](rules/AGENTS.example.md) | `sync-skills` → `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` / `GROK.md` | **Global Operating Laws (11 rules + Zone 1 self-trial):** enforces zero stubs, mandatory verification, cross-audit rotation, 1:1 grading, root-cause debugging, and `PROJECT_BRAIN.md` continuity across every vendor CLI. |
+| `workspace/PROJECT_BRAIN.md` | Auto-created by `foundry init` | **Long-term per-project memory:** tracks verified implemented features, known gaps, architectural decisions, and next steps so every new round or freshly connected Commander AI understands the project in seconds. |
+| `workspace/BOARD.md` | Auto-created by `foundry init` | **Shared peer message board:** merges every agent's round report (`inbox/`), human directives, `ACTION_NEEDED:` alerts, and `[HOST GATE VERDICT]` blockers into one chronological timeline. |
+| `workspace/CAPABILITY_MAP.md` | Auto-generated by `foundry capabilities` | **Live environment & hardware map:** tells every builder which runtimes, tools, ADB devices, bridges, and external MCP endpoints are online right now and how to invoke them (`usage_hint`). |
+| `evo-arsenal/CATALOG.md` | Auto-created in `arsenal_dir` (`$EVO_ARSENAL`) | **Cross-project reusable asset index:** survives across ALL projects (`init --new-run`), indexing compiled `bin/` tools, `lib/` helpers, and custom `skills/` so later projects inherit earlier wins automatically. |
+| `workspace/MISSION.md` | Optional (`--mission-file` / MCP) | **Active project brief:** defines goals, constraints, and hard PASS/FAIL acceptance criteria for the current run. |
+
+**8 Renovated Apache-2.0 Starter Skills (`skills/*/SKILL.md` — full lifecycle coverage):**
+
+| Skill | Lifecycle Stage | What It Prevents / Improves |
+|---|---|---|
+| [`darkbox-plan-and-scope`](skills/darkbox-plan-and-scope/SKILL.md) | Plan & Scope | Reads context first, slices multi-file work cleanly, prevents over-engineering and unrelated diffs, updates `PROJECT_BRAIN.md`. |
+| [`darkbox-peer-coordination`](skills/darkbox-peer-coordination/SKILL.md) | Parallel Build | Non-overlapping slice ownership, **bans broad `pkill -f`** (ephemeral `port=0` tests), surgical `git add`, `Re-run Judge` after manual fixes. |
+| [`darkbox-systematic-debugging`](skills/darkbox-systematic-debugging/SKILL.md) | Debug & Fix | Reproduces failures first, traces true root cause (incl. OS quirks), bans blind retries, locks every fix with a regression test. |
+| [`darkbox-ui-craft`](skills/darkbox-ui-craft/SKILL.md) | Frontend & UX | Intentional anti-slop visuals, WCAG AA contrast, row-level controls, purposeful motion (`prefers-reduced-motion`), 0px overflow EN/VI. |
+| [`darkbox-self-trial`](skills/darkbox-self-trial/SKILL.md) | Adversarial Trial | Tests the built app as an impatient first-time user (role-swap deadlocks, per-row clicks, chunked HTTP/OAuth, real device/ADB probes). |
+| [`darkbox-security-hygiene`](skills/darkbox-security-hygiene/SKILL.md) | Security Gate | Blocks secret/email/private-IP/host-path leaks, enforces per-role profile isolation (`USERPROFILE`/`CODEX_HOME`/`--no-server`), fail-closed MCP 401. |
+| [`verification-first`](skills/verification-first/SKILL.md) | Pre-Signoff | Requires full test suite discovery (`rc=0`), real rendered screenshot inspection, and hygiene scan before emitting `STATUS: MISSION_COMPLETE`. |
+| [`darkbox-self-evolving-memory`](skills/darkbox-self-evolving-memory/SKILL.md) | Compound Learning | Captures verified tools/playbooks into `$EVO_ARSENAL` and turns recurring human/judge catches into permanent skills for future runs. |
+
+**Practical Advice on Using & Growing Your `.md` Files and Skills:**
+1. **Stay lean — quality beats dumping 50+ skills:** We ship **8 curated lifecycle skills** on purpose. Loading dozens of overlapping skills bloats prompts and triggers conflicting instructions. Keep global rules concise (`<= 1–2` pages) and add only domain-specific skills when a project actually needs them.
+2. **Turn every real mistake into a 1-line rule or `SKILL.md`:** Whenever you catch an AI repeating a quirk (API schema, brand style, deploy check, UX deadlock), write a short `SKILL.md` in `./skills/` (for that project) or `$EVO_ARSENAL/skills/` (shared across all projects) and run `foundry sync-skills`.
+3. **Keep private company/infra rules outside public Git:** Point `[foundry].rules_file` and `[environment].extra_skill_dirs` to local private folders (for example internal ERP conventions, proprietary prompts, or private server rules) — DarkBox syncs them into every vendor CLI without ever committing them to your public repository. You can also import community skills (for example `npx skills add vercel-labs/agent-browser`) into `./skills/` and run `sync-skills` to share them across all 5 CLIs:
 
 | Vendor Adapter | Synced Rules Path | Synced Skills Directory |
 |---|---|---|

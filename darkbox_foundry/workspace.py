@@ -91,8 +91,22 @@ def init_workspace(
             f"# Shared Message Board — {run_title}\n"
             f"- Initialized: `{now_s}`\n\n"
             f"## [Round 000]\n"
-            f"Workspace is online. All {agent_count} peer agents share this workspace, `BOARD.md`, and `$EVO_ARSENAL`.\n"
+            f"Workspace is online. All {agent_count} peer agents share this workspace, `BOARD.md`, `PROJECT_BRAIN.md`, and `$EVO_ARSENAL`.\n"
             f"Write your round update to `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` after each round).\n\n",
+            encoding="utf-8",
+        )
+
+    brain = workspace_dir / "PROJECT_BRAIN.md"
+    if not brain.is_file():
+        brain.write_text(
+            f"# Project Brain — {run_title}\n\n"
+            "Keep this file concise and factual so every new round or Commander AI inherits verified state.\n\n"
+            "## Verified Implemented Features\n"
+            "- *(Pending initial build and verification)*\n\n"
+            "## Known Limits & Open Blockers\n"
+            "- *(None recorded yet)*\n\n"
+            "## Architecture Decisions & Next Steps\n"
+            "- Read `BOARD.md` and `CAPABILITY_MAP.md`, claim a non-overlapping slice, and verify with real tests.\n",
             encoding="utf-8",
         )
 
