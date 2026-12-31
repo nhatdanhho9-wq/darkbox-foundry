@@ -271,6 +271,12 @@ class DeviceLoginManager:
         env = dict(os.environ)
         env["CODEX_HOME"] = str(target)
         env["HOME"] = str(target)
+        if os.name == "nt":
+            env["USERPROFILE"] = str(target)
+            drive, rest = os.path.splitdrive(str(target))
+            if drive:
+                env["HOMEDRIVE"] = drive
+                env["HOMEPATH"] = rest or "\\"
         env["NO_COLOR"] = "1"
         env["TERM"] = "dumb"
 
@@ -686,7 +692,12 @@ def collect_accounts_state(
             "peer_counts": {"builder": len(b_specs), "judge": len(j_specs)},
             "slots": slot_details,
             "default_slot": default_slot,
-            "next_failover_slot": _next_failover_slot(ad, configured_raw, profiles_root=eff_proot, home_dir=eff_home),
+            "next_failover_slot": _next_failover_slot(
+                ad,
+                configured_raw,
+                profiles_root=(eff_home / ".darkbox-profiles") if is_demo else eff_proot,
+                home_dir=eff_home,
+            ),
             "default_model": str(meta["default_model"]),
             "model": model,
             "reasoning_effort": effort,
@@ -931,6 +942,21 @@ def build_roles_from_payload(
         pools = entry.get("role_profiles")
         if isinstance(pools, Mapping) and "advisor" in pools:
             pools = {**pools, "copilot": pools["advisor"]}
+        raw_peer_counts = entry.get("peer_counts")
+
+        def requested_peer_count(role: str) -> Optional[int]:
+            if not isinstance(raw_peer_counts, Mapping) or role not in raw_peer_counts:
+                return None
+            val = raw_peer_counts[role]
+            if val is None:
+                return None
+            if isinstance(val, bool) or not isinstance(val, int):
+                raise ValueError(f"Invalid peer count for {ad} {role}.")
+            if val == 0:
+                return None
+            if val < 1 or val > 16:
+                raise ValueError(f"Parallel {role} count for {ad} must be between 1 and 16.")
+            return val
 
         def selected(role: str) -> List[str]:
             if pools is None:
@@ -943,27 +969,82 @@ def build_roles_from_payload(
         def assign_peers(role: str, existing: Sequence[AgentSpec]) -> List[AgentSpec]:
             paths = selected(role)
             peers = [spec for spec in existing if spec.adapter.strip().lower() == ad]
-            if not peers:
-                prefix = "Agent" if role == "builder" else "Judge"
-                return [AgentSpec(id=f"{prefix}-{ad.capitalize()}", adapter=ad,
-                                  profile_dirs=paths, model=model, reasoning_effort=effort,
-                                  focus=focus if role == "judge" else "")]
-            if len(peers) == 1:
+            prefix = "Agent" if role == "builder" else "Judge"
+            cap = ad.capitalize()
+            req_count = requested_peer_count(role)
+            if req_count is not None:
+                if req_count > len(paths):
+                    raise ValueError(
+                        f"Select at least {req_count} separate {ad} profiles to run {req_count} parallel {role}s."
+                    )
+                target_count = req_count
+            else:
+                target_count = min(len(peers), len(paths)) if peers else 1
+
+            if target_count == 1:
+                if not peers:
+                    return [AgentSpec(id=f"{prefix}-{cap}", adapter=ad,
+                                      profile_dirs=paths, model=model, reasoning_effort=effort,
+                                      focus=focus if role == "judge" else "")]
                 peer = peers[0]
-                if pools is None:
-                    return [replace(peer, profile_dirs=paths, model=model, reasoning_effort=effort,
+                new_id = f"{prefix}-{cap}" if (len(peers) > 1 and peer.id == f"{prefix}-{cap}-1") else peer.id
+                if pools is None and len(peers) == 1:
+                    return [replace(peer, id=new_id, profile_dirs=paths, model=model, reasoning_effort=effort,
                                     focus=focus if role == "judge" else peer.focus)]
-                return [replace(peer, profile_dirs=paths)]
-            # Saving the wizard must not merge two same-vendor peers into one.
-            # New failovers back up the first remaining peer for this role.
-            groups = []
-            for peer in peers:
-                old_paths = [_display_path(x, eff_home) for x in peer.profile_dirs]
-                groups.append([p for p in old_paths if p in paths])
-            known = {p for group in groups for p in group}
-            first = next((group for group in groups if group), groups[0])
-            first.extend(p for p in paths if p not in known)
-            return [replace(peer, profile_dirs=group) for peer, group in zip(peers, groups) if group]
+                return [replace(peer, id=new_id, profile_dirs=paths)]
+
+            # target_count > 1: build or preserve distinct same-vendor parallel peers.
+            kept_peers: List[AgentSpec] = list(peers[:target_count])
+            if len(kept_peers) == 1 and kept_peers[0].id == f"{prefix}-{cap}":
+                kept_peers[0] = replace(kept_peers[0], id=f"{prefix}-{cap}-1")
+            used_ids = {p.id for p in kept_peers}
+            new_ids: List[str] = []
+            seq = 1
+            while len(kept_peers) + len(new_ids) < target_count:
+                while f"{prefix}-{cap}-{seq}" in used_ids:
+                    seq += 1
+                new_id = f"{prefix}-{cap}-{seq}"
+                used_ids.add(new_id)
+                new_ids.append(new_id)
+
+            old_lists = [[_display_path(x, eff_home) for x in peer.profile_dirs] for peer in kept_peers]
+            old_lists.extend([] for _ in new_ids)
+            groups: List[List[str]] = [[] for _ in range(target_count)]
+            claimed: set[str] = set()
+            for idx, old_paths in enumerate(old_lists):
+                for p in old_paths:
+                    if p in paths and p not in claimed:
+                        groups[idx].append(p)
+                        claimed.add(p)
+                        break
+            for idx in range(target_count):
+                if not groups[idx]:
+                    for p in paths:
+                        if p not in claimed:
+                            groups[idx].append(p)
+                            claimed.add(p)
+                            break
+            for idx, old_paths in enumerate(old_lists):
+                for p in old_paths:
+                    if p in paths and p not in claimed:
+                        groups[idx].append(p)
+                        claimed.add(p)
+            rr = 0
+            for p in paths:
+                if p not in claimed:
+                    groups[rr % len(groups)].append(p)
+                    claimed.add(p)
+                    rr += 1
+            built: List[AgentSpec] = [
+                replace(peer, profile_dirs=group)
+                for peer, group in zip(kept_peers, groups[:len(kept_peers)])
+            ]
+            for new_id, group in zip(new_ids, groups[len(kept_peers):]):
+                built.append(AgentSpec(
+                    id=new_id, adapter=ad, profile_dirs=group, model=model,
+                    reasoning_effort=effort, focus=focus if role == "judge" else "",
+                ))
+            return built
 
         if is_judge and judge_backend == "host" and ad in UNSAFE_ZONE2_ADAPTERS:
             raise ValueError(
@@ -1001,8 +1082,9 @@ def build_roles_from_payload(
     new_judges.extend(custom_judges)
     for role, peers in (("Builder", new_builders), ("Judge", new_judges)):
         for peer in peers:
+            owner = f"{role} ({peer.id})" if len(peers) > 1 else role
             for path in peer.profile_dirs:
-                reserve_profile(path, role)
+                reserve_profile(path, owner)
     if copilot_cfg:
         for path in copilot_cfg["profile_dirs"]:
             reserve_profile(path, "Command Advisor")

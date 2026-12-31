@@ -138,6 +138,12 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .acc-badge.off{border-color:#695434;background:#261f14;color:var(--gold)}
 .acc-roles{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:9px 12px;background:#18191b;border-radius:8px;border:1px solid #2b2c2e}
 .acc-roles label.disabled{opacity:1;color:#dbdcde;cursor:not-allowed}
+.role-item{display:inline-flex;align-items:center;gap:6px}
+.peer-step{display:inline-flex;align-items:center;gap:2px;padding:1px 4px;border-radius:6px;border:1px solid #494b4f;background:#111215;font:700 12px var(--mono);color:var(--accent)}
+.peer-step button{min-height:22px;min-width:22px;padding:0 5px;border:none;border-radius:4px;background:#23252a;color:#f3f4f6;font:700 13px/1 var(--mono);cursor:pointer}
+.peer-step button:hover:not(:disabled){background:#3a3224;color:var(--accent);transform:none;box-shadow:none}
+.peer-step button:disabled{opacity:.42;background:transparent;color:#78797e;cursor:default}
+.peer-step strong{min-width:22px;text-align:center;font-weight:700;color:#ffc06a}
 .acc-warn{font-size:12px;color:var(--gold)}
 .acc-slots{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .slot-pill{display:inline-flex;align-items:center;gap:6px;border-radius:6px;border:1px solid #393a3c;background:#1b1c1e;font:12px/1.4 var(--mono);padding:4px 8px;color:#d8d9db;max-width:100%}
@@ -1211,10 +1217,27 @@ function addSlot(v){
 function assignRole(v,role,enabled){
   v.roles[role]=enabled;
   v.role_profiles[role]=[];
+  if(!v.peer_counts)v.peer_counts={builder:0,judge:0};
+  if(role==='builder'||role==='judge')v.peer_counts[role]=enabled?1:0;
   if(!enabled)return;
   const used=new Set(Object.values(v.role_profiles).flat());
   const free=v.profile_dirs.find(p=>!used.has(p));
   v.role_profiles[role]=[free||addSlot(v)];
+}
+function setPeerCount(v,role,delta){
+  if(!v.roles[role])return;
+  if(!v.peer_counts)v.peer_counts={builder:0,judge:0};
+  const cur=Math.max(1,Number(v.peer_counts[role]||1));
+  const next=Math.max(1,Math.min(8,cur+delta));
+  if(next===cur)return;
+  v.peer_counts[role]=next;
+  const pool=v.role_profiles[role]||(v.role_profiles[role]=[]);
+  while(pool.length<next){
+    const used=new Set(Object.values(v.role_profiles).flat());
+    const free=v.profile_dirs.find(p=>!used.has(p));
+    pool.push(free||addSlot(v));
+  }
+  renderAccountsModal();
 }
 function renderAccountsModal(){
   if(!accountsDraft)return;
@@ -1252,14 +1275,22 @@ function renderAccountsModal(){
       ?`<button type="button" class="acc-mini primary" data-device-login="${idx}">Device Login</button>
         <span class="acc-cmd"><code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`
       :`<span class="acc-cmd">Terminal login: <code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`;
+    const bCount=v.roles.builder?Math.max(1,Number(v.peer_counts?.builder||1)):0;
+    const jCount=v.roles.judge?Math.max(1,Number(v.peer_counts?.judge||1)):0;
     return `<div class="acc-card" data-vendor="${esc(v.adapter)}">
       <div class="acc-top" data-position="CLI ${idx+1} of ${d.vendors.length}${idx+1<d.vendors.length?' ↓':''}">
         <div class="acc-name"><b>${esc(v.label)}</b><code>${esc(v.adapter)}</code>${connBadge}</div>
         <span class="sub">${esc(srcBits.join(' · '))}</span>
       </div>
       <div class="acc-roles">
-        <label><input type="checkbox" data-role="builder" data-idx="${idx}" ${v.roles.builder?'checked':''} aria-label="Zone 1 Builder Team"> <span><span class="long-role">Zone 1 </span>Builder<span class="long-role"> Team</span></span></label>
-        <label class="${v.supports_judge?'':'disabled'}"><input type="checkbox" data-role="judge" data-idx="${idx}" ${v.roles.judge?'checked':''} ${v.supports_judge?'':'disabled'} aria-label="Zone 2 Judge"> <span><span class="long-role">Zone 2 </span>Judge</span></label>
+        <span class="role-item">
+          <label><input type="checkbox" data-role="builder" data-idx="${idx}" ${v.roles.builder?'checked':''} aria-label="Zone 1 Builder Team"> <span><span class="long-role">Zone 1 </span>Builder<span class="long-role"> Team</span></span></label>
+          ${v.roles.builder?`<span class="peer-step" title="Parallel builders from this CLI (each uses a separate profile)"><button type="button" data-peer-delta="${idx}:builder:-1" aria-label="Decrease parallel builders for ${esc(v.adapter)}" ${bCount<=1?'disabled':''}>−</button><strong data-peer-count="${idx}:builder">${bCount}×</strong><button type="button" data-peer-delta="${idx}:builder:1" aria-label="Add parallel builder for ${esc(v.adapter)}" ${bCount>=8?'disabled':''}>+</button></span>`:''}
+        </span>
+        <span class="role-item">
+          <label class="${v.supports_judge?'':'disabled'}"><input type="checkbox" data-role="judge" data-idx="${idx}" ${v.roles.judge?'checked':''} ${v.supports_judge?'':'disabled'} aria-label="Zone 2 Judge"> <span><span class="long-role">Zone 2 </span>Judge</span></label>
+          ${v.roles.judge?`<span class="peer-step" title="Parallel judges from this CLI (each uses a separate profile)"><button type="button" data-peer-delta="${idx}:judge:-1" aria-label="Decrease parallel judges for ${esc(v.adapter)}" ${jCount<=1?'disabled':''}>−</button><strong data-peer-count="${idx}:judge">${jCount}×</strong><button type="button" data-peer-delta="${idx}:judge:1" aria-label="Add parallel judge for ${esc(v.adapter)}" ${jCount>=8?'disabled':''}>+</button></span>`:''}
+        </span>
         <label class="${v.supports_copilot?'':'disabled'}"><input type="radio" name="copilotVendor" value="${esc(v.adapter)}" data-role="copilot" data-idx="${idx}" ${d.copilot_adapter===v.adapter?'checked':''} ${v.supports_copilot?'':'disabled'} aria-label="Command Advisor"> <span><span class="long-role">Command </span>Advisor</span></label>
       </div>
       ${v.judge_warning?`<div class="acc-warn">⚠ ${esc(v.judge_warning)}</div>`:''}
@@ -1288,6 +1319,12 @@ function renderAccountsModal(){
       renderAccountsModal();
     };
   }
+  for(const btn of $('accountsList').querySelectorAll('button[data-peer-delta]')){
+    btn.onclick=()=>{
+      const [vi,role,delta]=btn.dataset.peerDelta.split(':');
+      setPeerCount(accountsDraft.vendors[Number(vi)],role,Number(delta));
+    };
+  }
   for(const inp of $('accountsList').querySelectorAll('input[data-slot-role]')){
     inp.onchange=()=>{
       const [vi,si]=inp.dataset.slot.split(':').map(Number);
@@ -1306,7 +1343,14 @@ function renderAccountsModal(){
       else if(pool.length===1){
         inp.checked=true;
         showAccBanner('Keep one profile for each selected role, or turn off the role above.','warn');
-      }else v.role_profiles[role]=pool.filter(p=>p!==path);
+      }else{
+        v.role_profiles[role]=pool.filter(p=>p!==path);
+        if((role==='builder'||role==='judge')&&v.peer_counts&&v.peer_counts[role]>v.role_profiles[role].length){
+          v.peer_counts[role]=v.role_profiles[role].length;
+          renderAccountsModal();
+          return;
+        }
+      }
       updateAccountsSummary();
     };
   }
@@ -1332,6 +1376,9 @@ function renderAccountsModal(){
         v.profile_dirs.splice(si,1);
         for(const role of Object.keys(v.role_profiles)){
           v.role_profiles[role]=v.role_profiles[role].filter(p=>p!==removed);
+          if((role==='builder'||role==='judge')&&v.peer_counts&&v.peer_counts[role]>v.role_profiles[role].length){
+            v.peer_counts[role]=Math.max(v.roles[role]?1:0,v.role_profiles[role].length);
+          }
         }
         v.slots=(v.slots||[]).filter(s=>s.path!==removed);
         renderAccountsModal();
@@ -1358,7 +1405,7 @@ function mergeAccountStatusPreservingDraft(fresh){
   fresh.vendors=fresh.vendors.map(fv=>{
     const prev=byAd[fv.adapter];
     if(!prev)return fv;
-    return {...fv,roles:{...prev.roles},role_profiles:prev.role_profiles,profile_dirs:[...prev.profile_dirs]};
+    return {...fv,roles:{...prev.roles},peer_counts:{...(prev.peer_counts||{})},role_profiles:prev.role_profiles,profile_dirs:[...prev.profile_dirs]};
   });
   fresh.copilot_adapter=accountsDraft.copilot_adapter;
   accountsDraft=fresh;
@@ -1463,6 +1510,10 @@ $('saveAccountsBtn').onclick=async()=>{
       builder:!!v.roles.builder,
       judge:!!v.roles.judge,
       copilot:accountsDraft.copilot_adapter===v.adapter,
+      peer_counts:{
+        builder:v.roles.builder?Math.max(1,Number(v.peer_counts?.builder||1)):0,
+        judge:v.roles.judge?Math.max(1,Number(v.peer_counts?.judge||1)):0,
+      },
       profile_dirs:v.profile_dirs,
       role_profiles:v.role_profiles,
       model:v.model,
@@ -1639,6 +1690,8 @@ const vi={
  'Sign in before starting a round.':'Đăng nhập trước khi chạy.',
  'Project overview':'Tổng quan dự án','Live pipeline':'Quy trình trực tiếp','Round limit':'Số vòng tối đa','Messages':'Tin nhắn','CLI accounts':'Tài khoản CLI',
  'Zone 1 Builder Team':'Nhóm xây dựng vùng 1','Zone 2 Judge':'Giám khảo vùng 2','Remove failover slot':'Xóa hồ sơ dự phòng',
+ 'Parallel builders from this CLI (each uses a separate profile)':'Số agent xây dựng chạy song song từ CLI này (mỗi agent dùng một hồ sơ riêng)',
+ 'Parallel judges from this CLI (each uses a separate profile)':'Số giám khảo chạy song song từ CLI này (mỗi giám khảo dùng một hồ sơ riêng)',
  'Select at least two builders. Failover profiles back up a builder and do not count as peers.':'Chọn ít nhất hai thành viên xây dựng. Hồ sơ dự phòng không được tính là thành viên riêng.',
  'Each profile can serve one role. Add a failover slot or free this profile first.':'Mỗi hồ sơ chỉ đảm nhiệm một vai trò. Hãy thêm hồ sơ dự phòng hoặc bỏ vai trò hiện tại.',
  'Keep one profile for each selected role, or turn off the role above.':'Giữ một hồ sơ cho mỗi vai trò đã chọn hoặc bỏ chọn vai trò ở trên.',
@@ -1703,6 +1756,9 @@ function tr(s){
     .replace(/^Review /,'Xem lại ').replace(/^Council pending/,'Đang chờ hội đồng')
     .replace(/No tests discovered$/,'Không tìm thấy bài kiểm tra').replace(/No verification command$/,'Chưa đặt lệnh kiểm tra').replace(/Verification exit (-?\d+)$/,'Mã thoát kiểm tra $1')
     .replace(/^Failover role for /,'Vai trò dự phòng cho ').replace(/^Remove slot /,'Xóa hồ sơ ')
+    .replace(/^Add parallel builder for /,'Thêm agent xây dựng song song cho ').replace(/^Decrease parallel builders for /,'Giảm agent xây dựng song song cho ')
+    .replace(/^Add parallel judge for /,'Thêm giám khảo song song cho ').replace(/^Decrease parallel judges for /,'Giảm giám khảo song song cho ')
+    .replace(/^Select at least (\d+) separate (\w+) profiles to run (\d+) parallel (builder|judge)s\.$/,'Chọn ít nhất $1 hồ sơ $2 riêng để chạy $3 $4 song song.')
     .replace(/^Builder for /,'Xây dựng với ').replace(/^Judge for /,'Giám khảo với ').replace(/^Advisor for /,'Cố vấn với ')
     .replace(/^Device login exited with status (.+)\.$/,'Đăng nhập thiết bị kết thúc với mã $1.').replace(/^Device login error /,'Lỗi đăng nhập thiết bị ')
     .replace(/^Failed to load accounts: /,'Không tải được tài khoản: ').replace(/CLI not on PATH · /,'Không tìm thấy CLI trên PATH · ').replace(/\$HOME session/,'Phiên $HOME')

@@ -143,7 +143,7 @@ Mục này chỉ xuất hiện phía trên bảng chung khi có việc cần x�
 
 ### Kết Nối Tài Khoản & Phân Vai (`Accounts & Roles`)
 Bấm **`Tài khoản & Vai trò`** trên thanh tiêu đề để quản lý cả 5 CLI (`codex`, `agy`, `claude`, `grok`, `opencode`) ngay trên trình duyệt mà không cần sửa tay `foundry.toml`:
-- Nhập phiên OAuth từ `$HOME` an toàn (không bao giờ đụng `~/.ssh`, `~/.aws`, `~/.gnupg`), chạy `Device Login` 1 chạm cho Codex (`codex login --device-auth`), tích chọn vai **Builder**, **Giám Khảo Zone 2** (`opencode` tự khóa ở chế độ host vì thiếu cờ chỉ đọc), **Cố Vấn Điều Hành**, thêm slot dự phòng (`+ Add Failover Slot`) và bấm lưu để nạp nóng.
+- Nhập phiên OAuth từ `$HOME` an toàn (không bao giờ đụng `~/.ssh`, `~/.aws`, `~/.gnupg`), chạy `Device Login` 1 chạm cho Codex (`codex login --device-auth`), tích chọn vai **Builder**, **Giám Khảo Zone 2** (`opencode` tự khóa ở chế độ host vì thiếu cờ chỉ đọc), **Cố Vấn Điều Hành**, tăng/giảm số agent chạy **song song cùng hãng** bằng nút **`− 2× +`** (mỗi agent tự cấp một thư mục hồ sơ tách biệt — ví dụ chạy `2× OpenAI Codex` hoặc `4× AGY` cùng lúc), thêm slot dự phòng xoay vòng khi hết quota 429 (`+ Add Failover Slot`), và bấm lưu để nạp nóng vào `foundry.toml`.
 - Thanh tiêu đề tách bạch trạng thái vòng chạy (**Đang nghỉ / Đang chạy / Tạm dừng**) với trạng thái đăng nhập (**Đăng nhập / Đã đăng nhập / Chỉ mô phỏng**). Mỗi thư mục hồ sơ chỉ phục vụ một vai trò; các slot `agy` truyền cờ `--no-server` để không dùng chung daemon OAuth khi chuyển slot dự phòng.
 
 ---

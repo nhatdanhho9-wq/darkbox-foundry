@@ -427,6 +427,105 @@ class AccountsWizard(unittest.TestCase):
         self.assertIn(".acc-cmd,.acc-cmd code{font-size:15px", html)
         self.assertIn("CLI ${idx+1} of ${d.vendors.length}", html)
         self.assertIn("#accountsSummary{grid-column:1/-1;grid-row:1;font-size:13px", html)
+        self.assertIn("data-peer-delta", html)
+
+    def test_parallel_same_vendor_peers_scale_up_backup_validate_and_scale_down(self):
+        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")
+        original = self.cfg.read_bytes()
+
+        # Reject 2 parallel builders with only 1 profile slot.
+        code, bad = self.call(base, "/api/accounts/save", {
+            "copilot_adapter": "",
+            "vendors": [{
+                "adapter": "codex",
+                "builder": True,
+                "judge": False,
+                "peer_counts": {"builder": 2, "judge": 0},
+                "profile_dirs": ["~/.darkbox-profiles/codex-main"],
+                "role_profiles": {"builder": ["~/.darkbox-profiles/codex-main"]},
+            }],
+        })
+        self.assertEqual(code, 400, bad)
+        self.assertIn("at least 2 separate codex profiles", bad["error"])
+        self.assertEqual(self.cfg.read_bytes(), original)
+
+        # Reject sibling overlap across 2 parallel Codex builders.
+        code, overlap = self.call(base, "/api/accounts/save", {
+            "copilot_adapter": "",
+            "vendors": [{
+                "adapter": "codex",
+                "builder": True,
+                "judge": False,
+                "peer_counts": {"builder": 2, "judge": 0},
+                "profile_dirs": ["~/codex-a", "~/codex-a/nested"],
+                "role_profiles": {"builder": ["~/codex-a", "~/codex-a/nested"]},
+            }],
+        })
+        self.assertEqual(code, 400, overlap)
+        self.assertIn("separate profile", overlap["error"])
+        self.assertEqual(self.cfg.read_bytes(), original)
+
+        # Scale up to 2 parallel OpenAI Codex builders + 1 failover backup + 2 parallel Codex judges.
+        code, saved = self.call(base, "/api/accounts/save", {
+            "copilot_adapter": "",
+            "vendors": [{
+                "adapter": "codex",
+                "builder": True,
+                "judge": True,
+                "peer_counts": {"builder": 2, "judge": 2},
+                "profile_dirs": [
+                    "~/.darkbox-profiles/codex-main",
+                    "~/.darkbox-profiles/codex-slot-2",
+                    "~/.darkbox-profiles/codex-slot-3",
+                    "~/.darkbox-profiles/codex-slot-4",
+                    "~/.darkbox-profiles/codex-slot-5",
+                ],
+                "role_profiles": {
+                    "builder": [
+                        "~/.darkbox-profiles/codex-main",
+                        "~/.darkbox-profiles/codex-slot-2",
+                        "~/.darkbox-profiles/codex-slot-3",
+                    ],
+                    "judge": [
+                        "~/.darkbox-profiles/codex-slot-4",
+                        "~/.darkbox-profiles/codex-slot-5",
+                    ],
+                },
+            }],
+        })
+        self.assertEqual(code, 200, saved)
+        self.assertEqual(saved["slot_validation"]["builder_slots"], 2)
+        self.assertTrue(saved["slot_validation"]["ok"])
+        parsed = tomllib.loads(self.cfg.read_text(encoding="utf-8"))
+        self.assertEqual(len(parsed["builders"]), 2)
+        self.assertEqual(parsed["builders"][0]["profile_dirs"], [
+            "~/.darkbox-profiles/codex-main",
+            "~/.darkbox-profiles/codex-slot-3",
+        ])
+        self.assertEqual(parsed["builders"][1]["profile_dir"], "~/.darkbox-profiles/codex-slot-2")
+        self.assertEqual([j["id"] for j in parsed["judges"]], ["Judge-Codex-1", "Judge-Codex-2"])
+        self.assertEqual([j["profile_dir"] for j in parsed["judges"]], [
+            "~/.darkbox-profiles/codex-slot-4",
+            "~/.darkbox-profiles/codex-slot-5",
+        ])
+
+        code, state = self.call(base, "/api/accounts")
+        self.assertEqual(code, 200)
+        codex = next(v for v in state["vendors"] if v["adapter"] == "codex")
+        self.assertEqual(codex["peer_counts"], {"builder": 2, "judge": 2})
+
+        # Scale down 2 parallel judges -> 1 judge keeping both slots as failover backups.
+        codex["peer_counts"]["judge"] = 1
+        code, shrunk = self.call(base, "/api/accounts/save", state)
+        self.assertEqual(code, 200, shrunk)
+        parsed2 = tomllib.loads(self.cfg.read_text(encoding="utf-8"))
+        self.assertEqual(len(parsed2["builders"]), 2)
+        self.assertEqual(len(parsed2["judges"]), 1)
+        self.assertEqual(parsed2["judges"][0]["id"], "Judge-Codex")
+        self.assertEqual(parsed2["judges"][0]["profile_dirs"], [
+            "~/.darkbox-profiles/codex-slot-4",
+            "~/.darkbox-profiles/codex-slot-5",
+        ])
 
 
 if __name__ == "__main__":

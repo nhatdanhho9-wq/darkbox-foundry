@@ -561,7 +561,22 @@ class MCPServer:
                 print(json.dumps(response, separators=(",", ":")), flush=True)
 
     def http(self, handler):
+        body_read = False
+
+        def drain_unread():
+            nonlocal body_read
+            if body_read:
+                return
+            body_read = True
+            try:
+                cl = int(handler.headers.get("Content-Length") or "0")
+                if 0 < cl <= 65536:
+                    handler.rfile.read(cl)
+            except (ValueError, OSError):
+                pass
+
         def send(code, payload=None, extra_headers=None):
+            drain_unread()
             data = b"" if payload is None else json.dumps(payload).encode()
             if extra_headers:
                 handler.send_response(code)
@@ -594,6 +609,7 @@ class MCPServer:
         if negotiated is not None and negotiated not in PROTOCOL_VERSIONS:
             return send(400, {"error": "Unsupported MCP-Protocol-Version"})
         try:
+            body_read = True
             raw_body = _read_http_body(handler, limit=1024 * 1024)
         except OverflowError:
             return send(413, {"error": "Request too large"})
