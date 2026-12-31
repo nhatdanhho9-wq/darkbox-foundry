@@ -59,7 +59,7 @@ python3 -m darkbox_foundry.cli -c foundry.toml serve --host 0.0.0.0 --port 8787 
      - Paste `https://<your-domain>/mcp` into **MCP Server URL**.
      - Leave **Client ID** and **Client secret** **empty** (Gemini discovers DarkBox's OAuth 2.1 metadata and registers automatically via DCR).
      - Click **Next** -> confirm -> when DarkBox's **MCP Access** consent page opens, paste your **DarkBox MCP Token** and click **Authorize & Connect**.
-     - All **12 DarkBox tools** appear immediately (`darkbox_projects`, `darkbox_status`, `darkbox_directive`, `darkbox_screenshot`, etc.) so you can create projects and steer runs directly from Gemini Web!
+     - All **12 DarkBox tools** appear immediately (`darkbox_projects`, `darkbox_status`, `darkbox_directive`, `darkbox_run_control`, `darkbox_screenshot`, etc.) so you can create projects, steer runs, or trigger a **Judge-only re-evaluation** (`darkbox_run_control(action="judge", mode="council")`, skipping Zone 1 builders) directly from Gemini Web!
   3. **ChatGPT Web & Claude.ai Web:** Add `https://<your-domain>/mcp` as a custom remote MCP connector; both support the same OAuth 2.1 DCR + PKCE `S256` flow (or static `Authorization: Bearer <token>` where supported).
 - **Security rule:** Off-box requests to `POST /mcp` without a valid Bearer token or OAuth access token fail closed with **`HTTP 401`** and a RFC 9728 `WWW-Authenticate` header. Only the holder of the DarkBox MCP Token can approve the `/oauth/authorize` consent screen. MCP never exposes an arbitrary host root shell and never returns raw OAuth credentials.
 

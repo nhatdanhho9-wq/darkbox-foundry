@@ -27,6 +27,7 @@ from .hud_address import bind_host
 from .preview import Preview
 from . import accounts, advisor as advisor_api, live, settings
 from .http_body import read_http_body
+from .judge import run_hybrid_judge
 from .mcp_server import PROTOCOL_VERSIONS
 from .sandbox import run_foundry_loop
 from .separate_box import SeparateBoxManager
@@ -412,6 +413,79 @@ def create_hud_server(
         bg_thread.start()
         return True
 
+    def _launch_judge_only(mode: str = "council") -> bool:
+        with worker_lock:
+            if _running():
+                return False
+            run_builders = list(builders_list)
+            run_judges = list(judges_list)
+            run_language = languages["report_language"]
+            pass_thr = int(tuning["pass_threshold"])
+            worker_state["last_result"] = None
+            worker_state["running"] = True
+            worker_state["error"] = ""
+
+        def _bg_judge() -> None:
+            pipeline = live.Pipeline(ops_room_dir)
+            try:
+                builder_profiles = [pathlib.Path(p).expanduser() for b in run_builders for p in b.profile_dirs]
+                judge_res = run_hybrid_judge(
+                    workspace_dir,
+                    ops_room_dir,
+                    run_judges,
+                    verify_cmd=verify_cmd,
+                    pass_threshold=pass_thr,
+                    mode=mode,
+                    report_language=run_language,
+                    arsenal_dir=arsenal_dir,
+                    profile_dirs=builder_profiles,
+                    executor=executor,
+                    builder_results=None,
+                    pipeline=pipeline,
+                    demo=backend == "demo",
+                    backend=backend,
+                    judge_backend=judge_backend,
+                    docker_image=docker_image,
+                    docker_network=docker_network,
+                )
+                verdict_msg = (
+                    f"PASS={judge_res['final_pass']} | Score={judge_res['final_score']}/100 | mode={mode} (judge-only)\n"
+                    f"Layer1={json.dumps(judge_res['layer1']['checks'], ensure_ascii=False)}"
+                )
+                council = judge_res["layer2"]
+                if council.get("skipped"):
+                    verdict_msg += f"\nCouncil skipped ({council['reason']})"
+                else:
+                    verdict_msg += (
+                        f"\nCouncil: {council['judges_ok']}/{council['judges_total']} valid votes, "
+                        f"{council['pass_votes']} approved, {council['quorum_needed']} required"
+                    )
+                blockers = council.get("blockers") or []
+                if blockers:
+                    verdict_msg += "\nBlockers: " + " ; ".join(blockers[:5])
+                inject_board_note(workspace_dir, "HOST GATE VERDICT — Judge Only", verdict_msg)
+                worker_state["last_result"] = {
+                    "ok": True,
+                    "mode": "judge_only",
+                    "judge_mode": mode,
+                    "judge": judge_res,
+                    "stop_reason": f"JUDGE_ONLY_DONE(score={judge_res['final_score']})",
+                }
+            except Exception as error:
+                worker_state["error"] = f"Judge run failed ({type(error).__name__}). Check the server log."
+                raise
+            finally:
+                pipeline.phase("IDLE")
+                with worker_lock:
+                    worker_state["running"] = False
+                    worker_state["thread"] = None
+
+        bg_thread = threading.Thread(target=_bg_judge, daemon=True)
+        with worker_lock:
+            worker_state["thread"] = bg_thread
+        bg_thread.start()
+        return True
+
     class HudHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
             return
@@ -759,7 +833,7 @@ def create_hud_server(
                 )
                 return
             with worker_lock:
-                if parsed.path == "/api/new-project" and _running():
+                if parsed.path in ("/api/new-project", "/api/judge") and _running():
                     self._send(409, b'{"ok":false,"error":"Wait for the current run to finish."}', "application/json")
                     return
                 starts_run = body.get("auto_run") and (
@@ -1229,6 +1303,14 @@ def create_hud_server(
                     inject_board_note(workspace_dir, "HUMAN OPERATOR", f"NEW PROJECT GOAL ({title}):\n{goal}")
                 res["engine_started"] = _launch_background_rounds(rounds) if (body.get("auto_run") and goal) else False
                 self._send(200, json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json")
+                return
+            if parsed.path == "/api/judge":
+                jmode = str(body.get("mode") or "council").strip().lower()
+                if jmode not in ("fast", "council"):
+                    self._send(400, b'{"ok":false,"error":"invalid_judge_mode"}', "application/json")
+                    return
+                started = _launch_judge_only(jmode)
+                self._send(200, json.dumps({"ok": True, "judge_started": started, "mode": jmode}).encode("utf-8"), "application/json")
                 return
             if parsed.path == "/api/toggle-pause":
                 if pause_file.exists():

@@ -32,7 +32,7 @@ DarkBox Foundry is a **Dual-Zone Multi-CLI Agent Factory** with explicit, audite
 
 | Path | Responsibility |
 |---|---|
-| `darkbox_foundry/cli.py` | CLI entrypoint (`up`, `doctor`, `demo`, `init`, `sync-skills`, `capabilities`, `run`, `serve`, `judge`, `list-runs`, `switch-run`) |
+| `darkbox_foundry/cli.py` | CLI entrypoint (`up`, `doctor`, `demo`, `init`, `sync-skills`, `capabilities`, `run`, `serve`, `judge`, `mcp`, `list-runs`, `switch-run`) |
 | `darkbox_foundry/doctor.py` | `>= 2` CLI slot checks, `$HOME` & isolated profile OAuth discovery, `--seed-profiles`, Docker daemon/image checks, `foundry.toml` generator |
 | `darkbox_foundry/adapters.py` | Headless command & env builder for `codex`, `claude`, `grok`, `agy`, `opencode`, `custom` (local, Docker Zone 1/2, SSH flags, and `profile_dirs` slot failover) |
 | `darkbox_foundry/ssh_backend.py` | Universal remote Linux VM/VPS SSH execution backend (`backend = "ssh"`, `[ssh]` strict validation, POSIX `shlex.quote()` safety) |

@@ -1,5 +1,10 @@
 # DarkBox Foundry 0.4.3 verification
 
+## Round 014 · Final v0.4.3 Release Verification (OAuth 2.1 DCR, Profile Emails, Per-Row Login, Judge-Only)
+
+- **Linux `lab-box` (`a608ca9`):** Layer 1 Host Gate scored **`100/100` (`PASS`)** with **`228` passing tests (`0` failures, `0` skipped)** in 62.053s, `scan_secret_hygiene(check_private_ips=True)` returned `{"clean": true, "hits": []}`, and Chromium verified 32 refreshed desktop (`1440×900`) and mobile (`390×844`) EN/VI captures (`0px` overflow, `0` console errors). The independent 3-Vendor Zone 2 Council ran live across all 3 vendors (`Judge-AGY` `93/100 PASS`, `Judge-Astra` `82/100`, `Judge-Grok` `67/100`, hybrid `86.5/100`).
+- **Live Consumer Gemini Web MCP & Windows 11 Verification:** Consumer `gemini.google.com` completed live HTTPS OAuth 2.1 DCR + PKCE `S256` (`/.well-known/*`, `/oauth/register`, `/oauth/authorize`, `/oauth/token`), `HEAD /mcp`, and `Transfer-Encoding: chunked` JSON-RPC across all 12 tools (verified via `tests/test_mcp_oauth.py` and `tests/test_mcp_full_12_tools_real_mode.py`). Windows 11 verified isolated `USERPROFILE`/`HOMEDRIVE`/`HOMEPATH` CLI execution, early-4xx HTTP body draining, same-vendor parallel peer scaling (`− N× +`), per-row `Device Login` / `Copy login`, 1-click role move/auto-swap, and 1-click **Re-run Judge** (`POST /api/judge` + MCP `darkbox_run_control(action="judge")`, verified in `tests/test_judge_only.py`).
+
 ## Round 013 · Loopback and local telemetry
 
 The Linux suite passed 217 tests in 58.650 seconds with no skips. Fresh CLI demos accepted MCP initialization, tool listing, status and PNG reads over IPv4 loopback, lowercase and uppercase localhost, and IPv6 loopback. The IPv6 test used an isolated network namespace because the VM disables IPv6 on its main loopback device. The wildcard listener returned HTTP 401 for missing and incorrect tokens and HTTP 200 for the configured token.

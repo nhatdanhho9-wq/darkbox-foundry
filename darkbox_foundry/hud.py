@@ -446,7 +446,9 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 .role-tag{font:700 9.5px/1 var(--mono);letter-spacing:.4px;text-transform:uppercase;padding:2.5px 5px;border-radius:4px;border:1px solid var(--role-pill-bd);background:var(--role-pill-bg);color:var(--role-pill-fg);flex:none}
 #agents .role-card small{display:block;color:#bfc6d4;min-width:0;max-width:100%;overflow:hidden}
 #agents .identity,.slot-pill .identity{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%}
-#agents .identity{display:block;font:11.5px/1.5 Arial,sans-serif;letter-spacing:-.12px}
+#agents .identity{display:block;font:11.5px/1.45 Arial,sans-serif;white-space:normal;overflow-wrap:anywhere;color:#bfc6d4}
+#agents .identity .slot-sep{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#agents .identity .slot-email{display:block;font:11px/1.35 var(--mono);color:#dce4f2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px}
 .slot-pill .identity{flex:0 1 auto;white-space:normal;overflow-wrap:anywhere}
 .slot-pill .slot-email{display:inline-block;max-width:100%}
 .slot-pill button{flex:none}
@@ -467,11 +469,11 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #agents .cooldown .role-state .state-pill{border-color:#ef4444;background:#4a131a;color:#fecaca}
 #agents .cooldown .role-state time{color:#fecaca}
 .gauges{display:grid;grid-template-columns:1fr 1fr;gap:5px;border-top:1px solid rgba(148,163,184,.16);padding-top:7px}
-.gauge{display:grid;justify-items:center;gap:2px;padding:3px 2px 2px;border-radius:6px;background:rgba(9,11,16,.48);font:600 10.5px/1.2 var(--mono);color:#9aa3b5}
+.gauge{display:grid;justify-items:center;gap:2px;padding:3px 2px 2px;border-radius:6px;background:rgba(9,11,16,.48);font:600 10.5px/1.2 var(--mono);color:#b8c2d4}
 .gauge svg{width:42px;height:42px}
-.gauge.na circle:first-child{stroke:#333a4a;stroke-dasharray:3 3}
-.gauge time{color:#dce0e7;font-variant-numeric:tabular-nums}
-.gauge.na time{color:#8892a4}
+.gauge.na circle:first-child{stroke:#4e5870;stroke-dasharray:3 3}
+.gauge time{color:#e2e8f0;font-variant-numeric:tabular-nums}
+.gauge.na time{color:#b8c2d4}
 .gauge.full{color:#34d399}.gauge.low{color:#fbbf24}.gauge.critical{color:#f87171}.gauge.critical svg{animation:heat 1.4s ease-in-out infinite}
 @keyframes pulseRing{from{box-shadow:0 0 0 0 currentColor}to{box-shadow:0 0 0 8px transparent}}
 @keyframes scanSweep{from{background-position:100% 0}to{background-position:0 0}}
@@ -587,7 +589,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
   </section>
  </div>
  <div class="stack" id="insights">
-  <section id="review"><div class="head spread"><h2><i data-icon="shield"></i>Zone 2 Council</h2><span id="councilPill"></span></div>
+  <section id="review"><div class="head spread"><h2><i data-icon="shield"></i>Zone 2 Council</h2><div class="flex"><button type="button" class="acc-mini" id="judgeBtn" title="Run Layer 1 + Zone 2 Judge Council without running Zone 1 Builders">Re-run Judge</button><span id="councilPill"></span></div></div>
    <div class="pad" id="councilBox"></div>
    <div class="pad" id="slotState" hidden></div>
   </section>
@@ -877,9 +879,10 @@ function renderRoles(d,status){
     const slot=a.active_slot?`Slot ${a.active_slot}/${a.slot_count}`:(a.adapter?'Cooling down':'Unbound');
     const detail=slot+(a.account_email?' · '+a.account_email:'');
     const extra=[advisor?a.adapter:'',a.failovers?a.failovers+' failovers':'',r.vision?'Vision':''].filter(Boolean).join(' · ');
+    const identityHtml=`${esc(slot)}${a.account_email?` <span class="slot-sep">·</span> <span class="slot-email">${esc(a.account_email)}</span>`:''}`;
     return `<div class="role-card ${role==='builders'?'builder':advisor?'advisor':'judge'}-card ${state}" data-role-type="${role}">
       <div class="role-top"><b title="${esc(a.model||a.adapter||'')}">${esc(label)}</b><span class="role-tag">${roleTag}</span></div>
-      <small><span class="identity" title="${esc(detail)}">${esc(detail)}</span>${esc(extra)}</small>
+      <small><span class="identity" title="${esc(detail)}">${identityHtml}</span>${esc(extra)}</small>
       <span class="role-state"><i></i><span class="state-pill">${cooling?'COOLDOWN':started?'WORKING':'IDLE'}</span>${timer}</span>
       <span class="gauges">${gauge('5h',q.five_hour_remaining_pct,q.five_hour_resets_at)}${gauge('7d',q.weekly_remaining_pct,q.weekly_resets_at)}</span></div>`;
   }
@@ -973,6 +976,7 @@ function render(d){
   $('switchBtn').disabled=!runs.length;
   $('switchRunning').hidden=!d.running;
   $('newBtn').disabled=d.running;
+  $('judgeBtn').disabled=!!d.running;
   if(latest.board_md!==d.board_md){
     if(latest.runs?.active_workspace.title!==d.runs.active_workspace.title)expanded=false;
     board(d.board_md);
@@ -1082,6 +1086,12 @@ async function send(run){
 $('compose').onsubmit=e=>{e.preventDefault();send(true);};
 $('noteBtn').onclick=()=>send(false);
 $('pauseBtn').onclick=()=>post('toggle-pause');
+$('judgeBtn').onclick=async()=>{
+  $('judgeBtn').disabled=true;
+  const r=await post('judge',{mode:'council'});
+  if(r)tell(latest.backend==='demo'?'Demo Judge re-run started.':'Zone 2 Judge re-run started (Builders skipped).');
+  else $('judgeBtn').disabled=!!latest.running;
+};
 $('orderBtn').onclick=()=>{
   newest=!newest;
   $('orderBtn').textContent=newest?'Newest first':'Oldest first';
@@ -1786,6 +1796,8 @@ const vi={
  'Unbound':'Chưa gán','Stop separate box':'Đóng hộp riêng','Separate box stopped.':'Đã đóng hộp riêng.',
  'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','No archived projects':'Chưa có dự án lưu','Select saved project...':'Chọn dự án đã lưu...','Archived projects':'Dự án đã lưu',
  'Final Score':'Điểm tổng','Tools':'Công cụ','Builders':'Nhóm xây dựng','Merge & Git':'Hợp nhất & Git','Layer 1 Gate':'Kiểm tra tầng 1','Zone 2 Council':'Hội đồng vùng 2',
+ 'Re-run Judge':'Chấm lại','Run Layer 1 + Zone 2 Judge Council without running Zone 1 Builders':'Chỉ chạy Kiểm tra tầng 1 + Hội đồng Giám khảo Zone 2 (bỏ qua đội Builder Zone 1)',
+ 'Zone 2 Judge re-run started (Builders skipped).':'Đã chạy lại Hội đồng Giám khảo Zone 2 (bỏ qua đội Builder).','Demo Judge re-run started.':'Đã chạy lại vòng chấm mô phỏng.',
  'Action Needed':'Cần Bạn Hỗ Trợ','+ Attach Tool':'+ Gắn công cụ','Connect MCP':'Kết nối MCP',
  'Command Advisor':'Cố Vấn Điều Hành','AI reports':'Báo cáo AI','Read-only':'Chỉ đọc','Ask Advisor':'Hỏi cố vấn',
  'No advisor account is bound yet. Assign a CLI or AGY slot for web chat, or connect your own AI.':'Chưa gán tài khoản cho cố vấn. Chọn tài khoản CLI hoặc AGY để trò chuyện trên web, hoặc kết nối AI của bạn.',
