@@ -332,6 +332,18 @@ class AutoVerifyAndSSHLayer1Tests(unittest.TestCase):
             self.assertNotEqual(seen_argvs[0][0], "docker")
             self.assertTrue(any("rm -rf /workspace/round-abc" in " ".join(a) for a in seen_argvs))
 
+    def test_hud_locks_vendor_badges_1step_switch_1line_accounts_and_verify_input(self):
+        from darkbox_foundry.hud import HUD_HTML
+
+        # Hard-Gate UI regression locks for human-caught UX fixes:
+        self.assertIn("vendor-pill", HUD_HTML)
+        self.assertIn("model-chip", HUD_HTML)
+        self.assertIn("$('runSelect').onchange=()=>openSwitchModal();", HUD_HTML)
+        self.assertNotIn('<button id="switchBtn">', HUD_HTML)
+        self.assertIn('class="slot-actions"', HUD_HTML)
+        self.assertIn('id="projectSource"', HUD_HTML)
+        self.assertIn('id="projectVerify"', HUD_HTML)
+
 
 if __name__ == "__main__":
     unittest.main()
