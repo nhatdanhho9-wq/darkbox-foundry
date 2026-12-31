@@ -2,9 +2,8 @@
 # Attach via `--pack packs/mcp-and-bridge.toml` or `packs = ["packs/mcp-and-bridge.toml"]` under `[foundry]`.
 # DarkBox probes every declared `[[tools]]` automatically into `/workspace/CAPABILITY_MAP.md`
 # and the Live Web HUD so all builders & judges know connected bridges without repeated manual prompts.
-# Combine with `packs/mobile-adb.toml` when also attaching a physical Android phone over ADB.
-# Mobile app testing tip: to test Android + iOS simulators side-by-side without cramming heavy SDKs into Docker,
-# run a host-side MCP bridge such as `mobile-runner` on the host OS and attach its endpoint via `[[tools]]` or HUD `+ Attach Tool / Device`.
+# Combine with `packs/mobile-adb.toml` when attaching a physical Android phone or PC emulator (LDPlayer, BlueStacks, Android Studio) over ADB.
+# Universal plug-in tip: attach any external MCP server, local HTTP bridge, USB/device service, or SSH/Tailscale SSH target via `[[tools]]` or HUD `+ Attach Tool / Device` (see `docs/MCP_GUIDE.md`).
 
 [pack]
 name = "mcp-and-bridge"
