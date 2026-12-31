@@ -22,6 +22,7 @@ FROM ubuntu:24.04
 
 ARG INSTALL_CLIS="codex claude"
 ARG INSTALL_BROWSER="0"
+ARG PLAYWRIGHT_DOWNLOAD_HOST=""
 ARG INSTALL_TOOLCHAINS=""
 ARG EXTRA_NPM_PACKAGES=""
 ARG NODE_MAJOR="22"
@@ -74,16 +75,17 @@ RUN set -eux; \
       /opt/rust/cargo/bin/rustc --version && /opt/rust/cargo/bin/cargo --version; \
     fi
 
-# Optional Chromium + Playwright for real headless UI testing & screenshots inside Docker
+# Optional Chromium / Chrome + Playwright for real headless UI testing & screenshots inside Docker
 RUN set -eux; \
     case "${INSTALL_BROWSER:-0}" in \
-      1|true|TRUE|yes|YES) \
+      1|true|TRUE|yes|YES|chromium) \
         pip3 install --break-system-packages --no-cache-dir playwright; \
         mkdir -p /opt/pw-browsers; \
         playwright install-deps chromium; \
         ok=0; \
         for attempt in 1 2 3; do \
-          if PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=180000 \
+          if env ${PLAYWRIGHT_DOWNLOAD_HOST:+PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST:-}"} \
+             PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=180000 \
              playwright install chromium; then \
             ok=1; break; \
           fi; \
@@ -92,8 +94,13 @@ RUN set -eux; \
         test "${ok:-0}" = "1"; \
         chmod -R a+rX /opt/pw-browsers; \
         rm -rf /var/lib/apt/lists/* ;; \
+      chrome) \
+        pip3 install --break-system-packages --no-cache-dir playwright; \
+        playwright install-deps chrome; \
+        playwright install chrome; \
+        rm -rf /var/lib/apt/lists/* ;; \
       0|false|FALSE|no|NO|"") ;; \
-      *) echo "Unsupported INSTALL_BROWSER value: ${INSTALL_BROWSER:-0} (expected: 0|1|true|false)" >&2; exit 1 ;; \
+      *) echo "Unsupported INSTALL_BROWSER value: ${INSTALL_BROWSER:-0} (expected: 0|1|chromium|chrome|true|false)" >&2; exit 1 ;; \
     esac
 
 # Install selectable vendor AI CLIs into /usr/local/bin so `--backend docker` never hits

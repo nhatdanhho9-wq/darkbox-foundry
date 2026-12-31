@@ -51,7 +51,7 @@ DarkBox Foundry is a **Dual-Zone Multi-CLI Agent Factory** with explicit, audite
 | `darkbox_foundry/web.py` + `hud.py` | Zero-dependency `ThreadingHTTPServer` Live Web HUD (`/`, `/demo/pulse`, `/api/live`, `/api/accounts*`, `/api/advisor`, `/api/file`, `/api/img`, `/api/inject`, `/api/new-project`, `/api/switch-run`, `/api/toggle-pause`) |
 | `darkbox_foundry/demo.py` | Zero-credential disposable demo workspace (`foundry demo`) with sample Pulse preview & `pulse.png` gallery |
 | `install.sh`, `install.ps1`, `start.sh`, `start.bat` | Zero-prereq blank-machine installers (Linux/macOS/VPS + Windows `winget`) and 1-command `foundry up` launchers |
-| `Dockerfile.sandbox` + `docker-compose.yml` | Hardened Zone 1 container image with `ARG INSTALL_CLIS` selectable vendor CLI installation |
+| `Dockerfile.sandbox` + `docker-compose.yml` | Hardened Zone 1 container image with `ARG INSTALL_CLIS`, `ARG INSTALL_BROWSER` (`chromium`/`chrome`), and `ARG INSTALL_TOOLCHAINS` (`rust`, `go`, `ffmpeg`, `adb`, `db`) |
 | `packs/*.toml` | 5 ready-to-use environment packs (`web-fullstack`, `rust-web3`, `gpu-ml`, `mobile-adb`, `mcp-and-bridge`) |
 
 ---
@@ -176,17 +176,19 @@ Inspect these JSON fields:
 
 Skip this phase **only** if running with `--backend local` on a machine without Docker.
 
-`Dockerfile.sandbox` installs Node.js 22 LTS, Python 3, `build-essential`, `git`, `ripgrep`, `jq`, and selectable vendor CLIs via `ARG INSTALL_CLIS` into `/usr/local/bin` for the non-root `foundry` user (UID `10001`).
+`Dockerfile.sandbox` installs Node.js 22 LTS, Python 3, `build-essential`, `git`, `ripgrep`, `jq`, and selectable vendor CLIs via `ARG INSTALL_CLIS` into `/usr/local/bin` for the non-root `foundry` user (UID `10001`). Add `--build-arg INSTALL_BROWSER=1` (or `chrome`) for headless browser QA inside Docker and `--build-arg INSTALL_TOOLCHAINS="rust go ffmpeg adb db"` for optional language/runtime toolchains.
 
-**AI Action — Build Image Matching the User's Installed CLIs:**
+**AI Action — Build Image Matching the User's Installed CLIs & Stack:**
 
 ```bash
 # Default (installs @openai/codex + @anthropic-ai/claude-code):
 docker build -f Dockerfile.sandbox -t darkbox-foundry-sandbox:latest .
 
-# Or select specific npm-distributed CLIs (codex | claude | opencode | all | none):
+# Or select CLIs + headless Chromium/Playwright + optional toolchains (rust|go|ffmpeg|adb|db|all):
 docker build -f Dockerfile.sandbox \
   --build-arg INSTALL_CLIS="codex claude opencode" \
+  --build-arg INSTALL_BROWSER=1 \
+  --build-arg INSTALL_TOOLCHAINS="rust go ffmpeg adb db" \
   -t darkbox-foundry-sandbox:latest .
 
 # Optional extra global npm tooling inside the sandbox:
