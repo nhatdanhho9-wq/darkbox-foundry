@@ -310,7 +310,8 @@ body:has(#pauseBtn:enabled) #notice{top:auto;bottom:14px}
 #agents b{color:var(--accent)}
 .brief{align-items:start;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr);gap:20px}
 #pilot,#shots{padding:15px 20px}
-#askBtn{flex:none;min-width:68px}
+#askBtn,#briefBtn{flex:none;white-space:nowrap}
+#askBtn{min-width:68px}
 #pilot form{display:flex;gap:8px;margin-top:12px}
 #pilotLabel{font-size:13px;color:var(--muted);margin-top:5px}
 #answer{white-space:pre-wrap;margin:8px 0;max-height:130px;overflow-y:auto;font-size:13px;line-height:1.45}

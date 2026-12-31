@@ -127,7 +127,7 @@ Keep private org rules/skills outside public Git via `rules_file` and `[environm
 Zone 2 Hybrid 2-Layer Judge (strictly read-only):
 - Layer 1 (deterministic host gate): secret/private-IP/profile-leak scan + `verify_cmd` execution. Fails immediately on any leak or test exit != 0.
 - Layer 2 (independent multi-vendor AI Council): reads source, Layer 1 output, `CAPABILITY_MAP.md`, and real workspace PNGs (`-i` vision).
-  Per-judge timeout is `[foundry].judge_timeout_sec` (default `420`s, clamped `[60, 1200]`). Technical host judges inspect workspace read-only under `workspace_untouched`; `focus = "blind_user_trial"` runs in an isolated pack (`README.md` + screenshots only).
+  Per-judge timeout is `[foundry].judge_timeout_sec` (default `420`s, clamped `[60, 1200]`). Technical host judges inspect workspace read-only under `workspace_untouched` and receive prior blockers (`PREVIOUS COUNCIL CHECKLIST`); `focus = "blind_user_trial"` stays strictly isolated (`README.md` + screenshots only). Full deduplicated blockers persist to `ops_room/COUNCIL_FEEDBACK.md` for next-round Builders and `POST /api/advisor/brief`.
 - Trigger Judge-only (skipping Builders): CLI `foundry judge --mode council`, HUD `Re-run Judge`, or MCP `darkbox_run_control(action="judge", mode="council")`.
 """,
     "ssh": """# foundry spec ssh

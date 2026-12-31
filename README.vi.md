@@ -144,7 +144,7 @@ Khi tài khoản hết hạn mức 5 giờ, 7 ngày hoặc số dư token relay,
 - Nếu chưa có tài khoản cho **Cố Vấn Điều Hành**, bạn có hai lựa chọn.
   1. Mở **Tài khoản & Vai trò** (Accounts & Roles) để gán một tài khoản CLI cho khung trò chuyện.
   2. Chọn **Kết nối AI (MCP)** để dùng trợ lý bên ngoài.
-- Cố vấn chạy ở chế độ chỉ đọc, trên máy chủ hoặc trong Docker theo thiết lập `judge_backend`. Bạn xem lại đề xuất rồi bấm **Gửi kế hoạch lên bảng nhóm** nếu muốn đăng lên `BOARD.md`.
+- Cố vấn chạy ở chế độ chỉ đọc (đọc có cấu trúc đủ cả 3 Giám khảo, lịch sử điểm, `PROJECT_BRAIN.md` và `BOARD.md`), trên máy chủ hoặc trong Docker theo `judge_backend`. Sau mỗi đợt chạy thật, Cố vấn tự động tổng hợp biên bản (hoặc bấm **Tổng hợp đề xuất** / `POST /api/advisor/brief`); bạn xem nhanh rồi bấm **Gửi kế hoạch lên bảng nhóm** hoặc **Gửi kế hoạch & Chạy tiếp**. Toàn bộ lỗi của 3 Giám khảo cũng được ghi đầy đủ vào `COUNCIL_FEEDBACK.md` cho vòng sau (2 Giám khảo kỹ thuật nhận checklist đối chiếu lỗi cũ, Người thử mù vẫn giữ độc lập; timeout mỗi Giám khảo chỉnh qua `judge_timeout_sec`, mặc định `420`s, tối đa `1200`s).
 
 ### Hạn mức còn lại trong 5 giờ và 7 ngày
 
