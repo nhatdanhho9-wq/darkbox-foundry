@@ -9,6 +9,7 @@ import mimetypes
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -27,8 +28,8 @@ from .hud_address import bind_host
 from .preview import Preview
 from . import accounts, advisor as advisor_api, live, settings
 from .http_body import read_http_body
-from .judge import run_hybrid_judge
-from .mcp_server import PROTOCOL_VERSIONS
+from .judge import detect_verify_cmd, run_hybrid_judge
+from .mcp_server import PROTOCOL_VERSIONS, validate_patch
 from .sandbox import run_foundry_loop
 from .separate_box import SeparateBoxManager
 from .ssh_backend import SSHConfig
@@ -195,6 +196,24 @@ def create_hud_server(
     tuning = dict(max_rounds=max_rounds, consensus_quorum=consensus_quorum,
                   round_timeout_sec=round_timeout_sec, pass_threshold=pass_threshold)
     pause_file = ops_room_dir / "PAUSE_FOUNDRY"
+    verify_override_file = ops_room_dir / "project_verify_cmd.json"
+
+    def _effective_verify_cmd() -> Optional[List[str]]:
+        if verify_override_file.is_file() and not verify_override_file.is_symlink():
+            try:
+                saved = json.loads(verify_override_file.read_text(encoding="utf-8"))
+                if isinstance(saved, list) and saved and all(isinstance(s, str) and s.strip() for s in saved):
+                    return list(saved)
+            except (OSError, ValueError):
+                pass
+        return list(verify_cmd) if verify_cmd else None
+
+    def _set_project_verify_cmd(cmd: Optional[Sequence[str]]) -> None:
+        if cmd:
+            verify_override_file.write_text(json.dumps(list(cmd)), encoding="utf-8")
+        else:
+            verify_override_file.unlink(missing_ok=True)
+
     builders_list: List[AgentSpec] = list(builders)
     judges_list: List[AgentSpec] = list(judges)
     copilot_cfg: Optional[dict] = dict(copilot) if copilot else None
@@ -244,6 +263,11 @@ def create_hud_server(
         data["advisor_quota"] = data["advisor_agent"]["quota"]
         data.update(languages)
         data["mcp_token_required"] = bool(mcp.token)
+        cur_vcmd = _effective_verify_cmd()
+        data["verify_cmd"] = cur_vcmd
+        data["detected_verify_cmd"] = None if cur_vcmd else detect_verify_cmd(
+            workspace_dir, use_host_python=(backend in ("local", "demo") and judge_backend == "host")
+        )
         data["account_gate"] = accounts.roster_account_gate(
             backend=backend,
             builders=cur_builders,
@@ -386,7 +410,7 @@ def create_hud_server(
                     judges=run_judges,
                     rules_file=rules_file,
                     skills_dir=skills_dir,
-                    judge_backend=judge_backend, verify_cmd=verify_cmd,
+                    judge_backend=judge_backend, verify_cmd=_effective_verify_cmd(),
                     backend=backend,
                     docker_image=docker_image,
                     docker_network=docker_network,
@@ -434,7 +458,7 @@ def create_hud_server(
                     workspace_dir,
                     ops_room_dir,
                     run_judges,
-                    verify_cmd=verify_cmd,
+                    verify_cmd=_effective_verify_cmd(),
                     pass_threshold=pass_thr,
                     mode=mode,
                     report_language=run_language,
@@ -448,6 +472,7 @@ def create_hud_server(
                     judge_backend=judge_backend,
                     docker_image=docker_image,
                     docker_network=docker_network,
+                    ssh_config=ssh_config,
                 )
                 verdict_msg = (
                     f"PASS={judge_res['final_pass']} | Score={judge_res['final_score']}/100 | mode={mode} (judge-only)\n"
@@ -1268,6 +1293,7 @@ def create_hud_server(
                 res = switch_run(workspace_dir, runs_archive_dir, rname, save_current_as=_infer_current_slug())
                 preview.start()
                 if res["ok"]:
+                    _set_project_verify_cmd(None)
                     _move_verdicts(res["previous_saved_to"], rname)
                     _capabilities(refresh=True)
                     res["mode"] = mode or "stop_and_switch"
@@ -1291,6 +1317,27 @@ def create_hud_server(
                 title = str(body.get("title") or "").strip()
                 goal = str(body.get("goal") or "").strip()
                 source = str(body.get("source") or "").strip()
+                raw_vcmd = body.get("verify_cmd")
+                parsed_vcmd: Optional[List[str]] = None
+                if raw_vcmd:
+                    if isinstance(raw_vcmd, str):
+                        try:
+                            parsed_vcmd = shlex.split(raw_vcmd.strip())
+                        except ValueError:
+                            self._send(400, b'{"ok":false,"error":"Invalid verify_cmd syntax."}', "application/json")
+                            return
+                    elif isinstance(raw_vcmd, list) and all(isinstance(s, str) and s.strip() for s in raw_vcmd):
+                        parsed_vcmd = [s.strip() for s in raw_vcmd]
+                    else:
+                        self._send(400, b'{"ok":false,"error":"Invalid verify_cmd format."}', "application/json")
+                        return
+                    if parsed_vcmd:
+                        if backend != "demo" and not self._trusted_operator():
+                            try:
+                                validate_patch({"verify_cmd": parsed_vcmd})
+                            except ValueError as exc:
+                                self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
+                                return
                 if not title:
                     self._send(400, b'{"ok":false,"error":"missing_title"}', "application/json")
                     return
@@ -1321,6 +1368,7 @@ def create_hud_server(
                         workspace_dir, runs_archive_dir, arsenal_dir,
                         new_run=True, archive_label=_infer_current_slug(), run_title=title, agent_count=len(builders_list),
                     )
+                _set_project_verify_cmd(parsed_vcmd)
                 _move_verdicts(res["archived_to"])
                 write_capability_map(workspace_dir, _capabilities(refresh=True))
                 if goal:

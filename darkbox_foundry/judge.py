@@ -22,8 +22,10 @@ import io
 import json
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import time
 import urllib.parse
 import uuid
@@ -33,6 +35,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 from .live import tracked
 from .settings import report_name
 from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec, ExecResult, run_agent_local, run_with_failover
+from .ssh_backend import SSHConfig, build_ssh_argv, build_ssh_command, parse_ssh_config
 
 SECRET_PATTERNS = (
     ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
@@ -377,6 +380,64 @@ def _safe_output(text: str, extra_secrets: Sequence[str] = ()) -> str:
     return text
 
 
+def detect_verify_cmd(
+    workspace_dir: pathlib.Path,
+    *,
+    use_host_python: bool = False,
+) -> Optional[List[str]]:
+    """Auto-detect a safe standard test command for common stacks when `verify_cmd` is omitted.
+
+    Returns `None` for empty or unrecognized workspaces so unverified blank runs cannot fake-pass.
+    """
+    if not workspace_dir.is_dir():
+        return None
+    py = sys.executable if use_host_python else "python3"
+    tests_dir = workspace_dir / "tests"
+    has_tests_py = tests_dir.is_dir() and any(
+        (p.name.startswith("test_") or p.name.endswith("_test.py")) and p.suffix == ".py"
+        for p in tests_dir.rglob("*.py")
+        if not any(part in SKIP_DIRS for part in p.relative_to(workspace_dir).parts)
+    )
+    has_root_py = any(
+        (p.name.startswith("test_") or p.name.endswith("_test.py")) and p.suffix == ".py"
+        for p in workspace_dir.iterdir()
+        if p.is_file()
+    )
+    if has_tests_py or has_root_py:
+        uses_pytest = any(
+            (workspace_dir / marker).is_file()
+            for marker in ("pytest.ini", "conftest.py", "tests/conftest.py")
+        )
+        if uses_pytest and (not use_host_python or shutil.which("pytest")):
+            return [py, "-m", "pytest", "-q"]
+        if has_tests_py:
+            return [py, "-m", "unittest", "discover", "-s", "tests", "-q"]
+        return [py, "-m", "unittest", "discover", "-q"]
+
+    if (workspace_dir / "Cargo.toml").is_file():
+        return ["cargo", "test"]
+
+    if (workspace_dir / "go.mod").is_file() and any(
+        p.name.endswith("_test.go")
+        for p in workspace_dir.rglob("*_test.go")
+        if not any(part in SKIP_DIRS for part in p.relative_to(workspace_dir).parts)
+    ):
+        return ["go", "test", "./..."]
+
+    pkg_json = workspace_dir / "package.json"
+    if pkg_json.is_file() and not pkg_json.is_symlink():
+        try:
+            if pkg_json.stat().st_size <= 256_000:
+                pkg = json.loads(pkg_json.read_text(encoding="utf-8", errors="ignore"))
+                test_script = str(((pkg.get("scripts") or {}) if isinstance(pkg, dict) else {}).get("test") or "").strip()
+                if test_script and "no test specified" not in test_script.lower():
+                    return ["npm", "test"]
+        except (OSError, ValueError):
+            pass
+
+    return None
+
+
 def run_layer1_checks(
     workspace_dir: pathlib.Path,
     verify_cmd: Optional[Sequence[str]] = None,
@@ -388,6 +449,7 @@ def run_layer1_checks(
     backend: str = "local",
     judge_backend: str = "host",
     docker_image: str = "darkbox-foundry-sandbox:latest",
+    ssh_config: Optional[SSHConfig] = None,
 ) -> Dict[str, Any]:
     """Run deterministic 0-token checks: secret/LAN-IP/profile-staging hygiene (workspace + arsenal) + verify_cmd."""
     profile_raw_secrets: List[str] = (
@@ -411,14 +473,28 @@ def run_layer1_checks(
     score = 50 if hygiene_clean else 0
     verify_ok = None
     verify_tail = "not configured"
-    evidence = {"status": "not_configured", "exit_code": None, "stdout": "", "stderr": ""}
+    evidence: Dict[str, Any] = {"status": "not_configured", "exit_code": None, "stdout": "", "stderr": ""}
 
     if backend not in ("local", "docker", "ssh", "demo") or judge_backend not in ("host", "docker"):
         raise ValueError("Invalid backend")
-    if verify_cmd:
-        command = list(verify_cmd)
+    parsed_ssh = parse_ssh_config(ssh_config, require_host=False) if ssh_config is not None else None
+    use_docker = (backend == "docker") or (judge_backend == "docker")
+    use_ssh = (backend == "ssh" and judge_backend == "host" and parsed_ssh is not None)
+
+    eff_verify: Optional[List[str]] = list(verify_cmd) if verify_cmd else None
+    auto_detected = False
+    if not eff_verify:
+        eff_verify = detect_verify_cmd(workspace_dir, use_host_python=(not use_docker and not use_ssh))
+        auto_detected = bool(eff_verify)
+
+    if eff_verify:
+        command = list(eff_verify)
         container = ""
-        if backend not in ("local", "demo") or judge_backend != "host":
+        remote_verify_cfg: Optional[SSHConfig] = None
+        evidence["auto_detected"] = auto_detected
+        if auto_detected:
+            evidence["command"] = list(eff_verify)
+        if use_docker:
             if not docker_image or docker_image.startswith("-"):
                 raise ValueError("Invalid Docker image")
             container = "foundry-verify-" + uuid.uuid4().hex
@@ -426,8 +502,21 @@ def run_layer1_checks(
                        "--network", "none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
                        "--user", "10001:10001", "-v", f"{workspace_dir.resolve()}:/workspace:ro",
                        "-w", "/workspace", "-e", "PYTHONDONTWRITEBYTECODE=1", docker_image, *command]
-        evidence["backend"] = "docker" if container else "host"
+            evidence["backend"] = "docker"
+        elif use_ssh and parsed_ssh is not None:
+            evidence["backend"] = "ssh"
+        else:
+            evidence["backend"] = "host"
         try:
+            if use_ssh and parsed_ssh is not None:
+                from .remote_workspace import upload_round
+
+                remote_verify_cfg = upload_round(parsed_ssh, workspace_dir)
+                command = build_ssh_command(
+                    remote_verify_cfg,
+                    command,
+                    extra_env={"PYTHONDONTWRITEBYTECODE": "1"},
+                )
             proc = subprocess.run(
                 command,
                 cwd=str(workspace_dir),
@@ -451,10 +540,19 @@ def run_layer1_checks(
                 subprocess.run(["docker", "rm", "-f", container], capture_output=True, timeout=10)
             verify_tail = f"timeout>{timeout_sec}s"
             evidence.update(status="timeout", stderr=verify_tail)
-        except OSError as exc:
+        except (OSError, subprocess.CalledProcessError) as exc:
             verify_ok = False
             verify_tail = _safe_output(f"exec_error: {exc}", profile_raw_secrets)
             evidence.update(status="exec_error", stderr=verify_tail)
+        finally:
+            if remote_verify_cfg is not None and parsed_ssh is not None:
+                try:
+                    cleanup = build_ssh_argv(
+                        parsed_ssh, f"rm -rf {shlex.quote(remote_verify_cfg.remote_workspace)}"
+                    )
+                    subprocess.run(cleanup, capture_output=True, timeout=15)
+                except (OSError, subprocess.SubprocessError):
+                    pass
     if verify_ok:
         score += 50
     if not hygiene_clean:
@@ -697,6 +795,7 @@ def run_hybrid_judge(
     judge_backend: str = "host",
     docker_image: str = "darkbox-foundry-sandbox:latest",
     docker_network: str = "none",
+    ssh_config: Optional[SSHConfig] = None,
 ) -> Dict[str, Any]:
     """Run Layer 1 deterministic checks followed by Layer 2 independent AI Judges."""
     t0 = time.time()
@@ -718,8 +817,10 @@ def run_hybrid_judge(
         pending.replace(dest)
 
     pipeline.phase("LAYER1_GATE")
+    eff_ssh = ssh_config if (executor is run_agent_local) else None
     l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd, arsenal_dir=arsenal_dir, profile_dirs=profile_dirs,
-                           backend=backend, judge_backend=judge_backend, docker_image=docker_image)
+                           backend=backend, judge_backend=judge_backend, docker_image=docker_image,
+                           ssh_config=eff_ssh)
     if builder_results is not None:
         sorted_builders = sorted(builder_results, key=lambda r: r["agent"])
         l1["builders"] = sorted_builders

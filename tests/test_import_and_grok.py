@@ -14,6 +14,7 @@ from unittest import mock
 
 from darkbox_foundry.accounts import collect_accounts_state, profile_email
 from darkbox_foundry.adapters import AgentSpec
+from darkbox_foundry.judge import detect_verify_cmd, run_layer1_checks
 from darkbox_foundry.quota import agent_quota, read_grok_quota
 from darkbox_foundry.remote_workspace import download_round, upload_round
 from darkbox_foundry.ssh_backend import SSHConfig
@@ -256,6 +257,80 @@ class RemoteWorkspaceCacheSkipTests(unittest.TestCase):
             with mock.patch("darkbox_foundry.remote_workspace.subprocess.run", side_effect=fake_run_bad):
                 with self.assertRaises(ValueError):
                     download_round(cfg, ws, {})
+
+
+class AutoVerifyAndSSHLayer1Tests(unittest.TestCase):
+    def test_detect_verify_cmd_covers_stacks_and_empty_workspace(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            # Empty workspace -> None (never fake-pass)
+            empty = root / "empty"
+            empty.mkdir()
+            (empty / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+            self.assertIsNone(detect_verify_cmd(empty))
+
+            # Python unittest under tests/
+            py_ws = root / "py"
+            (py_ws / "tests").mkdir(parents=True)
+            (py_ws / "tests" / "test_ok.py").write_text(
+                "import unittest\nclass T(unittest.TestCase):\n    def test_one(self): self.assertEqual(1, 1)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(detect_verify_cmd(py_ws), ["python3", "-m", "unittest", "discover", "-s", "tests", "-q"])
+
+            # Layer 1 auto-detects and awards 100/100 without manual foundry.toml verify_cmd!
+            l1 = run_layer1_checks(py_ws, verify_cmd=None, backend="local", judge_backend="host")
+            self.assertTrue(l1["pass"])
+            self.assertEqual(l1["score"], 100)
+            self.assertTrue(l1["verification"]["auto_detected"])
+            self.assertEqual(l1["verification"]["status"], "passed")
+
+            # Rust Cargo.toml
+            rs_ws = root / "rs"
+            rs_ws.mkdir()
+            (rs_ws / "Cargo.toml").write_text('[package]\nname = "demo"\n', encoding="utf-8")
+            self.assertEqual(detect_verify_cmd(rs_ws), ["cargo", "test"])
+
+            # Go go.mod + *_test.go
+            go_ws = root / "go"
+            go_ws.mkdir()
+            (go_ws / "go.mod").write_text("module example.com/demo\n", encoding="utf-8")
+            (go_ws / "main_test.go").write_text("package main\n", encoding="utf-8")
+            self.assertEqual(detect_verify_cmd(go_ws), ["go", "test", "./..."])
+
+            # Node package.json real script vs default placeholder
+            js_ws = root / "js"
+            js_ws.mkdir()
+            (js_ws / "package.json").write_text(json.dumps({"scripts": {"test": "echo \"Error: no test specified\" && exit 1"}}), encoding="utf-8")
+            self.assertIsNone(detect_verify_cmd(js_ws))
+            (js_ws / "package.json").write_text(json.dumps({"scripts": {"test": "vitest run"}}), encoding="utf-8")
+            self.assertEqual(detect_verify_cmd(js_ws), ["npm", "test"])
+
+    def test_ssh_backend_layer1_uses_ssh_not_docker_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = pathlib.Path(td) / "ws"
+            (ws / "tests").mkdir(parents=True)
+            (ws / "tests" / "test_ok.py").write_text("import unittest\n", encoding="utf-8")
+            cfg = SSHConfig(host="example.org", user="foundry", remote_workspace="/workspace")
+            remote_cfg = SSHConfig(host="example.org", user="foundry", remote_workspace="/workspace/round-abc")
+
+            seen_argvs = []
+
+            def fake_subproc(argv, **kw):
+                seen_argvs.append(list(argv))
+                return mock.Mock(returncode=0, stdout="Ran 1 test in 0.01s\nOK\n", stderr="")
+
+            with mock.patch("darkbox_foundry.remote_workspace.upload_round", return_value=remote_cfg), \
+                 mock.patch("darkbox_foundry.judge.subprocess.run", side_effect=fake_subproc):
+                l1 = run_layer1_checks(ws, verify_cmd=None, backend="ssh", judge_backend="host", ssh_config=cfg)
+
+            self.assertTrue(l1["pass"])
+            self.assertEqual(l1["score"], 100)
+            self.assertEqual(l1["verification"]["backend"], "ssh")
+            self.assertTrue(l1["verification"]["auto_detected"])
+            self.assertTrue(seen_argvs, "Expected SSH command invocation")
+            self.assertNotEqual(seen_argvs[0][0], "docker")
+            self.assertTrue(any("rm -rf /workspace/round-abc" in " ".join(a) for a in seen_argvs))
 
 
 if __name__ == "__main__":

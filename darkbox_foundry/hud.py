@@ -656,6 +656,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  <label for="title">Project name</label><input id="title" required maxlength="96" autofocus>
  <label for="projectSource">Import existing folder or GitHub URL (optional)</label><input id="projectSource" maxlength="512" placeholder="/path/to/repo or https://github.com/org/repo.git">
  <p class="sub">Skips .env secrets, symlinks, node_modules, .venv and target/ automatically. Preserves existing PROJECT_BRAIN.md and Git history.</p>
+ <label for="projectVerify">Test / verify command (optional — auto-detected if blank)</label><input id="projectVerify" maxlength="200" placeholder="Auto-detect (unittest, pytest, npm test, cargo test, go test)">
  <label for="goal">Initial goal (optional, starts a run)</label><textarea id="goal" rows="4"></textarea>
  <p class="bad" id="projectError" role="alert"></p>
  <div class="flex"><button type="button" id="cancelBtn">Cancel</button><button class="primary">Create project</button></div>
@@ -1136,7 +1137,7 @@ $('cancelBtn').onclick=()=>$('projectModal').close();
 $('closeBtn').onclick=()=>$('fileModal').close();
 $('projectForm').onsubmit=async e=>{
   e.preventDefault();
-  const title=$('title').value.trim(), goal=$('goal').value.trim(), source=$('projectSource').value.trim();
+  const title=$('title').value.trim(), goal=$('goal').value.trim(), source=$('projectSource').value.trim(), vcmd=$('projectVerify').value.trim();
   if(!title){
     $('projectError').textContent='Enter a project name.';
     $('title').focus();
@@ -1144,6 +1145,7 @@ $('projectForm').onsubmit=async e=>{
   }
   const payload={title,goal,auto_run:!!goal,extra_rounds:3};
   if(source)payload.source=source;
+  if(vcmd)payload.verify_cmd=vcmd;
   const res=await post('new-project',payload);
   if(res){
     $('projectModal').close();
@@ -1843,7 +1845,7 @@ const vi={
  'Plug in your device or local service, then ask Command Advisor or connect your own AI (Antigravity / Claude Code / Codex / Cursor / Grok / Web MCP) via MCP to wire and verify it in DarkBox.':'Cắm thiết bị hoặc khởi động dịch vụ cục bộ, rồi nhờ Cố Vấn Điều Hành hoặc kết nối AI của bạn (Antigravity / Claude Code / Codex / Cursor / Grok / Web MCP) qua MCP để thiết lập và kiểm tra trong DarkBox.',
  'Declared [[tools]], host PATH toolchains, and $EVO_ARSENAL bin/ are three separate counts. Online means that tool\'s check passed.':'Công cụ đã khai báo, bộ công cụ trên PATH và $EVO_ARSENAL bin/ được đếm riêng. Trực tuyến nghĩa là kiểm tra thành công.',
  'Team & Arsenal':'Nhóm & Kho công cụ','Remove':'Gỡ','online':'trực tuyến','offline':'ngoại tuyến','No custom tools configured.':'Chưa cấu hình công cụ riêng.',
- 'New project':'Dự án mới','Your current workspace will be archived. Switch back at any time.':'Dự án hiện tại sẽ được lưu. Bạn có thể quay lại bất cứ lúc nào.','Project name':'Tên dự án','Import existing folder or GitHub URL (optional)':'Nhập thư mục có sẵn hoặc link GitHub (tùy chọn)','/path/to/repo or https://github.com/org/repo.git':'/duong/dan/du-an hoặc https://github.com/org/repo.git','Skips .env secrets, symlinks, node_modules, .venv and target/ automatically. Preserves existing PROJECT_BRAIN.md and Git history.':'Tự động bỏ qua file bí mật .env, symlink, node_modules, .venv và target/. Giữ nguyên PROJECT_BRAIN.md và lịch sử Git có sẵn.','Project imported.':'Đã nhập dự án có sẵn.','Importing projects is disabled in demo mode.':'Chế độ mô phỏng không hỗ trợ nhập dự án.','Initial goal (optional, starts a run)':'Mục tiêu ban đầu (nếu nhập sẽ bắt đầu chạy)','Cancel':'Hủy','Create project':'Tạo dự án','Close':'Đóng',
+ 'New project':'Dự án mới','Your current workspace will be archived. Switch back at any time.':'Dự án hiện tại sẽ được lưu. Bạn có thể quay lại bất cứ lúc nào.','Project name':'Tên dự án','Import existing folder or GitHub URL (optional)':'Nhập thư mục có sẵn hoặc link GitHub (tùy chọn)','/path/to/repo or https://github.com/org/repo.git':'/duong/dan/du-an hoặc https://github.com/org/repo.git','Skips .env secrets, symlinks, node_modules, .venv and target/ automatically. Preserves existing PROJECT_BRAIN.md and Git history.':'Tự động bỏ qua file bí mật .env, symlink, node_modules, .venv và target/. Giữ nguyên PROJECT_BRAIN.md và lịch sử Git có sẵn.','Test / verify command (optional — auto-detected if blank)':'Lệnh kiểm thử (tùy chọn — bỏ trống sẽ tự nhận diện)','Auto-detect (unittest, pytest, npm test, cargo test, go test)':'Tự nhận diện (unittest, pytest, npm test, cargo test, go test)','Project imported.':'Đã nhập dự án có sẵn.','Importing projects is disabled in demo mode.':'Chế độ mô phỏng không hỗ trợ nhập dự án.','Initial goal (optional, starts a run)':'Mục tiêu ban đầu (nếu nhập sẽ bắt đầu chạy)','Cancel':'Hủy','Create project':'Tạo dự án','Close':'Đóng',
  'Only connect trusted clients. They can control projects, start runs and inspect screenshots.':'Chỉ kết nối ứng dụng đáng tin cậy. Ứng dụng có thể điều khiển dự án, chạy tác vụ và xem ảnh chụp.',
  'Local stdio':'stdio cục bộ','Remote HTTP':'HTTP từ xa','Run from the project directory in Antigravity, Claude Code, Cursor, Codex CLI or Grok CLI.':'Chạy từ thư mục dự án trong Antigravity, Claude Code, Cursor, Codex CLI hoặc Grok CLI.',
  'Use a trusted HTTPS endpoint for Web AI. Replace localhost with your reachable server address.':'Dùng HTTPS đáng tin cậy cho AI trên web. Thay localhost bằng địa chỉ máy chủ có thể truy cập.',

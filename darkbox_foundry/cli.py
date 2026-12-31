@@ -533,6 +533,7 @@ def main(argv: List[str] | None = None) -> int:
             arsenal_dir=paths["arsenal_dir"],
             profile_dirs=builder_profiles,
             report_language=fcfg.get("report_language", "en"),
+            ssh_config=ssh_cfg,
         )
     elif args.cmd == "list-runs":
         res = list_runs(paths["workspace_dir"], paths["runs_archive_dir"], paths["arsenal_dir"])

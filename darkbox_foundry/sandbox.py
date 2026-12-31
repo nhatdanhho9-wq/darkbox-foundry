@@ -245,6 +245,7 @@ def run_foundry_loop(
             builder_results=turn_results, pipeline=pipeline,
             demo=backend == "demo",
             backend=backend, judge_backend=judge_backend, docker_image=docker_image, docker_network=docker_network,
+            ssh_config=eff_ssh_cfg,
         )
         verdict_msg = (
             f"PASS={judge_res['final_pass']} | Score={judge_res['final_score']}/100 | mode={jmode}\n"
