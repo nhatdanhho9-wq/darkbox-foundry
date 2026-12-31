@@ -1,12 +1,7 @@
 #cloud-config
 # DarkBox Foundry — Optional KVM Zone 1 Sandbox Guest Provisioning Template
-# Placeholders replaced by create_kvm_vm.sh:
-#   __VM_HOSTNAME__        Guest hostname (e.g. foundry-z1)
-#   __FOUNDRY_USER__       Non-root builder account (e.g. foundry)
-#   __SSH_AUTHORIZED_KEY__ Operator Ed25519/RSA public key
-#   __REMOTE_WORKSPACE__   Absolute Zone 1 workspace path (e.g. /workspace)
-#   __REMOTE_ARSENAL__     Absolute Shared Arsenal path (e.g. /opt/evo-arsenal)
-#   __EXTRA_PROVISIONING__ Optional runcmd lines (Node 22 + CLIs, Chromium/Playwright, toolchains)
+# Tokens substituted by create_kvm_vm.sh: hostname, user, ssh key, workspace,
+# arsenal, package setup, and optional runcmd provisioning lines.
 
 hostname: __VM_HOSTNAME__
 manage_etc_hosts: true

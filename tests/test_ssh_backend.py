@@ -409,6 +409,8 @@ class TestSSHBackend(unittest.TestCase):
 
             user_data = key.parent / "user-data"
             ud_text = user_data.read_text(encoding="utf-8")
+            # Header comments must never receive multi-line runcmd substitution (YAML corruption guard)
+            self.assertNotIn("  - ", ud_text.split("hostname:", 1)[0])
             self.assertIn("package_update: true", ud_text)
             self.assertIn("@openai/codex", ud_text)
             self.assertIn("@anthropic-ai/claude-code", ud_text)
