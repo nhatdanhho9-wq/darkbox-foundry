@@ -131,7 +131,7 @@ def build_advisor_context(state, workspace, ops_room_dir=None):
         "BOARD.md": board[-5000:],
         "CAPABILITY_MAP.md": cap.read_text(encoding="utf-8", errors="replace")[:1500] if cap.is_file() and not cap.is_symlink() else "",
         "pipeline": state.get("live_status") or {},
-        "git_log": log[:1000],
+        "git log": log[:1000],
     }
 
 
