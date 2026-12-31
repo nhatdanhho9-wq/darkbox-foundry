@@ -244,7 +244,9 @@ if offline != "1":
         extra_cmds.append(
             "pip3 install --break-system-packages --no-cache-dir playwright && "
             "mkdir -p /opt/pw-browsers && "
-            "PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers playwright install --with-deps chromium && "
+            "playwright install-deps chromium && "
+            "(PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=180000 playwright install chromium "
+            "|| PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=180000 playwright install chromium) && "
             "chmod -R a+rX /opt/pw-browsers"
         )
 

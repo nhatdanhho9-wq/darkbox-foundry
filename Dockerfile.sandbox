@@ -80,7 +80,16 @@ RUN set -eux; \
       1|true|TRUE|yes|YES) \
         pip3 install --break-system-packages --no-cache-dir playwright; \
         mkdir -p /opt/pw-browsers; \
-        PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers playwright install --with-deps chromium; \
+        playwright install-deps chromium; \
+        ok=0; \
+        for attempt in 1 2 3; do \
+          if PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=180000 \
+             playwright install chromium; then \
+            ok=1; break; \
+          fi; \
+          sleep 5; \
+        done; \
+        test "${ok:-0}" = "1"; \
         chmod -R a+rX /opt/pw-browsers; \
         rm -rf /var/lib/apt/lists/* ;; \
       0|false|FALSE|no|NO|"") ;; \

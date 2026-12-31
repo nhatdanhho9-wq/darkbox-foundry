@@ -412,7 +412,8 @@ class TestSSHBackend(unittest.TestCase):
             self.assertIn("package_update: true", ud_text)
             self.assertIn("@openai/codex", ud_text)
             self.assertIn("@anthropic-ai/claude-code", ud_text)
-            self.assertIn("playwright install --with-deps chromium", ud_text)
+            self.assertIn("playwright install-deps chromium", ud_text)
+            self.assertIn("PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=180000", ud_text)
             self.assertIn("golang-go", ud_text)
             self.assertIn("sh.rustup.rs", ud_text)
             dry_qemu = subprocess.run(
