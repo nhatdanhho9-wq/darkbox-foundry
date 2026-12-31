@@ -9,7 +9,7 @@ DarkBox Foundry giúp bạn giao một dự án cho nhiều trợ lý lập trì
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
 
-> Bạn có thể mở bản trình diễn mà không cần tài khoản. Để chạy dự án thật, bạn dùng tài khoản CLI của mình và tuân thủ điều khoản cũng như hạn mức của từng nhà cung cấp. Phần lõi chỉ dùng thư viện chuẩn của Python.
+> **Chạy thẳng bằng CLI chính hãng theo gói đăng ký sẵn (BYOS — không đốt tiền API theo từng token):** DarkBox Foundry điều phối trực tiếp các CLI chính thức (`codex`, `claude`, `grok`, `agy`, `opencode`), mỗi tài khoản nằm trong thư mục hồ sơ tách biệt (`~/.darkbox-profiles/`). Bạn có thể mở bản trình diễn (`foundry demo`) mà không cần tài khoản; khi chạy dự án thật, bạn tuân thủ điều khoản và hạn mức gói của từng nhà cung cấp. Phần lõi chỉ dùng thư viện chuẩn Python (`0` thư viện ngoài).
 
 ---
 
@@ -106,7 +106,17 @@ Máy chủ MCP tích hợp dùng JSON-RPC 2.0. Chọn cách kết nối phù h�
 
 ## Vì sao cần nhiều hãng và nhiều vai trò?
 
-[Ghi chép kỹ thuật](docs/FIELD_NOTES.md) trình bày những bài học từ phiên bản v0.2.0 đến v0.4.1.
+[Ghi chép kỹ thuật](docs/FIELD_NOTES.md) trình bày đầy đủ những bài học thực tế từ phiên bản `v0.2.0` đến `v0.4.3`.
+
+### Chia sẻ kinh nghiệm thực chiến: AI Team + Giám Khảo làm được gì, và vì sao vẫn cần Con Người?
+
+Sau hơn 13 vòng tự dùng DarkBox Foundry để xây dựng chính nó (dogfooding), kết quả thực tế chia rất rõ theo tỷ lệ **~85% / 15%**:
+- **AI Team ngang hàng + Hội đồng Giám khảo 3 hãng giải quyết tốt (~85%):** Kiến trúc, chia việc sửa nhiều file song song, bộ test tự động, biên bảo mật Docker/MCP, kiểm tra rò rỉ bí mật, và chấm giao diện desktop/mobile bằng ảnh thật.
+- **Những điểm AI Team + Giám khảo vẫn dễ bỏ sót nếu thiếu con người (~15%):**
+  1. **Trải nghiệm bấm thật kiểu người dùng khó tính (Adversarial UX):** AI viết test thường chỉ kiểm tra kịch bản chuẩn (*"1 hồ sơ chỉ giữ 1 vai trò"* → PASS), nhưng người thật ngồi bấm đổi 1 hồ sơ đang là `Builder` sang `Judge` lại gặp bẫy kẹt 2 đầu, hoặc tạo 6 slot Codex mới thấy nút `Device Login` phải gắn trên **từng hàng hồ sơ** thay vì 1 nút chung dưới đáy.
+  2. **Độ lệch giao thức ở ứng dụng ngoài đời thật:** Khi cắm thử thật vào **Gemini Web**, hệ thống mới lộ ra các yêu cầu thực tế mà mock không thấy (`HEAD /mcp`, OAuth 2.1 RFC 7591 DCR + PKCE `S256`, và `Transfer-Encoding: chunked` không gửi `Content-Length`).
+  3. **Quyết định sản phẩm & điểm dừng:** Con người (kết hợp **Commander AI** qua MCP hoặc Cố Vấn Điều Hành) vẫn là người cầm lái, tránh AI tự vẽ thêm tính năng thừa hoặc bỏ sót nhu cầu cốt lõi.
+- **Cách khép kín vòng học cho AI Team:** Mỗi lỗi trải nghiệm hay giao thức mà con người bắt được đều được đóng gói lại thành bộ `skills/` ([`darkbox-self-trial`](skills/darkbox-self-trial/SKILL.md), [`darkbox-ui-craft`](skills/darkbox-ui-craft/SKILL.md), [`darkbox-security-hygiene`](skills/darkbox-security-hygiene/SKILL.md), [`verification-first`](skills/verification-first/SKILL.md)) và đồng bộ xuống mọi hãng CLI qua `foundry sync-skills` để các vòng chạy sau tự rà soát chặt hơn.
 
 - **Vai trò 1 — Đội Builder Ngang Hàng (`[[builders]]`, Zone 1):** Các agent đọc thẳng `BOARD.md`, `CAPABILITY_MAP.md` và Git để chia việc và kiểm tra chéo nhau. Nếu ít nhất 1 builder hoàn thành và `verify_cmd` đạt trong khi một bạn khác gặp lỗi tạm thời, Layer 1 gắn cảnh báo `PARTIAL_BUILDER_PARTICIPATION` để Hội Đồng cân nhắc thay vì xóa sạch công sức về `0/100` (vẫn chặn cứng ở `0/100` nếu `0` builder thành công hoặc phát hiện rò rỉ bí mật hồ sơ).
 - **Vai trò 2 — Giám Khảo Kỹ Thuật & Bảo Mật (`[[judges]]`, Zone 2):** Đánh giá độc lập ở chế độ chỉ đọc (`codex -i` chấm ảnh, `grok` red-team, `claude`/`agy` kiến trúc).
@@ -143,7 +153,7 @@ Mục này chỉ xuất hiện phía trên bảng chung khi có việc cần x�
 
 ### Kết Nối Tài Khoản & Phân Vai (`Accounts & Roles`)
 Bấm **`Tài khoản & Vai trò`** trên thanh tiêu đề để quản lý cả 5 CLI (`codex`, `agy`, `claude`, `grok`, `opencode`) ngay trên trình duyệt mà không cần sửa tay `foundry.toml`:
-- Nhập phiên OAuth từ `$HOME` an toàn (không bao giờ đụng `~/.ssh`, `~/.aws`, `~/.gnupg`), chạy `Device Login` 1 chạm cho Codex (`codex login --device-auth`), tích chọn vai **Builder**, **Giám Khảo Zone 2** (`opencode` tự khóa ở chế độ host vì thiếu cờ chỉ đọc), **Cố Vấn Điều Hành**, tăng/giảm số agent chạy **song song cùng hãng** bằng nút **`− 2× +`** (mỗi agent tự cấp một thư mục hồ sơ tách biệt — ví dụ chạy `2× OpenAI Codex` hoặc `4× AGY` cùng lúc), thêm slot dự phòng xoay vòng khi hết quota 429 (`+ Add Failover Slot`), và bấm lưu để nạp nóng vào `foundry.toml`.
+- Nhập phiên OAuth từ `$HOME` an toàn (không bao giờ đụng `~/.ssh`, `~/.aws`, `~/.gnupg`), bấm **`Device Login` / `Re-login` trực tiếp trên từng hàng hồ sơ Codex** (hoặc **`Copy login`** kèm sẵn `HOME` riêng cho từng slot của `agy`, `claude`, `grok`, `opencode`), tích chọn vai **Builder**, **Giám Khảo Zone 2** (`opencode` tự khóa ở chế độ host vì thiếu cờ chỉ đọc), **Cố Vấn Điều Hành**, đổi vai trò của từng hồ sơ 1 chạm (tự động chuyển hoặc hoán đổi vai, không còn bị khóa kẹt), tăng/giảm số agent chạy **song song cùng hãng** bằng nút **`− 2× +`** (mỗi agent tự cấp một thư mục hồ sơ tách biệt — ví dụ chạy `2× OpenAI Codex` hoặc `4× AGY` cùng lúc), thêm slot dự phòng xoay vòng khi hết quota 429 (`+ Add Failover Slot`), và bấm lưu để nạp nóng vào `foundry.toml`.
 - Thanh tiêu đề tách bạch trạng thái vòng chạy (**Đang nghỉ / Đang chạy / Tạm dừng**) với trạng thái đăng nhập (**Đăng nhập / Đã đăng nhập / Chỉ mô phỏng**). Mỗi thư mục hồ sơ chỉ phục vụ một vai trò; các slot `agy` truyền cờ `--no-server` để không dùng chung daemon OAuth khi chuyển slot dự phòng.
 
 ---

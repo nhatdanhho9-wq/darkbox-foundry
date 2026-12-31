@@ -1,14 +1,24 @@
 ---
 name: darkbox-self-trial
-description: Build and run a clean, isolated end-user self-trial harness (browser/CLI/API) before declaring any project complete.
+description: Build and run a clean, isolated end-user & adversarial UX self-trial harness (browser/CLI/API/MCP) before declaring any project complete.
 ---
 
 # DarkBox Self-Trial Skill
 
-Before reporting `STATUS: MISSION_COMPLETE`, verify the product as a first-time user who has never read the source code:
-1. Start the real built artifact in an isolated temp directory or test port (never rely only on unit mocks).
-2. Exercise the primary user journey end-to-end:
-   - **Web / Dashboard:** Prefer a lightweight CDP CLI (`agent-browser` if installed on `PATH`) or headless Chromium/Playwright. Click real controls, submit real forms, assert `0` console/page errors, and save desktop (`1440x900`) + mobile (`390x844`) PNG screenshots.
-   - **CLI / API / MCP:** Spawn the real binary/subprocess, test both happy-path and invalid/unauthorized inputs, and check exit codes.
-   - **Mobile / External Hardware:** If an external bridge, ADB device/emulator (physical phone, LDPlayer, Android Emulator), USB bridge, or SSH target is online in `CAPABILITY_MAP.md`, install/run the built artifact and verify live steps; if offline, state the exact missing dependency honestly without faking PASS.
-3. Clean up any temporary test servers or temp files once evidence is recorded.
+Before reporting `STATUS: MISSION_COMPLETE`, verify the product as an impatient first-time user who has never read the source code — not just an author clicking the happy path.
+
+## 1. Real Artifact Execution (No Mock-Only Sign-Off)
+1. Start the real built artifact in an isolated temp directory or ephemeral port (never rely solely on unit mocks).
+2. Clean up every temporary test server, background process, and temp directory once evidence is recorded.
+
+## 2. Adversarial Human UX & Deadlock Trial (Web / Dashboard)
+Run a real headless browser (`agent-browser` if on `PATH`, or Chromium/Playwright) and deliberately try to break interactive workflows:
+- **Change-your-mind / Reassign tests:** Switch an existing item from Role A to Role B, uncheck the last selected item, remove an assigned row with `×`, and scale counters up and back down (`1× -> 3× -> 1×`). Any two-way deadlock ("cannot assign B while A is checked" + "cannot uncheck A because A needs 1 item") is a **hard FAIL** — implement 1-click move/auto-swap or clean fallback instead.
+- **Per-row targeting tests:** When a list holds multiple homogeneous rows (accounts, slots, devices, jobs), verify row-specific actions (Login, Re-login, Copy command, Delete) live directly on each row and operate on that exact row — never force the user to guess from a single global button at the bottom.
+- **Scroll & feedback visibility:** Trigger actions near the bottom of scrollable modals/lists and verify status banners or login code boxes scroll cleanly into view.
+- **Bilingual & responsive pixel audit:** Verify `0` console/page errors, `0px` horizontal overflow, and zero clipped text on both desktop (`1440x900`) and mobile (`390x844`) across all shipped UI languages. Save real PNG screenshots.
+
+## 3. Real CLI, Protocol & Cross-Platform Trial
+- **CLI / Subprocess:** Spawn real binaries/entrypoints against isolated profiles. On Windows, verify `USERPROFILE` / `HOMEDRIVE` / `HOMEPATH` are isolated alongside `HOME`, and verify HTTP 4xx early rejections do not trigger Winsock TCP RST (`WinError 10053`).
+- **HTTP / MCP / OAuth:** Test both static Bearer auth and OAuth 2.1 discovery (`/.well-known/oauth-protected-resource`, DCR, PKCE `S256`), `HEAD` probes, `Transfer-Encoding: chunked` requests without `Content-Length`, and unauthorized `401` / cross-origin `403` rejections.
+- **Mobile / External Hardware:** If an ADB device/emulator (physical USB phone, LDPlayer, BlueStacks, Android Emulator), USB device, or SSH target is online in `CAPABILITY_MAP.md`, test the real path; if offline, state the exact missing dependency honestly — never fake PASS.

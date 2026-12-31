@@ -9,7 +9,7 @@
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
 
-> **BYOS Notice:** Live runs use your own CLI subscriptions (`codex`, `claude`, `grok`, `agy`, `opencode`); you remain responsible for each vendor's Terms of Service and rate limits. Zero external Python runtime dependencies.
+> **BYOS Official CLIs (No Pay-Per-Token API Middleman):** Live runs orchestrate the official vendor CLIs using your existing subscriptions (`codex`, `claude`, `grok`, `agy`, `opencode`) — each account runs in its own isolated profile directory (`~/.darkbox-profiles/`). You remain responsible for each vendor's Terms of Service and rate limits. Zero external Python runtime dependencies.
 
 ---
 
@@ -83,7 +83,17 @@ The **EN | VI** switch changes both the HUD and the report language. Choose **AI
 
 ## Why Peer-Flat + Multi-Vendor + 3-Role Verification?
 
-Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.1` — read the full deep-dive and measured evidence in **[`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md)**.
+Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.3` — read the full deep-dive and measured evidence in **[`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md)**.
+
+### Honest Field Reality: What AI Team + Judge Council Solves vs. Why Humans Stay Essential
+
+Dogfooding DarkBox Foundry on itself across 13+ autonomous rounds revealed an honest 85/15 split:
+- **What Peer Builders + 3-Vendor Judge Council handle reliably (~85%):** Architecture, multi-file implementation, test suites, Docker/MCP security boundaries, secret hygiene, and desktop/mobile visual contrast QA.
+- **What AI Teams + Automated Judges still miss without a human (~15%):**
+  1. **Impatient human UX deadlocks:** Automated tests verify invariants ("1 profile = 1 role") and pass happily, while a real user trying to move an existing profile from Builder to Judge hits a two-way trap — or creates 6 Codex slots and needs a **per-row `Device Login`** button rather than guessing which slot a global bottom button targets.
+  2. **Live third-party protocol quirks:** Real-world clients behave differently from specs — connecting consumer **Gemini Web** over MCP exposed undocumented requirements (`HEAD /mcp`, OAuth 2.1 RFC 7591 DCR + PKCE `S256`, and `Transfer-Encoding: chunked` without `Content-Length`) that unit mocks never hit.
+  3. **Product scope & feel:** Deciding what matters to real users and stopping over-engineering still belongs to the Human Operator (steered directly through a **Commander AI** via MCP or Command Advisor).
+- **How DarkBox closes the loop:** Every real-world defect caught by a human is codified straight back into the shared starter `skills/` ([`darkbox-self-trial`](skills/darkbox-self-trial/SKILL.md), [`darkbox-ui-craft`](skills/darkbox-ui-craft/SKILL.md), [`darkbox-security-hygiene`](skills/darkbox-security-hygiene/SKILL.md), [`verification-first`](skills/verification-first/SKILL.md)) and synced across all vendor CLIs via `foundry sync-skills`, so future rounds catch those classes of bugs automatically.
 
 ### 3-Role Verification Model (Builder Team + Technical/Security Judges + Blind End-User Trialist)
 
@@ -110,7 +120,7 @@ Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.
 
 ### Connecting Accounts & Live Command Advisor (Web UI Wizard + Host/Docker Modes)
 
-If `foundry up` opens the disposable demo, exit with Ctrl+C and run `foundry serve` at `http://127.0.0.1:8787/` to connect real accounts. Click **`Accounts & Roles`** (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to manage all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth safely (never touches `~/.ssh` or `~/.aws`), run 1-click Codex `Device Login` (`codex login --device-auth`), assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Command Advisor**, scale parallel peers from the same vendor (`− 2× +`, each automatically provisioned its own isolated profile), append `+ Add Failover Slot` (backups rotate on 429 and do not count as a second peer), and click **Save Roles to foundry.toml** (`Preview only` in demo).
+If `foundry up` opens the disposable demo, exit with Ctrl+C and run `foundry serve` at `http://127.0.0.1:8787/` to connect real accounts. Click **`Accounts & Roles`** (`/api/accounts`, `/api/accounts/connect`, `/api/accounts/save`) to manage all 5 CLIs (`codex`, `agy`, `claude`, `grok`, `opencode`) without hand-editing `foundry.toml`: import `$HOME` OAuth safely (never touches `~/.ssh` or `~/.aws`), run **per-row `Device Login` / `Re-login`** directly on each Codex profile slot (or per-row `Copy login` for terminal CLIs), assign **Builder Team**, **Zone 2 Judge** (`opencode` disabled in host mode), and **Command Advisor**, move or auto-swap a profile's role in 1 click without checkbox deadlocks, scale parallel peers from the same vendor (`− 2× +`, each automatically provisioned its own isolated profile), append `+ Add Failover Slot` (backups rotate on 429 and do not count as a second peer), and click **Save Roles to foundry.toml** (`Preview only` in demo).
 
 The header splits engine state (**HUD idle** / **Running** / **Paused** / **Ready to run**) from logins (**Sign in** / **Accounts OK** / **Demo only**). Each profile belongs to one role (older shared folders are split in draft); `agy` passes `--no-server` so each `profile_dir` uses its own OAuth home. Docker starts offline (`docker_network = "bridge"` + `allow_oauth_egress = true` is opt-in for trusted cloud builds), and `preview_cmd` runs only with `backend = "local"`. **Command Advisor** respects `judge_backend` (`"host"` read-only on an empty scratch dir, or `"docker"` `:ro` enclave); repeat setup without rebuilding via `foundry up --no-docker-build --no-serve`.
 

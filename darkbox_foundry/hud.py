@@ -154,6 +154,7 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .acc-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .acc-cmd{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;color:#edeef0}
 .acc-mini{min-height:30px;padding:0 10px;font-size:12px}
+.slot-login{min-height:26px;padding:0 9px;font-size:12px}
 .device-box{padding:12px 14px;border-radius:10px;border:1px solid #606163;background:#1b1c1e;display:grid;gap:8px}
 .device-box a{color:var(--mint);font-weight:700;word-break:break-all}
 .device-code{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -1261,19 +1262,23 @@ function renderAccountsModal(){
       ${activeRoles.map(role=>`<option value="${role}">${role==='copilot'?'Advisor':role==='judge'?'Judge':'Builder'}</option>`).join('')}</select>`:'';
     const slotsHtml=v.profile_dirs.map((p,si)=>{
       const detail=(v.slots||[]).find(s=>s.path===p);
-      const mark=detail?.authenticated?'✓':'○';
+      const authed=!!detail?.authenticated;
+      const mark=authed?'✓':'○';
       const rm=si>0?`<button type="button" title="Remove failover slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
-      const pill=`<span class="slot-pill"><span class="${detail?.authenticated?'good':''}">${mark}</span>${esc(p)}${rm}</span>`;
-      if(v.profile_dirs.length===1)return pill;
-      const choices=Object.entries({builder:'Builder',judge:'Judge',copilot:'Advisor'})
-        .filter(([role])=>v.roles[role])
-        .map(([role,label])=>`<label><input type="checkbox" data-slot-role="${role}" data-slot="${idx}:${si}"
-          aria-label="${label} for ${esc(p)}" ${v.role_profiles[role].includes(p)?'checked':''}> ${label}</label>`).join('');
-      return `<div class="slot-row">${pill}${choices}</div>`;
+      const pill=`<span class="slot-pill"><span class="${authed?'good':''}">${mark}</span>${esc(p)}${rm}</span>`;
+      const rowLogin=v.supports_device_login
+        ?`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-device-slot="${idx}:${si}" aria-label="Device Login for ${esc(p)}" title="Run Codex Device Login for ${esc(p)}">${authed?'Re-login':'Device Login'}</button>`
+        :(v.profile_dirs.length>1?`<button type="button" class="acc-mini slot-login" data-copy-slot-cmd="${idx}:${si}" aria-label="Copy login command for ${esc(p)}" title="Copy isolated terminal login command for ${esc(p)}">Copy login</button>`:'');
+      const choices=v.profile_dirs.length>1
+        ?Object.entries({builder:'Builder',judge:'Judge',copilot:'Advisor'})
+          .filter(([role])=>v.roles[role])
+          .map(([role,label])=>`<label><input type="checkbox" data-slot-role="${role}" data-slot="${idx}:${si}"
+            aria-label="${label} for ${esc(p)}" ${v.role_profiles[role].includes(p)?'checked':''}> ${label}</label>`).join('')
+        :'';
+      return `<div class="slot-row">${pill}${rowLogin}${choices}</div>`;
     }).join('');
     const connectControl=v.supports_device_login
-      ?`<button type="button" class="acc-mini primary" data-device-login="${idx}">Device Login</button>
-        <span class="acc-cmd"><code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`
+      ?`<span class="acc-cmd"><code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`
       :`<span class="acc-cmd">Terminal login: <code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`;
     const bCount=v.roles.builder?Math.max(1,Number(v.peer_counts?.builder||1)):0;
     const jCount=v.roles.judge?Math.max(1,Number(v.peer_counts?.judge||1)):0;
@@ -1325,6 +1330,8 @@ function renderAccountsModal(){
       setPeerCount(accountsDraft.vendors[Number(vi)],role,Number(delta));
     };
   }
+  const roleTitle=r=>r==='copilot'?'Advisor':r==='judge'?'Judge':'Builder';
+  const slotName=p=>String(p||'').split('/').pop()||p;
   for(const inp of $('accountsList').querySelectorAll('input[data-slot-role]')){
     inp.onchange=()=>{
       const [vi,si]=inp.dataset.slot.split(':').map(Number);
@@ -1333,25 +1340,58 @@ function renderAccountsModal(){
       if(inp.checked){
         const owner=Object.keys(v.role_profiles).find(r=>r!==role&&v.role_profiles[r].includes(path));
         if(owner){
-          inp.checked=false;
-          showAccBanner('Each profile can serve one role. Add a failover slot or free this profile first.','warn');
-          $('accountsBanner').scrollIntoView({block:'nearest'});
-          return;
+          const ownerPool=v.role_profiles[owner];
+          if(ownerPool.length>1){
+            v.role_profiles[owner]=ownerPool.filter(p=>p!==path);
+            if((owner==='builder'||owner==='judge')&&v.peer_counts&&v.peer_counts[owner]>v.role_profiles[owner].length){
+              v.peer_counts[owner]=v.role_profiles[owner].length;
+            }
+            pool.push(path);
+            showAccBanner(`Each profile can serve one role: moved ${slotName(path)} from ${roleTitle(owner)} to ${roleTitle(role)}.`,'good');
+          }else{
+            const used=new Set(Object.values(v.role_profiles).flat());
+            const free=v.profile_dirs.find(x=>x!==path&&!used.has(x));
+            if(free){
+              v.role_profiles[owner]=[free];
+              pool.push(path);
+              showAccBanner(`Each profile can serve one role: moved ${slotName(path)} to ${roleTitle(role)} (${slotName(free)} now serves ${roleTitle(owner)}).`,'good');
+            }else if(pool.length>=1){
+              const swapped=pool[0];
+              v.role_profiles[owner]=[swapped];
+              v.role_profiles[role]=[path,...pool.slice(1)];
+              showAccBanner(`Each profile can serve one role: swapped ${slotName(path)} (${roleTitle(role)}) and ${slotName(swapped)} (${roleTitle(owner)}).`,'good');
+            }else{
+              v.role_profiles[owner]=[addSlot(v)];
+              pool.push(path);
+              showAccBanner(`Each profile can serve one role: moved ${slotName(path)} to ${roleTitle(role)}.`,'good');
+            }
+          }
+        }else{
+          pool.push(path);
         }
-        pool.push(path);
+        renderAccountsModal();
+        return;
       }
-      else if(pool.length===1){
-        inp.checked=true;
-        showAccBanner('Keep one profile for each selected role, or turn off the role above.','warn');
-      }else{
+      if(pool.length>1){
         v.role_profiles[role]=pool.filter(p=>p!==path);
         if((role==='builder'||role==='judge')&&v.peer_counts&&v.peer_counts[role]>v.role_profiles[role].length){
           v.peer_counts[role]=v.role_profiles[role].length;
-          renderAccountsModal();
-          return;
+        }
+      }else{
+        const used=new Set(Object.values(v.role_profiles).flat());
+        const free=v.profile_dirs.find(x=>x!==path&&!used.has(x));
+        if(free){
+          v.role_profiles[role]=[free];
+          showAccBanner(`Moved ${roleTitle(role)} to ${slotName(free)} so ${slotName(path)} is now unassigned.`,'good');
+        }else{
+          v.roles[role]=false;
+          v.role_profiles[role]=[];
+          if(role==='builder'||role==='judge')v.peer_counts[role]=0;
+          if(role==='copilot')accountsDraft.copilot_adapter='';
+          showAccBanner(`Turned off ${roleTitle(role)} because its last profile was unassigned.`,'good');
         }
       }
-      updateAccountsSummary();
+      renderAccountsModal();
     };
   }
   for(const btn of $('accountsList').querySelectorAll('button[data-add-slot]')){
@@ -1369,18 +1409,25 @@ function renderAccountsModal(){
       const v=accountsDraft.vendors[vi];
       if(si>0&&si<v.profile_dirs.length){
         const removed=v.profile_dirs[si];
-        if(Object.values(v.role_profiles).some(pool=>pool.length===1&&pool.includes(removed))){
-          showAccBanner('Assign another profile or turn off its role before removing this slot.','warn');
-          return;
-        }
         v.profile_dirs.splice(si,1);
+        v.slots=(v.slots||[]).filter(s=>s.path!==removed);
         for(const role of Object.keys(v.role_profiles)){
           v.role_profiles[role]=v.role_profiles[role].filter(p=>p!==removed);
-          if((role==='builder'||role==='judge')&&v.peer_counts&&v.peer_counts[role]>v.role_profiles[role].length){
+          if(v.roles[role]&&v.role_profiles[role].length===0){
+            const used=new Set(Object.values(v.role_profiles).flat());
+            const free=v.profile_dirs.find(x=>!used.has(x));
+            if(free){
+              v.role_profiles[role]=[free];
+              if(role==='builder'||role==='judge')v.peer_counts[role]=1;
+            }else{
+              v.roles[role]=false;
+              if(role==='builder'||role==='judge')v.peer_counts[role]=0;
+              if(role==='copilot')accountsDraft.copilot_adapter='';
+            }
+          }else if((role==='builder'||role==='judge')&&v.peer_counts&&v.peer_counts[role]>v.role_profiles[role].length){
             v.peer_counts[role]=Math.max(v.roles[role]?1:0,v.role_profiles[role].length);
           }
         }
-        v.slots=(v.slots||[]).filter(s=>s.path!==removed);
         renderAccountsModal();
       }
     };
@@ -1391,11 +1438,22 @@ function renderAccountsModal(){
       copyText(v.login_cmd,'Copied login command');
     };
   }
+  for(const btn of $('accountsList').querySelectorAll('button[data-copy-slot-cmd]')){
+    btn.onclick=()=>{
+      const [vi,si]=btn.dataset.copySlotCmd.split(':').map(Number);
+      const v=accountsDraft.vendors[vi], p=v.profile_dirs[si];
+      copyText(`HOME="${p}" ${v.login_cmd}`,`Copied login command for ${slotName(p)}`);
+    };
+  }
   for(const btn of $('accountsList').querySelectorAll('button[data-import-one]')){
     btn.onclick=()=>importHomeLogin(accountsDraft.vendors[Number(btn.dataset.importOne)].adapter);
   }
-  for(const btn of $('accountsList').querySelectorAll('button[data-device-login]')){
-    btn.onclick=()=>startCodexDeviceLogin(accountsDraft.vendors[Number(btn.dataset.deviceLogin)]);
+  for(const btn of $('accountsList').querySelectorAll('button[data-device-slot]')){
+    btn.onclick=()=>{
+      const [vi,si]=btn.dataset.deviceSlot.split(':').map(Number);
+      const v=accountsDraft.vendors[vi];
+      startCodexDeviceLogin(v,v.profile_dirs[si]);
+    };
   }
   updateAccountsSummary();
 }
@@ -1458,14 +1516,15 @@ async function importHomeLogin(adapter=''){
     showAccBanner(res.message||'Imported $HOME login.','good');
   }
 }
-async function startCodexDeviceLogin(vendor){
+async function startCodexDeviceLogin(vendor,targetSlot=''){
   stopDevicePoll();
   const unauth=(vendor.profile_dirs||[]).find(p=>!(vendor.slots||[]).find(s=>s.path===p&&s.authenticated));
-  const slot=unauth||(vendor.profile_dirs&&vendor.profile_dirs[0])||'~/.darkbox-profiles/codex-main';
+  const slot=targetSlot||unauth||(vendor.profile_dirs&&vendor.profile_dirs[0])||'~/.darkbox-profiles/codex-main';
   showAccBanner('Starting Codex Device Login…');
   const res=await post('/api/accounts/connect',{action:'device_login',adapter:'codex',slot_dir:slot});
   if(!res||!res.session)return;
   renderDeviceBox(res.session);
+  $('codexDeviceBox').scrollIntoView({behavior:'smooth',block:'nearest'});
   showAccBanner('Complete sign-in in your browser using the verification link and one-time code below.','good');
   if(!res.session.logged_in){
     const sid=res.session.session_id;
@@ -1741,7 +1800,7 @@ const vi={
  'Copies only vendor OAuth files into':'Chỉ sao chép tệp OAuth của nhà cung cấp vào','— never touches':'— không đụng đến','or':'hoặc','Import $HOME Login':'Nhập đăng nhập $HOME','Refresh Status':'Cập nhật trạng thái','Demo · nothing written':'Mô phỏng · không ghi tệp','Live config':'Cấu hình thật','Memory only':'Trong bộ nhớ',
  'Preview only':'Xem thử','Save Roles to foundry.toml':'Lưu vai trò vào foundry.toml','Apply in Memory':'Áp dụng trong bộ nhớ','Demo only. foundry.toml is not written.':'Chế độ mô phỏng. Không ghi vào foundry.toml.',
  'Interactive preview: test role assignments and connect actions safely without touching host files.':'Thử gán vai trò và kết nối mà không thay đổi tệp trên máy chủ.',
- 'Connected':'Đã kết nối','Not logged in':'Chưa đăng nhập','Slots:':'Hồ sơ:','+ Add Failover Slot':'+ Thêm hồ sơ dự phòng','Import $HOME':'Nhập $HOME','Terminal login:':'Đăng nhập ở terminal:','Device Login':'Đăng nhập thiết bị','Copy':'Sao chép','Logged in':'Đã đăng nhập','Failed':'Thất bại','Waiting for browser login…':'Chờ đăng nhập trên trình duyệt…','Copy Code':'Sao chép mã','No profiles selected':'Chưa chọn hồ sơ',
+ 'Connected':'Đã kết nối','Not logged in':'Chưa đăng nhập','Slots:':'Hồ sơ:','+ Add Failover Slot':'+ Thêm hồ sơ dự phòng','Import $HOME':'Nhập $HOME','Terminal login:':'Đăng nhập ở terminal:','Device Login':'Đăng nhập thiết bị','Re-login':'Đăng nhập lại','Copy login':'Chép lệnh','Copy':'Sao chép','Logged in':'Đã đăng nhập','Failed':'Thất bại','Waiting for browser login…':'Chờ đăng nhập trên trình duyệt…','Copy Code':'Sao chép mã','No profiles selected':'Chưa chọn hồ sơ',
  'Tool attached':'Đã gắn công cụ','Capabilities refreshed':'Đã kiểm tra lại','Note saved.':'Đã lưu ghi chú.','Plan added to the team board.':'Đã gửi kế hoạch lên bảng nhóm.','Reading the board…':'Đang đọc bảng tin…','No reply received.':'Chưa nhận được phản hồi.'
 };
 function tr(s){
@@ -1759,6 +1818,16 @@ function tr(s){
     .replace(/^Add parallel builder for /,'Thêm agent xây dựng song song cho ').replace(/^Decrease parallel builders for /,'Giảm agent xây dựng song song cho ')
     .replace(/^Add parallel judge for /,'Thêm giám khảo song song cho ').replace(/^Decrease parallel judges for /,'Giảm giám khảo song song cho ')
     .replace(/^Select at least (\d+) separate (\w+) profiles to run (\d+) parallel (builder|judge)s\.$/,'Chọn ít nhất $1 hồ sơ $2 riêng để chạy $3 $4 song song.')
+    .replace(/^Each profile can serve one role: moved (.+) from (.+) to (.+)\.$/,'Mỗi hồ sơ một vai trò: đã chuyển $1 từ $2 sang $3.')
+    .replace(/^Each profile can serve one role: moved (.+) to (.+) \((.+) now serves (.+)\)\.$/,'Mỗi hồ sơ một vai trò: đã chuyển $1 sang $2 ($3 nhận vai $4).')
+    .replace(/^Each profile can serve one role: swapped (.+) \((.+)\) and (.+) \((.+)\)\.$/,'Mỗi hồ sơ một vai trò: đã hoán đổi $1 ($2) và $3 ($4).')
+    .replace(/^Each profile can serve one role: moved (.+) to (.+)\.$/,'Mỗi hồ sơ một vai trò: đã chuyển $1 sang $2.')
+    .replace(/^Moved (.+) to (.+) so (.+) is now unassigned\.$/,'Đã chuyển $1 sang $2; $3 hiện không gán vai trò.')
+    .replace(/^Turned off (.+) because its last profile was unassigned\.$/,'Đã tắt vai trò $1 do bỏ gán hồ sơ cuối cùng.')
+    .replace(/^Run Codex Device Login for /,'Đăng nhập thiết bị Codex cho ')
+    .replace(/^Copy isolated terminal login command for /,'Sao chép lệnh đăng nhập riêng cho ')
+    .replace(/^Device Login for /,'Đăng nhập thiết bị cho ')
+    .replace(/^Copy login command for /,'Sao chép lệnh đăng nhập cho ')
     .replace(/^Builder for /,'Xây dựng với ').replace(/^Judge for /,'Giám khảo với ').replace(/^Advisor for /,'Cố vấn với ')
     .replace(/^Device login exited with status (.+)\.$/,'Đăng nhập thiết bị kết thúc với mã $1.').replace(/^Device login error /,'Lỗi đăng nhập thiết bị ')
     .replace(/^Failed to load accounts: /,'Không tải được tài khoản: ').replace(/CLI not on PATH · /,'Không tìm thấy CLI trên PATH · ').replace(/\$HOME session/,'Phiên $HOME')

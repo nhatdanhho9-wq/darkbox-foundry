@@ -428,6 +428,8 @@ class AccountsWizard(unittest.TestCase):
         self.assertIn("CLI ${idx+1} of ${d.vendors.length}", html)
         self.assertIn("#accountsSummary{grid-column:1/-1;grid-row:1;font-size:13px", html)
         self.assertIn("data-peer-delta", html)
+        self.assertIn("data-device-slot", html)
+        self.assertIn("data-copy-slot-cmd", html)
 
     def test_parallel_same_vendor_peers_scale_up_backup_validate_and_scale_down(self):
         base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")
