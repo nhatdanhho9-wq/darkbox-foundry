@@ -90,8 +90,9 @@ TOOLS = [
     tool("read_verdict", "Latest full Layer 1 and Zone 2 verdict."),
     tool("workspace_read", "List files or read a workspace-relative UTF-8 file.", path=STR),
     tool("screenshot", "List available PNGs or retrieve one by relative path.", path=STR),
-    tool("projects", "List projects, archive and create one, or switch by run_name (stop_and_switch or spawn_separate).",
-         "list new switch", title=STR, mission=STR, run_name=STR,
+    tool("projects", "List projects, archive and create one, switch by run_name (stop_and_switch or spawn_separate), or stop a separate box by port.",
+         "list new switch stop_separate", title=STR, mission=STR, run_name=STR, port=INT,
+         auto_run={"type": "boolean"},
          mode=dict(STR, enum=["stop_and_switch", "spawn_separate"]),
          verify_cmd=ARGV, preview_cmd=ARGV, report_language=STR),
     tool("directive", "Append instructions. Optionally replace MISSION.md and start 1–12 rounds.",
@@ -148,7 +149,7 @@ def validate_patch(patch):
             cmd = " ".join(v)
             # Only fixed, shell-free invocations. Never allow interpreter code or arbitrary scripts.
             pattern = (r"python3? -m http\.server [1-9]\d{3,4}(?: --bind 127\.0\.0\.1)?" if k == "preview_cmd"
-                       else r"(?:python3? (?:--version|-m (?:unittest(?: discover(?: -s tests)?)?|pytest)(?: -[qv])?)|pytest(?: -[qv])?|git --version)")
+                       else r"(?:python3? (?:--version|-m (?:unittest(?: discover(?: -s tests)?)?|pytest)(?: -[qv])?)|pytest(?: -[qv])?|git --version|npm (?:test|run build)|cargo (?:test|check)(?: --lib)?|go test \./\.\.\.|flutter (?:test|analyze))")
             if any(" " in s for s in v) or not re.fullmatch(pattern, cmd):
                 raise ValueError("Unsupported command. Configure custom commands locally.")
 
@@ -394,7 +395,9 @@ class MCPServer:
                     board = lines[0] if keep == 1 else "\n".join([lines[0], *lines[-(keep - 1):]])
                 else:
                     board = "\n".join(lines[-keep:])
-            return {"board": board, "project_brain": self.read("PROJECT_BRAIN.md")
+            return {"board": board,
+                    "mission": self.read("MISSION.md") if self.path("MISSION.md").is_file() else "",
+                    "project_brain": self.read("PROJECT_BRAIN.md")
                     if self.path("PROJECT_BRAIN.md").is_file() else ""}
         if name == "darkbox_read_verdict":
             files = sorted((self.ops / "verdicts").glob("*.json"))
@@ -437,6 +440,11 @@ class MCPServer:
                 return {"paused": live["paused"]}
             return self.api("toggle-pause", {})
         if name == "darkbox_projects":
+            if action == "stop_separate":
+                port = args.get("port")
+                if type(port) is not int or port <= 0:
+                    raise ValueError("port is required")
+                return self.api("separate-boxes/stop", {"port": port})
             if action == "switch":
                 run = args.get("run_name")
                 if not run or run not in [r["name"] for r in live["runs"]["archived_runs"]] or "/" in run or "\\" in run:
@@ -451,7 +459,10 @@ class MCPServer:
                     raise ValueError("title is required")
                 patch = {k: args[k] for k in (*COMMANDS, "report_language") if k in args}
                 validate_patch(patch)
-                data = self.api("new-project", {"title": title, "goal": args.get("mission", "")})
+                payload = {"title": title, "goal": args.get("mission", "")}
+                if args.get("auto_run"):
+                    payload["auto_run"] = True
+                data = self.api("new-project", payload)
                 if args.get("mission"):
                     self.mission(args["mission"])
                 if patch:

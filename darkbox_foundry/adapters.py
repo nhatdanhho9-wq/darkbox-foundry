@@ -301,6 +301,12 @@ def build_command_and_env(
         if k != "HOME":
             env[k] = v
     env["HOME"] = str(eff_prof)
+    if os.name == "nt" and not use_docker and not use_ssh:
+        env["USERPROFILE"] = str(eff_prof)
+        prof_drive = getattr(eff_prof, "drive", "")
+        if prof_drive:
+            env["HOMEDRIVE"] = prof_drive
+            env["HOMEPATH"] = str(eff_prof)[len(prof_drive):] or "\\"
     env["PWD"] = str(eff_cwd)
 
     if arsenal_dir is not None and not use_ssh:
