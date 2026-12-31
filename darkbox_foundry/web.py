@@ -421,7 +421,14 @@ def create_hud_server(
 
         def _mcp_method_not_allowed(self) -> None:
             if not mcp.authorized(self):
-                self._send(401, b'{"error":"Bearer token required"}', "application/json")
+                body = b'{"error":"Bearer token required"}'
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                if mcp.oauth:
+                    self.send_header("WWW-Authenticate", mcp.oauth.www_authenticate(self))
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
                 return
             negotiated = self.headers.get("MCP-Protocol-Version")
             if negotiated is not None and negotiated not in PROTOCOL_VERSIONS:
@@ -441,8 +448,41 @@ def create_hud_server(
                 return
             self._send(404, b"not found", "text/plain")
 
+        def do_HEAD(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/mcp":
+                if not mcp.authorized(self):
+                    self.send_response(401)
+                    if mcp.oauth:
+                        self.send_header("WWW-Authenticate", mcp.oauth.www_authenticate(self))
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("MCP-Protocol-Version", PROTOCOL_VERSIONS[-1])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200 if parsed.path in ("/", "/index.html", "/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server") else 404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_OPTIONS(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/mcp" or parsed.path.startswith(("/.well-known/", "/oauth/")):
+                self.send_response(204)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self._send(404, b"not found", "text/plain")
+
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
+            if mcp.oauth and mcp.oauth.handle_get(self, parsed.path, parsed.query):
+                return
             if parsed.path in ("/", "/index.html"):
                 self._send(200, HUD_HTML.encode("utf-8"))
                 return
@@ -602,6 +642,8 @@ def create_hud_server(
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/mcp":
                 return mcp.http(self)
+            if mcp.oauth and mcp.oauth.handle_post(self, parsed.path):
+                return
             origin = self.headers.get("Origin")
             if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
                 self._send(403, b'{"ok":false,"error":"origin_mismatch"}', "application/json")

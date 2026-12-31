@@ -20,6 +20,7 @@ from . import __version__
 from .accounts import write_toml_atomic
 from .doctor import run_doctor
 from .hud_address import bind_host, client_host, hud_url
+from .mcp_oauth import MCPOAuthProvider
 
 PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 
@@ -152,6 +153,36 @@ def validate_patch(patch):
                 raise ValueError("Unsupported command. Configure custom commands locally.")
 
 
+def _read_http_body(handler, limit=1024 * 1024):
+    te = (handler.headers.get("Transfer-Encoding") or "").lower()
+    if "chunked" in te:
+        buf = bytearray()
+        while True:
+            line = handler.rfile.readline(1024)
+            if not line:
+                break
+            size_hex = line.split(b";", 1)[0].strip()
+            if not size_hex:
+                continue
+            size = int(size_hex, 16)
+            if size == 0:
+                while True:
+                    trailer = handler.rfile.readline(1024)
+                    if not trailer or trailer in (b"\r\n", b"\n"):
+                        break
+                break
+            if len(buf) + size > limit:
+                raise OverflowError("Request too large")
+            chunk = handler.rfile.read(size)
+            buf.extend(chunk)
+            handler.rfile.readline(4)
+        return bytes(buf)
+    length = int(handler.headers.get("Content-Length", "0"))
+    if not 0 <= length <= limit:
+        raise OverflowError("Request too large") if length > limit else ValueError("Invalid request length")
+    return handler.rfile.read(length)
+
+
 class MCPServer:
     def __init__(self, workspace, ops, config, address, token, apply_settings=None, defaults=None, *,
                  loopback_open=False):
@@ -163,12 +194,16 @@ class MCPServer:
         self.overrides = {}
         # Auto tokens exist so off-box clients fail closed. The local TCP peer stays open.
         self.loopback_open = bool(loopback_open)
+        self.oauth = MCPOAuthProvider(self.token) if self.token else None
 
     def authorized(self, handler):
         if not self.token:
             return True
-        auth = handler.headers.get("Authorization", "").encode()
+        auth_str = handler.headers.get("Authorization", "")
+        auth = auth_str.encode()
         if secrets.compare_digest(auth, ("Bearer " + self.token).encode()):
+            return True
+        if self.oauth and auth_str.startswith("Bearer ") and self.oauth.verify_access_token(auth_str[7:].strip()):
             return True
         if auth or not self.loopback_open:
             return False
@@ -433,6 +468,8 @@ class MCPServer:
                                         "ui_language", "report_language")}
         data["advisor"] = data["advisor_agent"]
         data["hud_url"] = hud_url(*self.address()[:2]) + "/"
+        first_line = next((ln.strip().lstrip("# ").strip() for ln in (live.get("board_md") or "").splitlines() if ln.strip()), "")
+        data["project_title"] = first_line or live.get("name", "")
         data["action_needed"] = live.get("action_needed", re.findall(r"ACTION_NEEDED:\s*(.+)", live["board_md"]))
         data["phase"] = live["live_status"].get("phase")
         data["round"] = live["live_status"].get("round", 0)
@@ -513,12 +550,23 @@ class MCPServer:
                 print(json.dumps(response, separators=(",", ":")), flush=True)
 
     def http(self, handler):
-        def send(code, payload=None):
+        def send(code, payload=None, extra_headers=None):
             data = b"" if payload is None else json.dumps(payload).encode()
-            handler._send(code, data, "application/json")
+            if extra_headers:
+                handler.send_response(code)
+                handler.send_header("Content-Type", "application/json")
+                handler.send_header("Cache-Control", "no-store")
+                for hk, hv in extra_headers.items():
+                    handler.send_header(hk, hv)
+                handler.send_header("Content-Length", str(len(data)))
+                handler.end_headers()
+                handler.wfile.write(data)
+            else:
+                handler._send(code, data, "application/json")
 
         if not self.authorized(handler):
-            return send(401, {"error": "Bearer token required"})
+            hdrs = {"WWW-Authenticate": self.oauth.www_authenticate(handler)} if self.oauth else None
+            return send(401, {"error": "Bearer token required"}, extra_headers=hdrs)
         origin = handler.headers.get("Origin")
         if not self.token:
             try:
@@ -535,13 +583,21 @@ class MCPServer:
         if negotiated is not None and negotiated not in PROTOCOL_VERSIONS:
             return send(400, {"error": "Unsupported MCP-Protocol-Version"})
         try:
-            length = int(handler.headers.get("Content-Length", "0"))
+            raw_body = _read_http_body(handler, limit=1024 * 1024)
+        except OverflowError:
+            return send(413, {"error": "Request too large"})
         except ValueError:
             return send(400, {"error": "Invalid request length"})
-        if not 0 <= length <= 1024 * 1024:
-            return send(413, {"error": "Request too large"})
-        response = self.process(handler.rfile.read(length))
-        return send(202 if response is None else 200, response)
+        response = self.process(raw_body)
+        resp_hdrs = {}
+        if isinstance(response, dict):
+            res_obj = response.get("result")
+            if isinstance(res_obj, dict) and res_obj.get("protocolVersion"):
+                resp_hdrs["MCP-Protocol-Version"] = str(res_obj["protocolVersion"])
+                resp_hdrs["Mcp-Session-Id"] = secrets.token_urlsafe(16)
+        elif negotiated:
+            resp_hdrs["MCP-Protocol-Version"] = negotiated
+        return send(202 if response is None else 200, response, extra_headers=resp_hdrs or None)
 
 
 if __name__ == "__main__":
