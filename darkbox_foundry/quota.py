@@ -175,14 +175,14 @@ def cooldown_seconds(message):
     return 5 * 3600
 
 
-def agent_quota(spec, demo=False):
+def agent_quota(spec, demo=False, *, active_slot=None):
     """Snapshot one logical agent. Never substitute a different account's telemetry."""
     out = unavailable()
     if spec is None:
         return out
     now, tick = time.time(), time.monotonic()
     paths = spec.profile_dirs
-    active = spec.slots()["active_slot"]
+    active = spec.slots()["active_slot"] if active_slot is None else active_slot
     profile = paths[active - 1] if active else min(paths, key=lambda p: spec._cooldowns.get(p, 0))
     if not demo:
         if spec.adapter == "codex":

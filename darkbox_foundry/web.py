@@ -25,7 +25,8 @@ from .doctor import seed_profiles_from_home, validate_cli_slots
 from .hud import HUD_HTML
 from .hud_address import bind_host
 from .preview import Preview
-from . import accounts, advisor as advisor_api, live, quota, settings
+from . import accounts, advisor as advisor_api, live, settings
+from .http_body import read_http_body
 from .mcp_server import PROTOCOL_VERSIONS
 from .sandbox import run_foundry_loop
 from .separate_box import SeparateBoxManager
@@ -206,11 +207,16 @@ def create_hud_server(
     )
 
     def role_telemetry(builders, judges, advisor):
+        demo_profiles = {}
+
         def row(spec):
-            return dict(id=spec.id if spec else "Command Advisor",
-                        adapter=spec.adapter if spec else "", model=spec.model if spec else "",
-                        quota=quota.agent_quota(spec, demo=backend == "demo"),
-                        **(spec.slots() if spec else {}))
+            return live.role_snapshot(
+                spec,
+                demo=backend == "demo",
+                demo_profiles=demo_profiles,
+                home_dir=dev_mgr.home_dir,
+                demo_connected=demo_connected,
+            )
 
         return dict(builders=[row(b) for b in builders],
                     judges=[dict(row(j), focus=j.focus) for j in judges],
@@ -463,7 +469,16 @@ def create_hud_server(
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            self.send_response(200 if parsed.path in ("/", "/index.html", "/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server") else 404)
+            self.send_response(
+                200 if parsed.path in (
+                    "/",
+                    "/index.html",
+                    "/.well-known/oauth-protected-resource",
+                    "/.well-known/oauth-protected-resource/mcp",
+                    "/.well-known/oauth-authorization-server",
+                    "/.well-known/openid-configuration",
+                ) else 404
+            )
             self.send_header("Content-Length", "0")
             self.end_headers()
 
@@ -579,9 +594,10 @@ def create_hud_server(
                 hostname = urllib.parse.urlsplit("//" + self.headers.get("Host", "")).hostname
             except ValueError:
                 return False
-            if ipaddress.ip_address(self.client_address[0]).is_loopback and hostname in {
-                "localhost", "127.0.0.1", "::1"
-            }:
+            if (ipaddress.ip_address(self.client_address[0]).is_loopback
+                    and hostname in {"localhost", "127.0.0.1", "::1"}
+                    and not any(key.lower().startswith(("forwarded", "x-forwarded-", "x-real-ip"))
+                                for key in self.headers)):
                 return True
             supplied = self.headers.get("Authorization", "").encode()
             return bool(mcp.token and hmac.compare_digest(supplied, ("Bearer " + mcp.token).encode()))
@@ -642,11 +658,16 @@ def create_hud_server(
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/mcp":
                 return mcp.http(self)
-            if mcp.oauth and mcp.oauth.handle_post(self, parsed.path):
-                return
             origin = self.headers.get("Origin")
-            if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
+            host = self.headers.get("Host", "")
+            if origin and origin not in ("http://" + host, "https://" + host):
+                try:
+                    read_http_body(self, limit=65536)
+                except (ValueError, OverflowError, OSError):
+                    pass
                 self._send(403, b'{"ok":false,"error":"origin_mismatch"}', "application/json")
+                return
+            if mcp.oauth and mcp.oauth.handle_post(self, parsed.path):
                 return
             try:
                 n = int(self.headers.get("Content-Length") or 0)

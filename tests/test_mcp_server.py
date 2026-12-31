@@ -152,6 +152,12 @@ class TestMCPServerE2E(unittest.TestCase):
         code_bad_auth, body_bad_auth = self._post_mcp(port, init_req, token="wrong-token-12345")
         self.assertEqual(code_bad_auth, 401, body_bad_auth)
 
+        for headers in ({"X-Forwarded-Proto": "https"}, {"Host": "proxy.example"}):
+            req = Request(f"http://127.0.0.1:{port}/mcp", data=json.dumps(init_req).encode(), headers=headers)
+            with self.assertRaises(HTTPError) as rejected:
+                urlopen(req, timeout=5)
+            self.assertEqual(rejected.exception.code, 401)
+
         code_local, body_local = self._post_mcp(port, init_req)
         self.assertEqual(code_local, 200, body_local)
         self.assertEqual(body_local["result"]["serverInfo"]["name"], "darkbox-foundry")

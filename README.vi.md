@@ -9,7 +9,9 @@ DarkBox Foundry giúp bạn giao một dự án cho nhiều trợ lý lập trì
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
 
-> **Chạy thẳng bằng CLI chính hãng theo gói đăng ký sẵn (BYOS — không đốt tiền API theo từng token):** DarkBox Foundry điều phối trực tiếp các CLI chính thức (`codex`, `claude`, `grok`, `agy`, `opencode`), mỗi tài khoản nằm trong thư mục hồ sơ tách biệt (`~/.darkbox-profiles/`). Bạn có thể mở bản trình diễn (`foundry demo`) mà không cần tài khoản; khi chạy dự án thật, bạn tuân thủ điều khoản và hạn mức gói của từng nhà cung cấp. Phần lõi chỉ dùng thư viện chuẩn Python (`0` thư viện ngoài).
+**Đăng nhập và hạn mức dùng chung.** Foundry gọi trực tiếp CLI chính thức của từng nhà cung cấp. Bạn đăng nhập như bình thường và tuân thủ điều khoản của họ. Foundry không thu thập dữ liệu trái phép, không dùng proxy mô phỏng giao thức riêng hay công cụ chia sẻ mã truy cập trái phép.
+
+Bạn có thể đăng nhập cùng một tài khoản vào nhiều hồ sơ CLI tách biệt, chẳng hạn một Builder và một Judge hoặc hai vị trí chạy song song. Mọi vị trí dùng cùng tài khoản đều dùng chung hạn mức 5 giờ và hằng tuần nếu nhà cung cấp áp dụng các giới hạn này. Muốn có hạn mức độc lập, hãy dùng các tài khoản riêng. Bảng điều khiển hiện email đăng nhập khi CLI cung cấp nên chỉ chia sẻ với người vận hành đáng tin cậy.
 
 ---
 

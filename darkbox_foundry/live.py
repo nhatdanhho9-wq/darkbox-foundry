@@ -11,6 +11,30 @@ from tempfile import NamedTemporaryFile
 _REPLACE_RETRIES = 8
 
 
+def role_snapshot(spec, *, demo=False, demo_profiles=None, home_dir=None, demo_connected=None):
+    """Add the display identity only to the response, never the on-disk pipeline."""
+    from . import accounts, quota
+
+    slots = spec.slots() if spec else {}
+    active = slots.get("active_slot", 0)
+    email = ""
+    if active:
+        profile = spec.profile_dirs[active - 1]
+        if demo:
+            ad = spec.adapter.strip().lower()
+            if demo_connected is None or ad in demo_connected:
+                pool = demo_profiles.setdefault(ad, {}) if demo_profiles is not None else {}
+                for path in spec.profile_dirs:
+                    pool.setdefault(path, len(pool) + 1)
+                email = accounts.demo_email(ad, profile, pool[profile])
+        else:
+            email = accounts.profile_email(spec.adapter, profile, home_dir=home_dir)
+    return dict(id=spec.id if spec else "Command Advisor",
+                adapter=spec.adapter if spec else "", model=spec.model if spec else "",
+                account_email=email, quota=quota.agent_quota(spec, demo=demo, active_slot=active),
+                **slots)
+
+
 class Pipeline:
     def __init__(self, ops):
         self.path = Path(ops) / "live_status.json"

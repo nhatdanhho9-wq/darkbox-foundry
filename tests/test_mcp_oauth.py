@@ -85,6 +85,19 @@ class TestMCPOAuth(unittest.TestCase):
                 client = json.loads(body_reg)
                 cid, csec = client["client_id"], client["client_secret"]
 
+                incomplete = urllib.parse.urlencode(dict(client_id=cid, redirect_uri=redirect_uri,
+                                                         response_type="code"))
+                self.assertEqual(_req(f"{base}/oauth/authorize?{incomplete}")[0], 400)
+                self.assertEqual(_req(f"{base}/oauth/register", method="POST", data=b"{}",
+                                      headers={"Origin": "https://other.example"})[0], 403)
+                self.assertEqual(_req(f"{base}/mcp", method="HEAD")[0], 401)
+                headers = {"Authorization": "Bearer master-secret-token-for-oauth-test-12345"}
+                self.assertEqual(_req(f"{base}/mcp", method="HEAD", headers=headers)[0], 200)
+                ping = iter([b'{"jsonrpc":"2.0",', b'"id":1,"method":"ping"}'])
+                self.assertEqual(_req(f"{base}/mcp", method="POST", data=ping, headers=headers)[0], 200)
+                self.assertEqual(_req(f"{base}/oauth/register", method="POST",
+                                      data=iter([b'{"redirect_uris":', b'["https://example.com/cb"]}']))[0], 201)
+
                 # 4. PKCE S256 challenge + consent page GET
                 verifier = "pkce-verifier-abcdefghijklmnopqrstuvwxyz-0123456789"
                 challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -183,7 +196,28 @@ class TestMCPOAuth(unittest.TestCase):
                     headers={"Content-Type": "application/x-www-form-urlencoded"},
                 )
                 self.assertEqual(st_ref, 200)
+                self.assertEqual(_req(f"{base}/oauth/token", method="POST", data=ref_form)[0], 400)
                 self.assertTrue(json.loads(body_ref)["access_token"].startswith("dbf_at_"))
+
+                # 11. Discovery HEAD parity, Host header sanitization & malformed chunk rejection
+                self.assertEqual(_req(f"{base}/.well-known/oauth-protected-resource/mcp", method="HEAD")[0], 200)
+                self.assertEqual(_req(f"{base}/.well-known/openid-configuration", method="HEAD")[0], 200)
+                st_host, hdrs_host, _ = _req(
+                    f"{base}/mcp",
+                    method="POST",
+                    data=b"{}",
+                    headers={"Host": 'evil.example" injected="1', "Content-Type": "application/json"},
+                )
+                self.assertEqual(st_host, 401)
+                self.assertNotIn("evil.example", hdrs_host.get("WWW-Authenticate", ""))
+                self.assertIn("127.0.0.1", hdrs_host.get("WWW-Authenticate", ""))
+                st_neg, _, _ = _req(
+                    f"{base}/oauth/register",
+                    method="POST",
+                    data=b"-1\r\n",
+                    headers={"Transfer-Encoding": "chunked", "Content-Type": "application/json"},
+                )
+                self.assertEqual(st_neg, 400)
             finally:
                 srv.shutdown()
                 srv.server_close()

@@ -104,6 +104,9 @@ def check(browser, base, out, device, width, height):
         if not loc("#galleryBox img").first.evaluate("img => img.naturalWidth >= 600"):
             raise RuntimeError("Sample PNG did not load")
         page.screenshot(path=out / f"foundry-hud-{device}-{width}x{height}.png")
+        for vendor in ("codex", "claude", "grok"):
+            expect(loc(".builder-card .identity").filter(has_text=vendor)).to_have_text(
+                f"Slot 1/1 · {vendor}-1@example.com")
         expect(loc("#unbound")).to_be_visible()
         expect(loc("#unbound")).to_contain_text("No advisor account")
         expect(loc("#actions")).to_be_hidden()
@@ -130,9 +133,24 @@ def check(browser, base, out, device, width, height):
         expect(loc("#boardPane .round-title").first).to_contain_text("Kết quả kiểm tra")
         expect(loc("#boardPane .msg").first).to_contain_text("All three judges approved")
         loc("#accountsBtn").click()
+        expect(loc('[data-vendor="codex"] .slot-pill').first).to_contain_text("codex-1@example.com")
         expect(loc("#accountsModalTitle")).to_have_text("Tài khoản & Vai trò")
         expect(loc(".acc-warn").first).to_contain_text("không hỗ trợ chế độ chỉ đọc")
         expect(loc("[data-backup-role]").first).to_have_attribute("aria-label", "Vai trò dự phòng cho codex")
+        card = loc('[data-vendor="codex"]')
+        # Move a single-profile judge to the builder slot, then reverse the swap.
+        card.locator('[data-slot-role=judge]').first.check()
+        expect(card.locator('[data-slot-role=builder]').nth(1)).to_be_checked()
+        card.locator('[data-slot-role=builder]').first.check()
+        expect(card.locator('[data-slot-role=judge]').nth(1)).to_be_checked()
+        card.locator('[data-slot-role=judge]').nth(1).click()
+        expect(card.locator('[data-role=judge]')).not_to_be_checked()
+        card.locator('[data-role=judge]').check()
+        for delta, count in [(1, 2), (1, 3), (-1, 2), (-1, 1)]:
+            card.locator(f'[data-peer-delta$=":builder:{delta}"]').click()
+            expect(card.locator('[data-peer-count$=":builder"]')).to_have_text(f"{count}×")
+        if loc("#accountsModal .acc-body").evaluate("e=>e.scrollWidth-e.clientWidth"):
+            raise RuntimeError("Vietnamese account rows overflow")
         # This draft is discarded. The minimum warning must clear in either language.
         for vendor in ("claude", "grok"):
             loc(f'[data-vendor="{vendor}"] [data-role=builder]').uncheck()
@@ -394,7 +412,14 @@ def check(browser, base, out, device, width, height):
         backup.check()
         expect(status).to_have_text(original)
         ready = codex.locator(".slot-pill .good").count()
-        login = click("Device Login", "accounts/connect")
+        target = codex.locator(".slot-row").filter(has_not=loc(".good")).last
+        slot = target.locator(".identity").inner_text()
+        with page.expect_response(lambda r: urlsplit(r.url).path == "/api/accounts/connect") as response:
+            target.locator("[data-device-slot]").click()
+        login = response.value.json()
+        if login["session"]["slot_dir"] != slot:
+            raise RuntimeError("Login targeted a different profile")
+        expect(loc("#codexDeviceBox")).to_be_in_viewport()
         expect(loc("#codexDeviceBox a")).to_have_attribute("href", "https://auth.openai.com/codex/device")
         expect(loc(".device-code strong")).to_have_text("DEMO-9K4X")
         expect(loc("#codexDeviceBox")).to_contain_text("Logged in", timeout=12000)

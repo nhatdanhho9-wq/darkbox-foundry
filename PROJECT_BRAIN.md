@@ -2,6 +2,10 @@
 
 ## Current release
 
+Round 014 reads a display email from the active isolated CLI profile at request time. HUD role rows use `account_email` and account slots use `email`. Missing identities stay blank, including the unbound Command Advisor. The demo uses example.com addresses. CLI profiles isolate files while accounts determine quota pools. Keep the HUD private. MCP filters profile emails from tool responses.
+
+MCP and OAuth share a bounded HTTP request reader. OAuth requires S256, exact redirect matching and single-use refresh tokens. Forwarded traffic on a wildcard listener requires authorization. The Linux trial covered Chromium in English and Vietnamese at 1440×900 and 390×844, the project switch modes and local Codex quota windows. Native Windows and independent release approval still need confirmation.
+
 Round 013 pins localhost names to loopback and supports IPv6 HUD addresses. A wildcard listener still auto-creates `mcp.token` for off-box clients (HTTP 401 without it). A loopback TCP peer can call `/mcp` without that auto token. An operator-set `FOUNDRY_MCP_TOKEN` or `--mcp-token` is required for every peer, including loopback. Redirected demo logs omit automatically discovered LAN addresses. Run `scan_secret_hygiene(check_private_ips=True)` from the checkout to scan the current directory, or pass an explicit path. Codex reset-only records retain their countdown and clear older percentages.
 
 Round 012 introduces local quota telemetry in `quota.py`. HTTP and MCP expose the active builder and judge profiles plus Command Advisor. The HUD preserves the existing `advisor` string on `/api/live` and adds `advisor_agent.quota`. The demo motion preview is local to each browser tab.

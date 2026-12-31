@@ -12,6 +12,7 @@ Provides:
 from __future__ import annotations
 
 from dataclasses import replace
+import base64
 import json
 import os
 import pathlib
@@ -113,6 +114,94 @@ def parse_device_auth_output(text: str) -> Tuple[str, str]:
     if code and not url:
         url = CODEX_DEVICE_URL
     return url, code
+
+
+def profile_email(
+    adapter: str,
+    profile_dir: str | pathlib.Path,
+    *,
+    home_dir: Optional[pathlib.Path] = None,
+) -> str:
+    """Read a display hint only. An ID token payload is never proof of login."""
+    ad = str(adapter or "").strip().lower()
+    if not profile_dir or ad not in VENDOR_META:
+        return ""
+    eff_home = home_dir.expanduser().resolve() if home_dir is not None else None
+    try:
+        raw_dir = str(profile_dir).strip()
+        if eff_home is not None and raw_dir == "~":
+            root = eff_home.resolve(strict=True)
+        elif eff_home is not None and raw_dir.startswith("~/"):
+            root = (eff_home / raw_dir[2:]).resolve(strict=True)
+        else:
+            root = pathlib.Path(profile_dir).expanduser().resolve(strict=True)
+    except (OSError, ValueError, RuntimeError):
+        return ""
+    meta = VENDOR_META[ad]
+    rel_paths = (
+        tuple(dict.fromkeys((*meta["profile_auth_paths"], *meta["home_auth_paths"])))
+        if (eff_home is not None and root == eff_home)
+        else meta["profile_auth_paths"]
+    )
+    for rel in rel_paths:
+        if not rel.endswith(".json"):
+            continue
+        try:
+            path = (root / rel).resolve(strict=True)
+            if not path.is_relative_to(root) or not path.is_file():
+                continue
+            with path.open("rb") as stream:
+                raw = stream.read(1_048_577)
+            if len(raw) > 1_048_576:
+                continue
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                continue
+            candidates = [data.get("email")]
+            for key in ("oauthAccount", "account", "user"):
+                account = data.get(key)
+                if isinstance(account, dict):
+                    candidates.extend((account.get("emailAddress"), account.get("email")))
+                elif key == "account":
+                    candidates.append(account)
+            if ad == "agy" and rel.endswith("google_accounts.json"):
+                candidates.append(data.get("active"))
+            if ad in ("codex", "agy"):
+                tokens = data.get("tokens")
+                identity = (tokens.get("id_token") if isinstance(tokens, dict) else None) or data.get("id_token")
+                if isinstance(identity, str) and identity.count(".") == 2:
+                    payload = identity.split(".")[1]
+                    try:
+                        claims = json.loads(base64.b64decode(payload + "=" * (-len(payload) % 4),
+                                                            altchars=b"-_", validate=True))
+                        if isinstance(claims, dict):
+                            candidates.insert(0, claims.get("email"))
+                    except (ValueError, RecursionError):
+                        pass
+            for value in candidates:
+                if isinstance(value, str):
+                    cleaned = value.strip()
+                    if len(cleaned) <= 254 and re.fullmatch(
+                        r"[a-zA-Z0-9_+.'%-]{1,64}@[a-zA-Z0-9-]+(?:[.][a-zA-Z0-9-]+)+", cleaned
+                    ):
+                        return cleaned
+        except (OSError, ValueError, RuntimeError):
+            continue
+    return ""
+
+
+def demo_email(adapter: str, profile: str, index: int) -> str:
+    """Keep the same sample identity across role moves and reordered pools."""
+    if adapter not in VENDOR_META:
+        return ""
+    name = pathlib.Path(profile).name
+    if name in (adapter, f"{adapter}-main"):
+        index = 1
+    elif name == f"{adapter}-judge":
+        index = 2
+    elif match := re.fullmatch(rf"{adapter}-slot-([0-9]{{1,4}})", name):
+        index = match[1]
+    return f"{adapter}-{index}@example.com"
 
 
 def _display_path(path: pathlib.Path | str, home_dir: pathlib.Path) -> str:
@@ -615,12 +704,15 @@ def collect_accounts_state(
             auth_source = "profile" if connected else "none"
             home_auth = False
             ready_paths = {default_slot} if connected else set()
+            if connected:
+                ready_paths.update(p for p in configured_raw if p.endswith(f"/{ad}-slot-2"))
             ready_paths.update(session["slot_dir"] for session in sessions
                                if session["adapter"] == ad and session["logged_in"])
             isolated_count = len(ready_paths)
             slot_details = [
-                {"path": s, "authenticated": s in ready_paths, "source": "profile" if s in ready_paths else "none"}
-                for s in dict.fromkeys([*configured_raw, *sorted(ready_paths)])
+                {"path": s, "email": demo_email(ad, s, i) if s in ready_paths else "",
+                 "authenticated": s in ready_paths, "source": "profile" if s in ready_paths else "none"}
+                for i, s in enumerate(dict.fromkeys([*configured_raw, *sorted(ready_paths)]), 1)
             ]
         else:
             dv = doctor_by_ad.get(ad, {})
@@ -660,7 +752,8 @@ def collect_accounts_state(
                 except OSError:
                     auth_ok = False
                     src = "none"
-                slot_details.append({"path": s, "authenticated": auth_ok, "source": src})
+                slot_details.append({"path": s, "authenticated": auth_ok, "source": src,
+                                     "email": profile_email(ad, resolved, home_dir=eff_home) if auth_ok else ""})
 
         supports_judge = not (judge_backend == "host" and ad in UNSAFE_ZONE2_ADAPTERS)
         judge_warning = (

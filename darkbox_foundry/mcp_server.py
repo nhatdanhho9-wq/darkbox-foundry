@@ -21,6 +21,7 @@ from .accounts import write_toml_atomic
 from .doctor import run_doctor
 from .hud_address import bind_host, client_host, hud_url
 from .mcp_oauth import MCPOAuthProvider
+from .http_body import read_http_body
 
 PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 
@@ -121,7 +122,8 @@ BEARER = re.compile(r"(?i)\b(?:bearer\s+|sk-|gh[pousr]_|github_pat_|ya29\.|eyJ)[
 def clean(value):
     if isinstance(value, dict):
         return {k: clean(v) for k, v in value.items()
-                if not PRIVATE.search(k) or (k == "total_tokens" and (v is None or type(v) is int))}
+                if (k != "account_email" and not PRIVATE.search(k))
+                or (k == "total_tokens" and (v is None or type(v) is int))}
     if isinstance(value, list):
         return [clean(x) for x in value]
     if isinstance(value, str):
@@ -154,36 +156,6 @@ def validate_patch(patch):
                 raise ValueError("Unsupported command. Configure custom commands locally.")
 
 
-def _read_http_body(handler, limit=1024 * 1024):
-    te = (handler.headers.get("Transfer-Encoding") or "").lower()
-    if "chunked" in te:
-        buf = bytearray()
-        while True:
-            line = handler.rfile.readline(1024)
-            if not line:
-                break
-            size_hex = line.split(b";", 1)[0].strip()
-            if not size_hex:
-                continue
-            size = int(size_hex, 16)
-            if size == 0:
-                while True:
-                    trailer = handler.rfile.readline(1024)
-                    if not trailer or trailer in (b"\r\n", b"\n"):
-                        break
-                break
-            if len(buf) + size > limit:
-                raise OverflowError("Request too large")
-            chunk = handler.rfile.read(size)
-            buf.extend(chunk)
-            handler.rfile.readline(4)
-        return bytes(buf)
-    length = int(handler.headers.get("Content-Length", "0"))
-    if not 0 <= length <= limit:
-        raise OverflowError("Request too large") if length > limit else ValueError("Invalid request length")
-    return handler.rfile.read(length)
-
-
 class MCPServer:
     def __init__(self, workspace, ops, config, address, token, apply_settings=None, defaults=None, *,
                  loopback_open=False):
@@ -208,8 +180,13 @@ class MCPServer:
             return True
         if auth or not self.loopback_open:
             return False
+        # A reverse proxy can connect over loopback on behalf of a remote client.
         try:
-            return ipaddress.ip_address(handler.client_address[0]).is_loopback
+            host = urlsplit("//" + handler.headers.get("Host", "")).hostname or ""
+            return (ipaddress.ip_address(handler.client_address[0]).is_loopback
+                    and ipaddress.ip_address(bind_host(host)).is_loopback
+                    and not any(key.lower().startswith(("forwarded", "x-forwarded-", "x-real-ip"))
+                                for key in handler.headers))
         except ValueError:
             return False
 
@@ -569,10 +546,8 @@ class MCPServer:
                 return
             body_read = True
             try:
-                cl = int(handler.headers.get("Content-Length") or "0")
-                if 0 < cl <= 65536:
-                    handler.rfile.read(cl)
-            except (ValueError, OSError):
+                read_http_body(handler, limit=65536)
+            except (ValueError, OSError, OverflowError):
                 pass
 
         def send(code, payload=None, extra_headers=None):
@@ -610,7 +585,7 @@ class MCPServer:
             return send(400, {"error": "Unsupported MCP-Protocol-Version"})
         try:
             body_read = True
-            raw_body = _read_http_body(handler, limit=1024 * 1024)
+            raw_body = read_http_body(handler, limit=1024 * 1024)
         except OverflowError:
             return send(413, {"error": "Request too large"})
         except ValueError:

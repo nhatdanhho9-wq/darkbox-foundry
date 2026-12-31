@@ -54,7 +54,7 @@ python3 -m darkbox_foundry.cli -c foundry.toml serve --host 0.0.0.0 --port 8787 
 - **Remote CLI / Desktop AI (over LAN or Tailscale):** Point your MCP HTTP client to `http://<your-host-or-tailscale-name>:8787/mcp` with header `Authorization: Bearer <long-random-secret>`.
 - **Web AI Clients — Built-in Zero-Dependency OAuth 2.1 + DCR (RFC 7591) + PKCE (`S256`):**
   DarkBox serves `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, and `/oauth/token` natively (plus `HEAD /mcp` and HTTP `Transfer-Encoding: chunked`).
-  1. Expose `/mcp` over **HTTPS** (for example via Cloudflare Tunnel, Tailscale Funnel, or Caddy/Nginx TLS reverse proxy).
+  1. Set an explicit `FOUNDRY_MCP_TOKEN` before starting behind a proxy. Route only `/mcp`, `/.well-known/oauth-*` and `/oauth/*` over **HTTPS**. Preserve the public Host and set `X-Forwarded-Proto: https`. Keep the HUD and `/api/*` private because they include account emails and operator controls. Clients must supply an S256 challenge, repeat the original redirect URI at exchange and replace the refresh token after each refresh.
   2. **Gemini Web (`gemini.google.com` -> `Settings` -> `Connectors` -> `+ Custom`):**
      - Paste `https://<your-domain>/mcp` into **MCP Server URL**.
      - Leave **Client ID** and **Client secret** **empty** (Gemini discovers DarkBox's OAuth 2.1 metadata and registers automatically via DCR).

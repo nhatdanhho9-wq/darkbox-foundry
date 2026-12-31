@@ -444,7 +444,12 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #agents .role-card b{color:var(--role);display:block;font-size:13px;letter-spacing:-.15px;overflow-wrap:anywhere}
 #agents .advisor-card .role-tag{display:none}
 .role-tag{font:700 9.5px/1 var(--mono);letter-spacing:.4px;text-transform:uppercase;padding:2.5px 5px;border-radius:4px;border:1px solid var(--role-pill-bd);background:var(--role-pill-bg);color:var(--role-pill-fg);flex:none}
-#agents .role-card small{overflow-wrap:anywhere;color:#aeb5c4}
+#agents .role-card small{display:block;color:#bfc6d4;min-width:0;max-width:100%;overflow:hidden}
+#agents .identity,.slot-pill .identity{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%}
+#agents .identity{display:block;font:11.5px/1.5 Arial,sans-serif;letter-spacing:-.12px}
+.slot-pill .identity{flex:0 1 auto;white-space:normal;overflow-wrap:anywhere}
+.slot-pill .slot-email{display:inline-block;max-width:100%}
+.slot-pill button{flex:none}
 #agents .role-state{display:flex;align-items:center;gap:6px;margin:auto 0 8px;padding-top:6px;font:700 10.5px/16px var(--mono);letter-spacing:.35px;color:#9aa3b4}
 .role-state .state-pill{padding:1px 5px;border-radius:4px;border:1px solid #2e3444;background:#161922;white-space:nowrap}
 .role-state time{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums;color:#cbd5e1}
@@ -869,10 +874,12 @@ function renderRoles(d,status){
       `<time>${Number(q.elapsed_sec||r.elapsed_sec||0).toFixed(1)}s</time>`;
     const label=advisor?'Command Advisor':a.id;
     const roleTag=role==='builders'?'Builder':advisor?'Advisor':'Judge';
-    const detail=advisor?(a.adapter||'Unbound'):`Slot ${r.active_slot}/${r.slot_count}${r.failovers?' · '+r.failovers+' failovers':''}`;
+    const slot=a.active_slot?`Slot ${a.active_slot}/${a.slot_count}`:(a.adapter?'Cooling down':'Unbound');
+    const detail=slot+(a.account_email?' · '+a.account_email:'');
+    const extra=[advisor?a.adapter:'',a.failovers?a.failovers+' failovers':'',r.vision?'Vision':''].filter(Boolean).join(' · ');
     return `<div class="role-card ${role==='builders'?'builder':advisor?'advisor':'judge'}-card ${state}" data-role-type="${role}">
       <div class="role-top"><b title="${esc(a.model||a.adapter||'')}">${esc(label)}</b><span class="role-tag">${roleTag}</span></div>
-      <small>${esc(detail)}${r.vision?' · Vision':''}</small>
+      <small><span class="identity" title="${esc(detail)}">${esc(detail)}</span>${esc(extra)}</small>
       <span class="role-state"><i></i><span class="state-pill">${cooling?'COOLDOWN':started?'WORKING':'IDLE'}</span>${timer}</span>
       <span class="gauges">${gauge('5h',q.five_hour_remaining_pct,q.five_hour_resets_at)}${gauge('7d',q.weekly_remaining_pct,q.weekly_resets_at)}</span></div>`;
   }
@@ -1265,7 +1272,8 @@ function renderAccountsModal(){
       const authed=!!detail?.authenticated;
       const mark=authed?'✓':'○';
       const rm=si>0?`<button type="button" title="Remove failover slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
-      const pill=`<span class="slot-pill"><span class="${authed?'good':''}">${mark}</span>${esc(p)}${rm}</span>`;
+      const identity=p+(authed&&detail.email?' · '+detail.email:'');
+      const pill=`<span class="slot-pill"><span class="${authed?'good':''}">${mark}</span><span class="identity" title="${esc(identity)}">${esc(p)}${authed&&detail.email?' <span class="slot-email">· '+esc(detail.email)+'</span>':''}</span>${rm}</span>`;
       const rowLogin=v.supports_device_login
         ?`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-device-slot="${idx}:${si}" aria-label="Device Login for ${esc(p)}" title="Run Codex Device Login for ${esc(p)}">${authed?'Re-login':'Device Login'}</button>`
         :(v.profile_dirs.length>1?`<button type="button" class="acc-mini slot-login" data-copy-slot-cmd="${idx}:${si}" aria-label="Copy login command for ${esc(p)}" title="Copy isolated terminal login command for ${esc(p)}">Copy login</button>`:'');
@@ -1330,7 +1338,7 @@ function renderAccountsModal(){
       setPeerCount(accountsDraft.vendors[Number(vi)],role,Number(delta));
     };
   }
-  const roleTitle=r=>r==='copilot'?'Advisor':r==='judge'?'Judge':'Builder';
+  const roleTitle=r=>tr(r==='copilot'?'Advisor':r==='judge'?'Judge':'Builder');
   const slotName=p=>String(p||'').split('/').pop()||p;
   for(const inp of $('accountsList').querySelectorAll('input[data-slot-role]')){
     inp.onchange=()=>{
@@ -1442,7 +1450,8 @@ function renderAccountsModal(){
     btn.onclick=()=>{
       const [vi,si]=btn.dataset.copySlotCmd.split(':').map(Number);
       const v=accountsDraft.vendors[vi], p=v.profile_dirs[si];
-      copyText(`HOME="${p}" ${v.login_cmd}`,`Copied login command for ${slotName(p)}`);
+      const hp=p.startsWith('~/')?'$HOME/'+p.slice(2):p;
+      copyText(`HOME="${hp}" ${v.login_cmd}`,`Copied login command for ${slotName(p)}`);
     };
   }
   for(const btn of $('accountsList').querySelectorAll('button[data-import-one]')){
@@ -1773,7 +1782,7 @@ const vi={
  'Separate boxes isolate project files and processes. They share AI account quotas.':'Mỗi hộp có tệp dự án và tiến trình riêng. Các hộp dùng chung hạn mức tài khoản AI.',
  'Stop, Archive & Switch Here':'Dừng, lưu và đổi tại đây','Keep Running & Open Separate Box':'Tiếp tục chạy và mở hộp riêng','Open Separate Box ↗':'Mở hộp riêng ↗',
  'Simulate Live':'Xem thử chạy sống','Stop simulation · Sample quota':'Dừng mô phỏng · Hạn mức mẫu',
- 'WORKING':'ĐANG CHẠY','IDLE':'NGHỈ','COOLDOWN':'ĐANG CHỜ','429 · COOLDOWN':'429 · CHỜ HỒI',
+ 'WORKING':'ĐANG CHẠY','IDLE':'NGHỈ','COOLDOWN':'ĐANG CHỜ','429 · COOLDOWN':'429 · CHỜ HỒI','Cooling down':'Đang chờ',
  'Unbound':'Chưa gán','Stop separate box':'Đóng hộp riêng','Separate box stopped.':'Đã đóng hộp riêng.',
  'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','No archived projects':'Chưa có dự án lưu','Select saved project...':'Chọn dự án đã lưu...','Archived projects':'Dự án đã lưu',
  'Final Score':'Điểm tổng','Tools':'Công cụ','Builders':'Nhóm xây dựng','Merge & Git':'Hợp nhất & Git','Layer 1 Gate':'Kiểm tra tầng 1','Zone 2 Council':'Hội đồng vùng 2',
@@ -1828,6 +1837,7 @@ function tr(s){
     .replace(/^Copy isolated terminal login command for /,'Sao chép lệnh đăng nhập riêng cho ')
     .replace(/^Device Login for /,'Đăng nhập thiết bị cho ')
     .replace(/^Copy login command for /,'Sao chép lệnh đăng nhập cho ')
+    .replace(/^Copied login command for /,'Đã sao chép lệnh đăng nhập cho ')
     .replace(/^Builder for /,'Xây dựng với ').replace(/^Judge for /,'Giám khảo với ').replace(/^Advisor for /,'Cố vấn với ')
     .replace(/^Device login exited with status (.+)\.$/,'Đăng nhập thiết bị kết thúc với mã $1.').replace(/^Device login error /,'Lỗi đăng nhập thiết bị ')
     .replace(/^Failed to load accounts: /,'Không tải được tài khoản: ').replace(/CLI not on PATH · /,'Không tìm thấy CLI trên PATH · ').replace(/\$HOME session/,'Phiên $HOME')
@@ -1835,7 +1845,7 @@ function tr(s){
     .replace(/^Imported OAuth session\(s\) for (.+) into isolated profiles\.$/,'Đã nhập phiên OAuth của $1 vào hồ sơ riêng.')
     .replace(/^Writes (.+) and reloads the roster\.$/,'Ghi $1 và tải lại danh sách.')
     .replace(/^Codex Device Login/,'Đăng nhập thiết bị Codex')
-    .replace(/^Slot (\d+\/\d+) · /,'Hồ sơ $1 · ').replace(/ failovers?$/,' lần chuyển')
+    .replace(/^Slot (\d+\/\d+)/,'Hồ sơ $1').replace(/ failovers?\b/,' lần chuyển')
     .replace(/^(\d+) rounds$/,'$1 vòng').replace(/^(\d+) of (\d+) approved$/,'$1/$2 đồng ý')
     .replace(/^Layer 1 · (.*)Council · /,'Tầng 1 · $1Hội đồng · ').replace(/^Pass /,'Đạt ').replace(/^Fail /,'Không đạt ')
     .replace(/^Declared tools · None$/,'Chưa khai báo công cụ').replace(/^Declared tools · /,'Đã khai báo · ').replace(/ online$/,' trực tuyến').replace(/ toolchains found on the host PATH$/,' bộ công cụ trên PATH của máy chủ')

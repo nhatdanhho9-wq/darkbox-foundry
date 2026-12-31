@@ -18,11 +18,14 @@ import hashlib
 import html
 import ipaddress
 import json
+import re
 import secrets
 import threading
 import time
 import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
+
+from .http_body import read_http_body
 
 
 _CONSENT_HTML = """<!doctype html>
@@ -75,8 +78,13 @@ _CONSENT_HTML = """<!doctype html>
 def _is_valid_redirect_uri(uri: str) -> bool:
     if not isinstance(uri, str) or not uri or len(uri) > 2048:
         return False
-    p = urllib.parse.urlsplit(uri)
-    if p.fragment:
+    try:
+        p = urllib.parse.urlsplit(uri)
+        if not p.hostname or p.username is not None or p.port == 0:
+            return False
+    except ValueError:
+        return False
+    if p.fragment or re.search(r"[\\\s\x00-\x1f\x7f]", uri):
         return False
     if p.scheme == "https" and bool(p.netloc):
         return True
@@ -90,8 +98,12 @@ def _b64url_sha256(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
+_SAFE_HOST_RE = re.compile(r"^(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::\d{1,5})?$")
+
+
 def _base_url(handler: Any) -> str:
-    host = (handler.headers.get("Host") or "127.0.0.1").strip()
+    raw_host = (handler.headers.get("Host") or "127.0.0.1").strip()
+    host = raw_host if _SAFE_HOST_RE.fullmatch(raw_host) else "127.0.0.1"
     xf_proto = (handler.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
     if xf_proto in ("http", "https"):
         proto = xf_proto
@@ -204,34 +216,8 @@ class MCPOAuthProvider:
         if path not in ("/oauth/register", "/oauth/authorize", "/oauth/token"):
             return False
         try:
-            te = (handler.headers.get("Transfer-Encoding") or "").lower()
-            if "chunked" in te:
-                buf = bytearray()
-                while True:
-                    line = handler.rfile.readline(1024)
-                    if not line:
-                        break
-                    sz_hex = line.split(b";", 1)[0].strip()
-                    if not sz_hex:
-                        continue
-                    sz = int(sz_hex, 16)
-                    if sz == 0:
-                        while True:
-                            tr = handler.rfile.readline(1024)
-                            if not tr or tr in (b"\r\n", b"\n"):
-                                break
-                        break
-                    if len(buf) + sz > 65536:
-                        raise ValueError
-                    buf.extend(handler.rfile.read(sz))
-                    handler.rfile.readline(4)
-                raw = bytes(buf)
-            else:
-                length = int(handler.headers.get("Content-Length") or "0")
-                if not 0 <= length <= 65536:
-                    raise ValueError
-                raw = handler.rfile.read(length)
-        except (ValueError, OSError):
+            raw = read_http_body(handler, limit=65536)
+        except (ValueError, OverflowError, OSError):
             _send_json(handler, 400, {"error": "invalid_request"})
             return True
         if path == "/oauth/register":
@@ -294,7 +280,7 @@ class MCPOAuthProvider:
             return None, "Unsupported response_type (expected 'code')."
         if not _is_valid_redirect_uri(redirect_uri):
             return None, "Invalid redirect_uri."
-        if challenge and method not in ("S256", ""):
+        if method != "S256" or not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge):
             return None, "Only PKCE S256 is supported."
         with self._lock:
             client = self._clients.get(client_id)
@@ -401,6 +387,11 @@ class MCPOAuthProvider:
         refresh_token = "dbf_rt_" + secrets.token_urlsafe(32)
         ttl = 86400
         with self._lock:
+            for store in (self._access_tokens, self._refresh_tokens):
+                for k in [tok for tok, meta in store.items() if meta["expires_at"] <= now]:
+                    store.pop(k, None)
+                while len(store) >= 1024:
+                    store.pop(next(iter(store)), None)
             self._access_tokens[access_token] = {"client_id": client_id, "scope": scope, "expires_at": now + ttl}
             self._refresh_tokens[refresh_token] = {"client_id": client_id, "scope": scope, "expires_at": now + 30 * 86400}
         return {
@@ -438,14 +429,15 @@ class MCPOAuthProvider:
             if eff_client != entry["client_id"]:
                 _send_json(handler, 400, {"error": "invalid_grant", "error_description": "client_id mismatch."})
                 return
-            if redirect_uri and redirect_uri != entry["redirect_uri"]:
+            if redirect_uri != entry["redirect_uri"]:
                 _send_json(handler, 400, {"error": "invalid_grant", "error_description": "redirect_uri mismatch."})
                 return
             if not self._verify_client_secret(eff_client, client_secret):
                 _send_json(handler, 401, {"error": "invalid_client"})
                 return
             if entry["code_challenge"]:
-                if not verifier or not secrets.compare_digest(_b64url_sha256(verifier), entry["code_challenge"]):
+                if not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier) or not secrets.compare_digest(
+                        _b64url_sha256(verifier), entry["code_challenge"]):
                     _send_json(handler, 400, {"error": "invalid_grant", "error_description": "PKCE verification failed."})
                     return
             _send_json(handler, 200, self._issue_tokens(eff_client, entry["scope"]))
@@ -461,6 +453,11 @@ class MCPOAuthProvider:
             eff_client = client_id or entry["client_id"]
             if eff_client != entry["client_id"] or not self._verify_client_secret(eff_client, client_secret):
                 _send_json(handler, 401, {"error": "invalid_client"})
+                return
+            with self._lock:
+                consumed = self._refresh_tokens.pop(rt, None)
+            if consumed is None:
+                _send_json(handler, 400, {"error": "invalid_grant"})
                 return
             _send_json(handler, 200, self._issue_tokens(eff_client, entry["scope"]))
             return

@@ -9,7 +9,9 @@
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
 
-> **BYOS Official CLIs (No Pay-Per-Token API Middleman):** Live runs orchestrate the official vendor CLIs using your existing subscriptions (`codex`, `claude`, `grok`, `agy`, `opencode`) — each account runs in its own isolated profile directory (`~/.darkbox-profiles/`). You remain responsible for each vendor's Terms of Service and rate limits. Zero external Python runtime dependencies.
+**Sign-in and shared quotas.** Foundry invokes each vendor’s official CLI directly. Sign in normally and follow the vendor’s Terms of Service and rate limits. Foundry uses no unofficial scraping, reverse-engineered proxies or unauthorized token-sharing wrappers.
+
+You can sign the same account into multiple isolated CLI profiles, for example a Builder and a Judge or two parallel slots. All slots signed into that account share a single 5h / weekly quota pool where those limits apply. Use separate accounts for independent quota pools. The HUD shows the signed-in email when the CLI provides it. Share the HUD only with trusted operators.
 
 ---
 

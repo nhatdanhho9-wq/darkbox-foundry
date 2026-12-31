@@ -57,6 +57,7 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
             ".claude/credentials.json",
             ".claude/oauth_tokens.json",
             ".claude.json",
+            ".credentials.json",
         ),
         "home_auth_paths": (
             ".claude/.credentials.json",
