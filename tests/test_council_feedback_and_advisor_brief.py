@@ -322,6 +322,70 @@ class CouncilFeedbackAndAdvisorBriefTests(unittest.TestCase):
             )
             self.assertEqual((ops / "COUNCIL_FEEDBACK.md").read_text(encoding="utf-8"), "KEEP_FULL_COUNCIL_FEEDBACK\n")
 
+    def test_advisor_context_includes_sanitized_active_builders_judges_and_verify_cmd(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="foundry-adv-roster-") as td:
+            root = pathlib.Path(td)
+            ws, ops = root / "ws", root / "ops"
+            ws.mkdir()
+            ops.mkdir()
+            (ws / "PROJECT_BRAIN.md").write_text("# Brain\nREADME <= 350 lines.\n", encoding="utf-8")
+
+            state = {
+                "backend": "ssh",
+                "judge_backend": "host",
+                "latest_verdict": {},
+                "live_status": {"phase": "IDLE", "round": 1},
+                "board_md": "# Board\n",
+                "files": ["app.py"],
+                "verify_cmd": ["python3", "-m", "unittest", "discover", "-s", "tests", "-q"],
+                "builders": [
+                    {
+                        "id": "Agent-Codex-API",
+                        "adapter": "codex",
+                        "model": "gpt-6.3-astra",
+                        "slot_count": 4,
+                        "has_healthy_backup": True,
+                        "account_email": "private-should-not-leak@example.com",
+                        "quota": {"relay_remaining_tokens": 5240000000, "exhausted": False},
+                    },
+                    {
+                        "id": "Agent-Grok-2",
+                        "adapter": "grok",
+                        "model": "grok-4.7",
+                        "slot_count": 1,
+                        "has_healthy_backup": False,
+                        "account_email": "grok-private@example.com",
+                        "quota": {"weekly_pct": 99.0, "exhausted": False},
+                    },
+                ],
+                "judges": [
+                    {"id": "Judge-Codex", "adapter": "codex", "model": "gpt-6.3-astra", "focus": "code_and_vision"},
+                ],
+            }
+            ctx = advisor.build_advisor_context(state, ws, ops_room_dir=ops)
+            self.assertEqual([b["id"] for b in ctx["active_builders"]], ["Agent-Codex-API", "Agent-Grok-2"])
+            self.assertEqual(ctx["active_builders"][0]["quota"]["relay_remaining_tokens"], 5240000000)
+            self.assertNotIn("account_email", ctx["active_builders"][0])
+            self.assertNotIn("private-should-not-leak@example.com", json.dumps(ctx))
+            self.assertEqual(ctx["verify_cmd"], ["python3", "-m", "unittest", "discover", "-s", "tests", "-q"])
+
+            seen = []
+
+            def fake_exec(spec, prompt, cwd, **kwargs):
+                seen.append(prompt)
+                return ExecResult(ok=True, rc=0, stdout="1. Status\n2. Blockers\n3. Agent-Codex-API + Agent-Grok-2", stderr="", elapsed_sec=0.2, rate_limited=False, cmd=[])
+
+            advisor.advise(
+                "", state, ws, AgentSpec("Command Advisor", "codex", str(root / "ap")),
+                "img", "none", ops_room_dir=ops, mode="executive_brief",
+                executor=fake_exec, judge_backend="host", report_language="vi",
+            )
+            self.assertIn("active_builders", seen[0])
+            self.assertIn("Agent-Codex-API", seen[0])
+            self.assertIn("Agent-Grok-2", seen[0])
+            self.assertIn("EXACT builder IDs", seen[0])
+            self.assertIn("Hard Invariants", seen[0])
+
 
 if __name__ == "__main__":
     unittest.main()

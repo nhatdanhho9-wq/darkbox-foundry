@@ -38,7 +38,7 @@ from .judge import (
 from .mcp_server import PROTOCOL_VERSIONS, validate_patch
 from .sandbox import run_foundry_loop
 from .separate_box import SeparateBoxManager
-from .ssh_backend import SSHConfig
+from .ssh_backend import SSHConfig, parse_ssh_config
 from .workspace import (
     GitHubDeviceLoginManager,
     ensure_arsenal,
@@ -281,10 +281,41 @@ def create_hud_server(
 
         threading.Thread(target=_run_probe, daemon=True).start()
 
+    def _schedule_ssh_profile_sync(adapter: str, profile_path: pathlib.Path, remote_slot: Optional[str] = None) -> None:
+        if backend != "ssh" or ssh_config is None or closed:
+            return
+        ad = str(adapter or "").strip().lower()
+        if ad not in accounts.SUPPORTED_ADAPTERS:
+            return
+        try:
+            eff_ssh = parse_ssh_config(ssh_config)
+        except (ValueError, TypeError):
+            return
+        disp_remote = remote_slot or accounts._display_slot_under_root(
+            profile_path,
+            profiles_root=dev_mgr.profiles_root,
+            display_profiles_root=getattr(dev_mgr, "display_profiles_root", None),
+            home_dir=dev_mgr.home_dir,
+        )
+
+        def _run_ssh_sync() -> None:
+            try:
+                from .remote_workspace import sync_ssh_profile_slot
+                sync_ssh_profile_slot(eff_ssh, ad, profile_path, disp_remote)
+            except Exception as exc:
+                import sys as _sys
+                print(f"[darkbox-foundry] ssh profile sync failed adapter={ad} slot={disp_remote}: {type(exc).__name__}", file=_sys.stderr)
+
+        threading.Thread(target=_run_ssh_sync, daemon=True).start()
+
+    def _on_slot_authed(ad: str, p: pathlib.Path) -> None:
+        _schedule_quota_probe(ad, p, force=True)
+        _schedule_ssh_profile_sync(ad, p)
+
     if device_manager is not None:
         dev_mgr = device_manager
         if dev_mgr.on_login_success is None:
-            dev_mgr.on_login_success = lambda ad, p: _schedule_quota_probe(ad, p, force=True)
+            dev_mgr.on_login_success = _on_slot_authed
     else:
         eff_profiles_root, eff_display_root = (
             (profiles_root, profiles_root)
@@ -301,7 +332,7 @@ def create_hud_server(
             profiles_root=eff_profiles_root,
             display_profiles_root=eff_display_root,
             home_dir=home_dir,
-            on_login_success=lambda ad, p: _schedule_quota_probe(ad, p, force=True),
+            on_login_success=_on_slot_authed,
         )
     gh_login_mgr = GitHubDeviceLoginManager(which_fn=dev_mgr.which_fn)
 
@@ -1101,6 +1132,7 @@ def create_hud_server(
                     self._send(409, b'{"ok":false,"error":"Assign a Command Advisor in Accounts & Roles or connect an AI via MCP."}', "application/json")
                     return
                 try:
+                    brief_epoch = project_epoch
                     with advice_lock:
                         context = state()
                         if backend != "demo":
@@ -1114,7 +1146,7 @@ def create_hud_server(
                             judge_backend=judge_backend, report_language=languages["report_language"],
                             allow_oauth_egress=allow_oauth_egress,
                         )
-                    if is_brief:
+                    if is_brief and brief_epoch == project_epoch:
                         advisor_brief.update({
                             "text": reply,
                             "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1265,6 +1297,12 @@ def create_hud_server(
                     overwrite=bool(body.get("overwrite", False)),
                 )
                 seeded = res.get("seeded") or []
+                for item in seeded:
+                    s_ad = str(item.get("adapter") or "").strip().lower()
+                    s_dst = str(item.get("target") or item.get("profile_dir") or "").strip()
+                    if s_ad and s_dst:
+                        p_dst = (dev_mgr.home_dir / s_dst[2:]) if s_dst.startswith("~/") else pathlib.Path(s_dst)
+                        _schedule_ssh_profile_sync(s_ad, p_dst, remote_slot=s_dst)
                 msg = (
                     f"Imported OAuth session(s) for {', '.join(s['adapter'] for s in seeded)} into isolated profiles."
                     if seeded
@@ -1450,12 +1488,10 @@ def create_hud_server(
                     self._send(500, json.dumps({"ok": False, "error": f"Failed to clone profile ({type(exc).__name__})."}).encode("utf-8"), "application/json")
                     return
                 target_path = res.pop("target_path", None)
-                if (
-                    isinstance(target_path, pathlib.Path)
-                    and adapter in ("codex", "agy", "grok")
-                    and "quota_live.json" not in (res.get("copied") or ())
-                ):
-                    _schedule_quota_probe(adapter, target_path, force=False)
+                if isinstance(target_path, pathlib.Path):
+                    if adapter in ("codex", "agy", "grok") and "quota_live.json" not in (res.get("copied") or ()):
+                        _schedule_quota_probe(adapter, target_path, force=False)
+                    _schedule_ssh_profile_sync(adapter, target_path, remote_slot=res.get("target_slot"))
                 payload = {
                     **res,
                     "demo": False,

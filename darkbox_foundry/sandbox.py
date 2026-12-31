@@ -12,6 +12,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import pathlib
+import subprocess
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
@@ -28,7 +29,7 @@ from .capabilities import (
     write_capability_map,
 )
 from .judge import DEFAULT_JUDGE_TIMEOUT_SEC, _snapshot_workspace, format_board_verdict_note, run_hybrid_judge
-from .remote_workspace import download_round, upload_round
+from .remote_workspace import download_round, sync_ssh_builder_profiles, upload_round
 from .skill_sync import sync_all_profiles
 from .ssh_backend import SSHConfig, parse_ssh_config
 from .workspace import init_workspace, inject_board_note, merge_inbox_and_commit
@@ -182,6 +183,11 @@ def run_foundry_loop(
         remote = backend == "ssh" and executor is run_agent_local
         round_cfg = eff_ssh_cfg
         if remote:
+            try:
+                sync_ssh_builder_profiles(eff_ssh_cfg, builders)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                import sys as _sys
+                print(f"[darkbox-foundry] ssh builder profile sync skipped: {type(exc).__name__}", file=_sys.stderr)
             baseline = _snapshot_workspace(workspace_dir)
             round_cfg = upload_round(eff_ssh_cfg, workspace_dir)
 

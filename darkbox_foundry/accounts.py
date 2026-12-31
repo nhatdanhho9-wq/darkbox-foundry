@@ -530,6 +530,7 @@ def clone_isolated_profile(
             n += 1
             dst_cand = proot / f"{ad}-slot-{n}"
 
+    created_dst = not dst_cand.exists()
     dst_cand.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":
         try:
@@ -579,7 +580,8 @@ def clone_isolated_profile(
                     copied.append(sub_rel)
 
     if not copied or not _check_adapter_auth(ad, dst_cand):
-        shutil.rmtree(dst_cand, ignore_errors=True)
+        if created_dst:
+            shutil.rmtree(dst_cand, ignore_errors=True)
         raise ValueError("No allowlisted OAuth credentials were found to clone.")
 
     disp_src = _display_slot_under_root(src_cand, profiles_root=proot, display_profiles_root=disp_root, home_dir=home_res)
