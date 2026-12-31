@@ -198,7 +198,8 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .acc-actions [data-import-one]{white-space:normal;overflow-wrap:anywhere;min-width:0}
 #accountsModal .no-advisor-opt:has(:disabled){cursor:default;background:none;border-color:transparent;color:var(--muted)}
 .acc-mini{min-height:30px;padding:0 10px;font-size:12px}
-.slot-login{min-height:26px;padding:0 9px;font-size:12px}
+.slot-login,.slot-clone{min-height:26px;padding:0 9px;font-size:12px}
+.slot-clone{border-color:#4b5568;color:#dbe4f3}
 .device-box{width:100%;padding:12px 14px;margin:2px 0 4px;border-radius:10px;border:1px solid #606163;border-left:3px solid var(--amber);background:#181a1f;display:grid;gap:8px}
 .device-box.done{border-left-color:var(--mint);background:#11221d}
 .device-box.failed{border-left-color:#ef4444;background:#261317}
@@ -2187,6 +2188,9 @@ function renderAccountsModal(){
       const rowLogin=canInline
         ?`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-device-slot="${idx}:${si}" aria-label="Device Login for ${esc(p)}" title="Run ${esc(adTitle)} Device Login for ${esc(p)}">${authed?'Re-login':'Sign in'}</button>`
         :`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-manual-slot="${idx}:${si}" aria-label="Show login command for ${esc(p)}" title="${esc(slotLoginCommand(v,p))}">${authed?'Re-login':'Sign in'}</button>`;
+      const rowClone=authed
+        ?`<button type="button" class="acc-mini slot-clone" data-clone-slot="${idx}:${si}" aria-label="Clone profile ${esc(p)}" title="Clone this login into a new independent profile folder (shares upstream quota; assign any role without signing in again)">Clone</button>`
+        :'';
       let pairTip='';
       if(curRole.endsWith('_backup')){
         const primaries=curRole==='builder_backup'?bp:curRole==='judge_backup'?jp:ap;
@@ -2205,7 +2209,7 @@ function renderAccountsModal(){
         <option value="advisor" ${curRole==='advisor'?'selected':''} ${v.supports_copilot?'':'disabled'}>Command Advisor</option>
         ${curRole==='advisor_backup'?'<option value="advisor_backup" selected>Advisor · Backup</option>':''}
       </select>`;
-      return `<div class="slot-row" data-slot-adapter="${esc(v.adapter)}" data-slot-path="${esc(p)}">${pill}<span class="slot-actions">${rowLogin}${roleSelect}${rm}</span></div>`;
+      return `<div class="slot-row" data-slot-adapter="${esc(v.adapter)}" data-slot-path="${esc(p)}">${pill}<span class="slot-actions">${rowLogin}${rowClone}${roleSelect}${rm}</span></div>`;
     }).join('');
     return `<div class="acc-card" data-vendor="${esc(v.adapter)}">
       <div class="acc-top" data-position="CLI ${idx+1} of ${d.vendors.length}${idx+1<d.vendors.length?' ↓':''}">
@@ -2293,6 +2297,13 @@ function renderAccountsModal(){
       startCodexDeviceLogin(v,v.profile_dirs[si]);
     };
   }
+  for(const btn of $('accountsList').querySelectorAll('button[data-clone-slot]')){
+    btn.onclick=()=>{
+      const [vi,si]=btn.dataset.cloneSlot.split(':').map(Number);
+      const v=accountsDraft.vendors[vi];
+      cloneProfileSlot(v,v.profile_dirs[si],btn);
+    };
+  }
   updateAccountsSummary();
   if(activeDeviceSession)mountDeviceBox(activeDeviceSession);
 }
@@ -2361,6 +2372,44 @@ async function importHomeLogin(adapter=''){
     if(res.accounts) mergeAccountStatusPreservingDraft(res.accounts);
     renderAccountsModal();
     showAccBanner(res.message||'Imported $HOME login.','good');
+  }
+}
+async function cloneProfileSlot(vendor,sourceSlot,triggerBtn=null){
+  if(triggerBtn)triggerBtn.disabled=true;
+  showAccBanner('Cloning profile…');
+  try{
+    const res=await post('/api/accounts/connect',{action:'clone_profile',adapter:vendor.adapter,slot_dir:sourceSlot});
+    if(res&&res.target_slot){
+      const srcDetail=(vendor.slots||[]).find(s=>s.path===sourceSlot)||null;
+      if(res.accounts) mergeAccountStatusPreservingDraft(res.accounts);
+      const curV=accountsDraft?.vendors?.find(x=>x.adapter===vendor.adapter);
+      if(curV){
+        if(!curV.profile_dirs.includes(res.target_slot)){
+          const srcIdx=curV.profile_dirs.indexOf(sourceSlot);
+          if(srcIdx>=0) curV.profile_dirs.splice(srcIdx+1,0,res.target_slot);
+          else curV.profile_dirs.push(res.target_slot);
+        }
+        ensureAssignments(curV)[res.target_slot]='';
+        const existingSlot=(curV.slots||[]).find(s=>s.path===res.target_slot);
+        if(!existingSlot){
+          curV.slots.push({
+            path:res.target_slot,
+            authenticated:true,
+            source:'profile',
+            email:res.email||srcDetail?.email||'',
+            quota:srcDetail?.quota||null,
+          });
+        }else{
+          if(!existingSlot.email&&(res.email||srcDetail?.email))existingSlot.email=res.email||srcDetail.email;
+          if(!existingSlot.quota&&srcDetail?.quota)existingSlot.quota=srcDetail.quota;
+        }
+      }
+      renderAccountsModal();
+      showAccBanner(res.message||`Cloned ${sourceSlot} into ${res.target_slot} — assign a role and save.`,'good');
+      if(!accountsDraft?.demo)scheduleAutoQuotaPoll();
+    }
+  }finally{
+    if(triggerBtn)triggerBtn.disabled=false;
   }
 }
 async function startCodexDeviceLogin(vendor,targetSlot=''){
@@ -2715,7 +2764,7 @@ const vi={
  'Import fills each CLI’s main profile without replacing existing files.':'Nhập vào hồ sơ chính của từng CLI, giữ nguyên các tệp đã có.','or':'hoặc','Import $HOME Login':'Nhập tất cả từ $HOME','Refresh Status':'Cập nhật trạng thái','Demo · nothing written':'Mô phỏng · không ghi tệp','Live config':'Cấu hình thật','Memory only':'Trong bộ nhớ',
  'Preview only':'Xem thử','Save Roles to foundry.toml':'Lưu vai trò vào foundry.toml','Apply in Memory':'Áp dụng trong bộ nhớ','Demo only. foundry.toml is not written.':'Chế độ mô phỏng. Không ghi vào foundry.toml.',
  'Interactive preview: test account roles and connect actions safely without touching host files.':'Thử gán vai trò và kết nối mà không thay đổi tệp trên máy chủ.',
- 'Connected':'Đã kết nối','Not logged in':'Chưa đăng nhập','Profile ready':'Hồ sơ sẵn sàng','Slots:':'Hồ sơ:','+ Add Failover Slot':'+ Thêm hồ sơ dự phòng','Import $HOME into':'Nhập từ $HOME vào','Device Login':'Đăng nhập thiết bị','Re-login':'Đăng nhập lại','Retry':'Thử lại','Copy login':'Chép lệnh','Copy':'Sao chép','Logged in':'Đã đăng nhập','Failed':'Thất bại','Waiting for browser login…':'Chờ đăng nhập trên trình duyệt…','Copy Code':'Sao chép mã','No profiles selected':'Chưa chọn hồ sơ',
+ 'Connected':'Đã kết nối','Not logged in':'Chưa đăng nhập','Profile ready':'Hồ sơ sẵn sàng','Slots:':'Hồ sơ:','+ Add Failover Slot':'+ Thêm hồ sơ dự phòng','Import $HOME into':'Nhập từ $HOME vào','Device Login':'Đăng nhập thiết bị','Re-login':'Đăng nhập lại','Clone':'Nhân bản','Cloning profile…':'Đang nhân bản hồ sơ…','Clone this login into a new independent profile folder (shares upstream quota; assign any role without signing in again)':'Nhân bản đăng nhập này sang thư mục hồ sơ độc lập mới (dùng chung hạn mức gốc; chọn vai trò dùng ngay không cần đăng nhập lại)','Retry':'Thử lại','Copy login':'Chép lệnh','Copy':'Sao chép','Logged in':'Đã đăng nhập','Failed':'Thất bại','Waiting for browser login…':'Chờ đăng nhập trên trình duyệt…','Copy Code':'Sao chép mã','No profiles selected':'Chưa chọn hồ sơ',
  'Tool attached':'Đã gắn công cụ','Capabilities refreshed':'Đã kiểm tra lại','Note saved.':'Đã lưu ghi chú.','Plan added to the team board.':'Đã gửi kế hoạch lên bảng nhóm.','Reading the board…':'Đang đọc bảng tin…','No reply received.':'Chưa nhận được phản hồi.'
 };
 function tr(s){
@@ -2760,6 +2809,9 @@ function tr(s){
     .replace(/^Backup for /,'Dự bị cho ')
     .replace(/^Device Login for /,'Đăng nhập thiết bị cho ')
     .replace(/^Show login command for /,'Hiện lệnh đăng nhập cho ')
+    .replace(/^Clone profile /,'Nhân bản hồ sơ ')
+    .replace(/^Cloned (.+) into (.+) — assign a role and save\.$/,'Đã nhân bản $1 sang $2 — chọn vai trò rồi bấm lưu.')
+    .replace(/^Demo preview: cloned (.+) into (.+) \(host files untouched\)\.$/,'Bản mô phỏng: đã nhân bản $1 sang $2 (không chạm tệp trên máy).')
     .replace(/^(Codex|Grok|AGY|OpenCode|Claude) Terminal Login/,'Đăng nhập $1 qua terminal')
     .replace(/^(Codex|Grok|AGY|OpenCode) Device Login/,'Đăng nhập $1')
     .replace(/^Copy login command for /,'Sao chép lệnh đăng nhập cho ')

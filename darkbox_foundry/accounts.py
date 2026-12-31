@@ -436,6 +436,165 @@ def _check_codex_auth(slot_dir: pathlib.Path) -> bool:
     return _check_adapter_auth("codex", slot_dir)
 
 
+_CLONE_ALLOWLIST: Dict[str, Tuple[str, ...]] = {
+    "codex": (
+        "auth.json",
+        "config.toml",
+        "credentials.json",
+        ".codex/auth.json",
+        ".codex/config.toml",
+        ".codex/credentials.json",
+        "quota_live.json",
+    ),
+    "grok": (
+        ".grok/auth.json",
+        ".grok/credentials.json",
+        ".grok/config.json",
+        "quota_live.json",
+    ),
+    "agy": (
+        ".gemini/antigravity-cli",
+        ".gemini/oauth_creds.json",
+        ".gemini/google_accounts.json",
+        "quota_live.json",
+    ),
+    "claude": (
+        ".claude/.credentials.json",
+        ".claude/credentials.json",
+        ".claude/oauth_tokens.json",
+        ".claude/settings.json",
+        ".claude.json",
+        ".credentials.json",
+    ),
+    "opencode": (
+        ".local/share/opencode/auth.json",
+        ".config/opencode/auth.json",
+        ".config/opencode/opencode.json",
+        ".config/opencode/config.json",
+    ),
+}
+_CLONE_SKIP_DIRS = frozenset({
+    "brain", "conversations", "cache", "crashes", "log", "logs",
+    "media_cas", "persistent_terminals", "updater", "sessions",
+})
+_CLONE_SKIP_SUFFIXES = (".db", ".db-wal", ".db-shm", ".db-journal", ".log", ".pb", ".lock")
+
+
+def clone_isolated_profile(
+    adapter: str,
+    source_slot: str,
+    *,
+    target_slot: Optional[str] = None,
+    profiles_root: Optional[pathlib.Path] = None,
+    display_profiles_root: Optional[pathlib.Path] = None,
+    home_dir: Optional[pathlib.Path] = None,
+    allowed_source_dirs: Optional[Sequence[pathlib.Path]] = None,
+) -> Dict[str, Any]:
+    """Clone allowlisted vendor OAuth/config files from an authenticated slot into a new isolated slot.
+
+    Strictly refuses symlinks, host `$HOME`, `~/.ssh`, `~/.aws`, `~/.gnupg`, and session/cache/lock files.
+    The cloned slot runs as an independent CLI profile (own `HOME`, role, and session state) while sharing
+    the upstream account's quota pool.
+    """
+    ad = str(adapter or "").strip().lower()
+    if ad not in SUPPORTED_ADAPTERS:
+        raise ValueError(f"Unsupported CLI adapter: {adapter}")
+    home_res = (home_dir or pathlib.Path.home()).expanduser().resolve()
+    raw_root = pathlib.Path(profiles_root).expanduser() if profiles_root is not None else (home_res / ".darkbox-profiles")
+    proot = raw_root.resolve()
+    disp_root = pathlib.Path(display_profiles_root).expanduser() if display_profiles_root is not None else raw_root
+
+    clean_src = _validate_slot_string(source_slot)
+    src_cand = (home_res / clean_src[2:]).resolve() if clean_src.startswith("~/") else pathlib.Path(clean_src).expanduser().resolve()
+    if src_cand == home_res or home_res.is_relative_to(src_cand):
+        raise ValueError("Refusing to clone host $HOME directly; import from $HOME instead.")
+    allowed_set = {p.expanduser().resolve() for p in (allowed_source_dirs or ())}
+    if not ((src_cand.is_relative_to(proot) and src_cand != proot) or src_cand in allowed_set):
+        raise ValueError("Source profile must belong to isolated profiles or configured slots.")
+    if not src_cand.is_dir():
+        raise ValueError("Source profile directory does not exist.")
+    if not _check_adapter_auth(ad, src_cand):
+        raise ValueError("Source profile is not signed in yet.")
+
+    proot.mkdir(parents=True, exist_ok=True)
+    if target_slot:
+        dst_cand = resolve_isolated_slot_dir(target_slot, adapter=ad, profiles_root=proot, home_dir=home_res)
+        if dst_cand == src_cand:
+            raise ValueError("Target clone directory must differ from the source slot.")
+        if dst_cand.exists() and _check_adapter_auth(ad, dst_cand):
+            raise ValueError("Target slot is already authenticated; pick a new slot name.")
+    else:
+        n = 2
+        dst_cand = proot / f"{ad}-slot-{n}"
+        while dst_cand.exists():
+            n += 1
+            dst_cand = proot / f"{ad}-slot-{n}"
+
+    dst_cand.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        try:
+            os.chmod(dst_cand, 0o700)
+        except OSError:
+            pass
+
+    copied: List[str] = []
+    for rel in _CLONE_ALLOWLIST[ad]:
+        src_item = src_cand / rel
+        if src_item.is_symlink() or not src_item.exists():
+            continue
+        try:
+            src_real = src_item.resolve(strict=True)
+        except OSError:
+            continue
+        if not src_real.is_relative_to(src_cand):
+            continue
+        if src_item.is_file():
+            dst_item = dst_cand / rel
+            dst_item.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_item, dst_item)
+            copied.append(rel)
+        elif src_item.is_dir():
+            for root_s, dirs, files in os.walk(src_item, followlinks=False):
+                root_p = pathlib.Path(root_s)
+                dirs[:] = [
+                    d for d in sorted(dirs)
+                    if d not in _CLONE_SKIP_DIRS and not (root_p / d).is_symlink()
+                ]
+                for fname in sorted(files):
+                    low = fname.lower()
+                    if any(low.endswith(sfx) for sfx in _CLONE_SKIP_SUFFIXES):
+                        continue
+                    fp = root_p / fname
+                    if fp.is_symlink() or not fp.is_file():
+                        continue
+                    try:
+                        if not fp.resolve(strict=True).is_relative_to(src_cand):
+                            continue
+                    except OSError:
+                        continue
+                    sub_rel = fp.relative_to(src_cand).as_posix()
+                    dst_fp = dst_cand / sub_rel
+                    dst_fp.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(fp, dst_fp)
+                    copied.append(sub_rel)
+
+    if not copied or not _check_adapter_auth(ad, dst_cand):
+        shutil.rmtree(dst_cand, ignore_errors=True)
+        raise ValueError("No allowlisted OAuth credentials were found to clone.")
+
+    disp_src = _display_slot_under_root(src_cand, profiles_root=proot, display_profiles_root=disp_root, home_dir=home_res)
+    disp_dst = _display_slot_under_root(dst_cand, profiles_root=proot, display_profiles_root=disp_root, home_dir=home_res)
+    return {
+        "ok": True,
+        "adapter": ad,
+        "source_slot": disp_src,
+        "target_slot": disp_dst,
+        "target_path": dst_cand,
+        "copied": copied,
+        "email": profile_email(ad, dst_cand, home_dir=home_res),
+    }
+
+
 class DeviceLoginManager:
     """Manage background inline browser/device login sessions safely per isolated CLI slot."""
 

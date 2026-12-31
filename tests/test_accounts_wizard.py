@@ -1055,6 +1055,167 @@ class AccountsWizard(unittest.TestCase):
         self.assertEqual(cx_read["five_hour_remaining_pct"], 82.0)
         self.assertEqual(cx_read["weekly_remaining_pct"], 65.0)
 
+    def test_clone_isolated_profile_allowlist_security_and_endpoint(self):
+        import os
+        from darkbox_foundry import accounts
+
+        # 1. Codex profile with OAuth + relay config + quota + sensitive/session junk that MUST NOT be cloned
+        cx_src = self.profiles / "codex-main"
+        (cx_src / ".codex").mkdir(parents=True)
+        (cx_src / ".codex" / "auth.json").write_text('{"tokens":{"access_token":"tok"}}', encoding="utf-8")
+        (cx_src / ".codex" / "config.toml").write_text('model = "gpt-6.3-astra"\n', encoding="utf-8")
+        (cx_src / "quota_live.json").write_text(
+            json.dumps({"h5_pct": 88, "week_pct": 64, "updated_at": 1900000000}), encoding="utf-8"
+        )
+        (cx_src / ".ssh").mkdir()
+        (cx_src / ".ssh" / "id_rsa").write_text("SECRET-SSH-KEY", encoding="utf-8")
+        (cx_src / ".codex" / "sessions").mkdir()
+        (cx_src / ".codex" / "sessions" / "old.jsonl").write_text("session-data", encoding="utf-8")
+
+        cloned = accounts.clone_isolated_profile(
+            "codex",
+            str(cx_src),
+            profiles_root=self.profiles,
+            home_dir=self.home,
+        )
+        self.assertTrue(cloned["ok"])
+        dst_path = cloned["target_path"]
+        self.assertEqual(dst_path.name, "codex-slot-2")
+        self.assertTrue((dst_path / ".codex" / "auth.json").is_file())
+        self.assertTrue((dst_path / ".codex" / "config.toml").is_file())
+        self.assertTrue((dst_path / "quota_live.json").is_file())
+        self.assertFalse((dst_path / ".ssh").exists())
+        self.assertFalse((dst_path / ".codex" / "sessions").exists())
+
+        # Default ~/.darkbox-profiles tilde syntax + custom display_profiles_root preservation
+        tilde_root = self.home / ".darkbox-profiles"
+        tilde_src = tilde_root / "codex-main"
+        (tilde_src / ".codex").mkdir(parents=True)
+        (tilde_src / ".codex" / "auth.json").write_text('{"tokens":{"access_token":"tok"}}', encoding="utf-8")
+        tilde_res = accounts.clone_isolated_profile(
+            "codex",
+            "~/.darkbox-profiles/codex-main",
+            profiles_root=None,
+            home_dir=self.home,
+        )
+        self.assertEqual(tilde_res["target_slot"], "~/.darkbox-profiles/codex-slot-2")
+        self.assertTrue((tilde_root / "codex-slot-2" / ".codex" / "auth.json").is_file())
+
+        disp_root = self.root / "display-profiles"
+        disp_res = accounts.clone_isolated_profile(
+            "codex",
+            str(cx_src),
+            profiles_root=self.profiles,
+            display_profiles_root=disp_root,
+            home_dir=self.home,
+        )
+        self.assertEqual(disp_res["target_slot"], (disp_root / "codex-slot-3").as_posix())
+
+        # 2. AGY profile skips db/log/cache/conversations inside .gemini/antigravity-cli
+        agy_src = self.profiles / "agy-main"
+        (agy_src / ".gemini" / "antigravity-cli" / "conversations").mkdir(parents=True)
+        (agy_src / ".gemini" / "antigravity-cli" / "credentials.json").write_text('{"token":"ok"}', encoding="utf-8")
+        (agy_src / ".gemini" / "antigravity-cli" / "state.db").write_text("sqlite-junk", encoding="utf-8")
+        (agy_src / ".gemini" / "antigravity-cli" / "debug.log").write_text("log-junk", encoding="utf-8")
+        (agy_src / ".gemini" / "antigravity-cli" / "conversations" / "c1.json").write_text("{}", encoding="utf-8")
+        (agy_src / ".gemini" / "oauth_creds.json").write_text('{"email":"agy@example.com"}', encoding="utf-8")
+        agy_res = accounts.clone_isolated_profile(
+            "agy",
+            str(agy_src),
+            profiles_root=self.profiles,
+            home_dir=self.home,
+        )
+        agy_dst = agy_res["target_path"]
+        self.assertTrue((agy_dst / ".gemini" / "antigravity-cli" / "credentials.json").is_file())
+        self.assertTrue((agy_dst / ".gemini" / "oauth_creds.json").is_file())
+        self.assertFalse((agy_dst / ".gemini" / "antigravity-cli" / "state.db").exists())
+        self.assertFalse((agy_dst / ".gemini" / "antigravity-cli" / "debug.log").exists())
+        self.assertFalse((agy_dst / ".gemini" / "antigravity-cli" / "conversations").exists())
+
+        # 3. Grok profile clones auth + quota and rejects security boundary violations
+        gk_src = self.profiles / "grok-main"
+        (gk_src / ".grok").mkdir(parents=True)
+        (gk_src / ".grok" / "auth.json").write_text(
+            '{"https://auth.x.ai::cid":{"key":"tok","email":"gk@example.com"}}', encoding="utf-8"
+        )
+        (gk_src / "quota_live.json").write_text(json.dumps({"week_pct": 77}), encoding="utf-8")
+        gk_res = accounts.clone_isolated_profile(
+            "grok",
+            str(gk_src),
+            profiles_root=self.profiles,
+            home_dir=self.home,
+        )
+        self.assertEqual(gk_res["email"], "gk@example.com")
+        self.assertTrue((gk_res["target_path"] / ".grok" / "auth.json").is_file())
+        self.assertTrue((gk_res["target_path"] / "quota_live.json").is_file())
+
+        # Security rejections: $HOME, unauthenticated source, outside path, target already authed, path traversal
+        with self.assertRaises(ValueError):
+            accounts.clone_isolated_profile("codex", str(self.home), profiles_root=self.profiles, home_dir=self.home)
+        unauth = self.profiles / "grok-empty"
+        unauth.mkdir()
+        with self.assertRaises(ValueError):
+            accounts.clone_isolated_profile("grok", str(unauth), profiles_root=self.profiles, home_dir=self.home)
+        outside = self.root / "outside-prof"
+        (outside / ".grok").mkdir(parents=True)
+        (outside / ".grok" / "auth.json").write_text('{"k":"v"}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            accounts.clone_isolated_profile("grok", str(outside), profiles_root=self.profiles, home_dir=self.home)
+        with self.assertRaises(ValueError):
+            accounts.clone_isolated_profile(
+                "grok",
+                str(gk_src),
+                target_slot=str(gk_res["target_path"]),
+                profiles_root=self.profiles,
+                home_dir=self.home,
+            )
+        with self.assertRaises(ValueError):
+            accounts.clone_isolated_profile("grok", "~/.darkbox-profiles/../escape", profiles_root=self.profiles, home_dir=self.home)
+
+        # Symlinked auth file escaping source must be ignored (and fail closed if no real auth remains)
+        if os.name != "nt":
+            sym_src = self.profiles / "grok-sym"
+            (sym_src / ".grok").mkdir(parents=True)
+            secret_target = self.root / "host-secret.json"
+            secret_target.write_text('{"secret":"nope"}', encoding="utf-8")
+            (sym_src / ".grok" / "auth.json").symlink_to(secret_target)
+            with self.assertRaises(ValueError):
+                accounts.clone_isolated_profile("grok", str(sym_src), profiles_root=self.profiles, home_dir=self.home)
+
+        # 4. HTTP endpoint in Demo mode (host untouched) and Real local mode + HUD markup
+        demo_base = self.serve(backend="demo", config_path=None)
+        code_d, res_d = self.call(
+            demo_base,
+            "/api/accounts/connect",
+            {"action": "clone_profile", "adapter": "codex", "slot_dir": "~/.darkbox-profiles/codex-main"},
+        )
+        self.assertEqual(code_d, 200, res_d)
+        self.assertTrue(res_d["demo"])
+        self.assertTrue(res_d["target_slot"].startswith("~/.darkbox-profiles/codex-slot-"))
+
+        local_base = self.serve(
+            backend="local",
+            config_path=self.cfg,
+            builders=[AgentSpec("Agent-Grok", "grok", str(gk_src))],
+            judges=[],
+        )
+        code_l, res_l = self.call(
+            local_base,
+            "/api/accounts/connect",
+            {"action": "clone_profile", "adapter": "grok", "slot_dir": str(gk_src)},
+        )
+        self.assertEqual(code_l, 200, res_l)
+        self.assertFalse(res_l["demo"])
+        self.assertEqual(res_l["email"], "gk@example.com")
+        self.assertIn("grok-slot-3", res_l["target_slot"])
+        self.assertTrue((self.profiles / "grok-slot-3" / ".grok" / "auth.json").is_file())
+
+        html = urlopen(local_base + "/", timeout=15).read().decode("utf-8")
+        self.assertIn("data-clone-slot=", html)
+        self.assertIn("cloneProfileSlot", html)
+        self.assertIn("'Clone':'Nhân bản'", html)
+        self.assertIn("Đã nhân bản $1 sang $2 — chọn vai trò rồi bấm lưu.", html)
+
 
 if __name__ == "__main__":
     unittest.main()

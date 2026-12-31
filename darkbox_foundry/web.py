@@ -1386,6 +1386,82 @@ def create_hud_server(
                 self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
                 return
 
+            if action == "clone_profile":
+                if adapter not in accounts.SUPPORTED_ADAPTERS:
+                    self._send(400, b'{"ok":false,"error":"Unsupported CLI adapter."}', "application/json")
+                    return
+                if not slot_dir:
+                    self._send(400, b'{"ok":false,"error":"Missing source profile slot_dir."}', "application/json")
+                    return
+                target_slot_arg = str(body.get("target_slot") or "").strip() or None
+                if backend == "demo":
+                    acc_now = _accounts_state()
+                    v_now = next((v for v in acc_now.get("vendors") or [] if v.get("adapter") == adapter), {})
+                    used_slots = set(v_now.get("profile_dirs") or [])
+                    idx = 2
+                    cand = target_slot_arg or f"~/.darkbox-profiles/{adapter}-slot-{idx}"
+                    while cand in used_slots:
+                        idx += 1
+                        cand = f"~/.darkbox-profiles/{adapter}-slot-{idx}"
+                    payload = {
+                        "ok": True,
+                        "demo": True,
+                        "action": "clone_profile",
+                        "adapter": adapter,
+                        "source_slot": slot_dir,
+                        "target_slot": cand,
+                        "copied": ["demo"],
+                        "message": f"Demo preview: cloned {adapter} into {cand} (host files untouched).",
+                        "accounts": acc_now,
+                    }
+                    self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                    return
+                cur_builders, cur_judges, _cur_pilot, cur_copilot, _st = _roster_snapshot()
+                allowed_dirs: List[pathlib.Path] = []
+                for spec in (*cur_builders, *cur_judges):
+                    if spec.adapter.strip().lower() == adapter:
+                        for raw_p in (spec.profile_dir, *(spec.profile_dirs or ())):
+                            if raw_p:
+                                p_str = str(raw_p).strip()
+                                allowed_dirs.append(
+                                    (dev_mgr.home_dir / p_str[2:]) if p_str.startswith("~/") else pathlib.Path(p_str)
+                                )
+                if cur_copilot and str(cur_copilot.get("adapter") or "").strip().lower() == adapter:
+                    for raw_p in (cur_copilot.get("profile_dir"), *(cur_copilot.get("profile_dirs") or ())):
+                        if raw_p:
+                            p_str = str(raw_p).strip()
+                            allowed_dirs.append(
+                                (dev_mgr.home_dir / p_str[2:]) if p_str.startswith("~/") else pathlib.Path(p_str)
+                            )
+                try:
+                    res = accounts.clone_isolated_profile(
+                        adapter,
+                        slot_dir,
+                        target_slot=target_slot_arg,
+                        profiles_root=dev_mgr.profiles_root,
+                        display_profiles_root=getattr(dev_mgr, "display_profiles_root", None),
+                        home_dir=dev_mgr.home_dir,
+                        allowed_source_dirs=allowed_dirs,
+                    )
+                except ValueError as exc:
+                    self._send(400, json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False).encode("utf-8"), "application/json")
+                    return
+                except OSError as exc:
+                    self._send(500, json.dumps({"ok": False, "error": f"Failed to clone profile ({type(exc).__name__})."}).encode("utf-8"), "application/json")
+                    return
+                target_path = res.pop("target_path", None)
+                if isinstance(target_path, pathlib.Path) and adapter in ("codex", "agy", "grok"):
+                    _schedule_quota_probe(adapter, target_path, force=False)
+                payload = {
+                    **res,
+                    "demo": False,
+                    "action": "clone_profile",
+                    "message": f"Cloned {res['source_slot']} into {res['target_slot']} — assign a role and save.",
+                    "accounts": _accounts_state(),
+                }
+                self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                return
+
             if action in ("refresh_quota", "probe_quota"):
                 if adapter and adapter not in accounts.SUPPORTED_ADAPTERS:
                     self._send(400, b'{"ok":false,"error":"Unsupported CLI adapter."}', "application/json")
