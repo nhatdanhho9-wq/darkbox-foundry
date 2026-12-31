@@ -1,6 +1,6 @@
 """Environment diagnostics, OAuth session discovery & auto-config generator (`foundry doctor`).
 
-Core product principle (v0.4.3):
+Core product principle (v0.4.4):
   - DarkBox Foundry is a multi-agent Dual-Zone orchestrator requiring a **minimum
     of `>= 2` CLI slots** for real peer collaboration and independent adversarial
     judging (e.g., `2x agy`, `agy + codex`, `claude + codex`, `codex + grok`).
@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 
 from . import __version__
 from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec
+from .judge import DEFAULT_JUDGE_TIMEOUT_SEC
 from .ssh_backend import SSHConfig, parse_ssh_config, probe_ssh_connection
 
 MIN_CLI_SLOTS = 2
@@ -713,7 +714,7 @@ def generate_auto_config(
     judge_backend: str = "host",
     min_cli_slots: int = MIN_CLI_SLOTS,
 ) -> str:
-    """Render a runnable v0.4.3 `foundry.toml` enforcing the `>= 2` CLI slots architecture."""
+    """Render a runnable v0.4.4 `foundry.toml` enforcing the `>= 2` CLI slots architecture."""
     eff_backend = backend or str(doctor_report.get("recommended_backend") or "local")
     all_vendors = list(doctor_report.get("vendors") or [])
     if not all_vendors:
@@ -800,6 +801,7 @@ def generate_auto_config(
         "stagnation_limit = 2",
         f"consensus_quorum = {quorum}",
         "round_timeout_sec = 900",
+        f"judge_timeout_sec = {DEFAULT_JUDGE_TIMEOUT_SEC}",
         "pass_threshold = 85",
         "",
         "# Optional Layer 2: Pluggable Environment (or merge a starter pack from ./packs/*.toml)",

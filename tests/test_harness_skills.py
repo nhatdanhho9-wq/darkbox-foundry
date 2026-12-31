@@ -74,7 +74,10 @@ class HarnessSkillsAndProjectBrainTests(unittest.TestCase):
         self.assertIn("DarkBox Foundry", core)
         self.assertIn("darkbox_projects", core)
         self.assertIn("Canonical Patterns", core)
+        self.assertIn("--probe-relay", core)
         self.assertLess(len(core), 4500)
+        self.assertIn("judge_timeout_sec", render_spec("toml"))
+        self.assertIn("judge_timeout_sec", render_spec("judge"))
         for topic in SPEC_TOPICS:
             out = render_spec(topic)
             self.assertIn(f"foundry spec {topic}", out)
@@ -180,9 +183,9 @@ profile_dir = "{b_prof.as_posix()}"
             self.assertTrue((a_prof / "AGENTS.md").exists())
             self.assertTrue((a_prof / "skills" / "darkbox-self-evolving-memory" / "SKILL.md").exists())
 
-        # Ensure VI Selected: translation runs before singular judge replacement and translates trailing · Advisor
+        # Ensure VI Selected: translation runs before the general judge replacement and translates trailing · Advisor
         idx_selected = HUD_HTML.find(".replace(/^Selected: (\\d+) builders?")
-        idx_judge = HUD_HTML.find(".replace(/(\\d+) judge \\+ (\\d+) backup/g")
+        idx_judge = HUD_HTML.find(".replace(/(\\d+) judges? \\+ (\\d+) backup/g")
         self.assertGreater(idx_selected, 0)
         self.assertGreater(idx_judge, idx_selected)
         self.assertIn(".replace(/ · Advisor\\b/g,' · Cố vấn')", HUD_HTML)
@@ -225,6 +228,7 @@ profile_dir = "{b_prof.as_posix()}"
         ):
             self.assertIn(css_marker, HUD_HTML, f"HUD_HTML missing widescreen CSS {css_marker!r}")
 
+        self.assertNotIn("Đang tạm rút $1 tài khoản hết hạn mức", HUD_HTML)
         # Quota auto-hide strip + bilingual EN/VI controls + backup & recovery guards
         for hud_marker in (
             'id="quotaNotice"',
@@ -238,7 +242,7 @@ profile_dir = "{b_prof.as_posix()}"
             "'5h exhausted':'Hết 5 giờ'",
             "'7d exhausted':'Hết 7 ngày'",
             "'Resets in':'hồi sau'",
-            "Đang tạm rút $1 tài khoản hết hạn mức",
+            "Đang tạm rút $1 tài khoản",
         ):
             self.assertIn(hud_marker, HUD_HTML, f"HUD_HTML missing quota auto-hide marker {hud_marker!r}")
 

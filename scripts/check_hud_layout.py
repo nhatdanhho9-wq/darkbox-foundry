@@ -21,7 +21,7 @@ from playwright.sync_api import expect, sync_playwright
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from darkbox_foundry.adapters import AgentSpec
+from darkbox_foundry.adapters import AgentSpec, ExecResult, run_with_failover
 from darkbox_foundry.demo import prepare_demo
 from darkbox_foundry.hud_address import hud_url
 from darkbox_foundry.live import Pipeline
@@ -36,7 +36,7 @@ def write_quota(profile, hours, week):
     tmp.replace(profile / "quota_live.json")
 
 
-def fixture(root):
+def gallery_demo(root):
     config = prepare_demo(root)
     # Serve distinct real browser captures through the normal workspace API.
     archive = Path(__file__).resolve().parents[1] / "docs" / "assets" / "council-gaps"
@@ -45,6 +45,11 @@ def fixture(root):
         raise AssertionError("Missing Council captures for the 12-image stress test")
     for source in images:
         shutil.copyfile(source, config["workspace_dir"] / source.name)
+    return config
+
+
+def fixture(root):
+    config = gallery_demo(root)
     profiles = root / ".darkbox-profiles"
 
     def profile(name, vendor, hours, week):
@@ -70,7 +75,19 @@ def fixture(root):
     messages = board.read_text(encoding="utf-8")
     for author, builder in zip(config["builders"], builders, strict=True):
         messages = messages.replace(f"### {author.id}\n", f"### {builder.id}\n")
-    board.write_text(messages, encoding="utf-8")
+    # Historical failures exercise counters that are absent from the passing tour.
+    history = (
+        "## [HOST GATE VERDICT — Round 000]\n"
+        "PASS=False | Score=0.0/100 | mode=fast\n"
+        'Layer1={"secret_hygiene_clean": true, "secret_hits": [], "verify_cmd_pass": false}\n'
+        "Council skipped (layer1_failed)\n\n"
+        "## [HOST GATE VERDICT — Round 001]\n"
+        "PASS=False | Score=87.4/100 | mode=council\n"
+        "Council: 1/3 valid votes, 0 approved, 2 required\n"
+        "Blockers: [Judge-01] JUDGE_RATE_LIMITED\n\n"
+    )
+    first_group = messages.index("## [")
+    board.write_text(messages[:first_group] + history + messages[first_group:], encoding="utf-8")
     sample = config["ops_room_dir"] / "verdicts" / "verdict_000_sample.json"
     verdict = json.loads(sample.read_text(encoding="utf-8"))
     for vote, judge in zip(verdict["layer2"]["judges"], judges, strict=True):
@@ -92,7 +109,10 @@ def check_gallery(page):
     gallery = page.locator("#galleryBox")
     images = gallery.locator("img")
     expect(images).to_have_count(12)
-    expect(page.locator("#shotCount")).to_have_text("12")
+    lang = page.locator("html").get_attribute("lang") or "en"
+    expected_badge = "12 ảnh · cuộn xem thêm" if lang == "vi" else "12 shots · scroll"
+    expect(page.locator("#shotCount")).to_have_text(expected_badge)
+    expect(page.locator("#shots")).to_have_class(re.compile(r"\bhas-scroll\b"))
     bounds = gallery.evaluate("""async box => {
         const images = [...box.querySelectorAll('img')];
         await Promise.all(images.map(image => image.decode()));
@@ -155,22 +175,13 @@ def check_project_placeholders(page):
         raise AssertionError(f"Clipped project placeholders at {page.viewport_size}: {clipped}")
 
 
-def check(page, url, primary, backup, output):
+def check(page, url, primary, backup):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
     loc = page.locator
     notice, toggle = loc("#quotaNotice"), loc("#toggleBenched")
     agent = loc("#agents > .role-card").filter(has_text="Agent-03")
-
-    def capture(name):
-        emails = loc(".slot-email").all_text_contents()
-        if any(not email.endswith("@example.com") for email in emails):
-            raise AssertionError("Account outside the isolated fixture")
-        if page.evaluate("document.documentElement.scrollWidth - innerWidth"):
-            raise AssertionError(f"Overflow in {name}")
-        if output:
-            page.screenshot(path=output / (name + ".png"), animations="disabled")
 
     page.set_viewport_size({"width": 1920, "height": 1080})
     response = page.goto(url)
@@ -180,6 +191,9 @@ def check(page, url, primary, backup, output):
     expect(loc("html")).to_have_attribute("lang", "en")
     expect(loc("#en")).to_have_attribute("aria-pressed", "true")
     expect(loc("#reports")).to_have_value("en")
+    expect(loc("#pauseBtn")).to_be_disabled()
+    expect(loc("#pilotLabel")).to_have_text("Grok · Demo · Read-only")
+    expect(loc("#boardPane .msg").first).to_contain_text("All three judges approved the sample.")
     expect(loc("#galleryBox img").first).to_be_visible()
     expect(loc("#boardPane .msg b").filter(has_text=re.compile("^Agent-"))).to_have_text(
         loc(".builder-card .role-top b").all_text_contents()[::-1])
@@ -187,7 +201,6 @@ def check(page, url, primary, backup, output):
     expect(loc("#review")).not_to_contain_text("Agent-03")
     measure(page, 7)
     check_gallery(page)
-    capture("widescreen-1920x1080-en")
     page.set_viewport_size({"width": 390, "height": 844})
     loc("#newBtn").click()
     check_project_placeholders(page)
@@ -195,7 +208,21 @@ def check(page, url, primary, backup, output):
     loc("#vi").click()
     expect(loc("html")).to_have_attribute("lang", "vi")
     expect(loc("#reports")).to_have_value("vi")
-    expect(loc("#boardPane .msg").first).to_contain_text("All three judges approved")
+    expect(loc("#pauseBtn")).to_be_disabled()
+    expect(loc("#pauseBtn")).to_have_text("Tạm dừng")
+    expect(loc("#pilotLabel")).to_have_text("Grok · Mẫu · Chỉ đọc")
+    expect(loc("#pilotLabel")).not_to_contain_text("Demo")
+    expect(loc("#boardPane .msg").first).to_contain_text("Cả ba giám khảo đều đồng ý phê duyệt mẫu này.")
+    expect(loc("#boardPane .msg").first).not_to_contain_text("All three judges")
+    loc("#historyBtn").click()
+    board = loc("#boardPane")
+    expect(board).to_contain_text("Không đạt · Điểm 87.4/100 · Hội đồng")
+    expect(board).to_contain_text("1/3 phiếu hợp lệ, 0 đồng ý, cần ít nhất 2")
+    expect(board).to_contain_text("Vướng mắc: [Judge-01] JUDGE_RATE_LIMITED")
+    expect(board).to_contain_text("Lệnh kiểm thử: không đạt")
+    expect(board).to_contain_text("Bỏ qua hội đồng · Kiểm tra tầng 1 không đạt")
+    loc("#historyBtn").click()
+    page.keyboard.press("Control+Home")
     expect(loc("#councilBox .judge .sub").first).to_have_text("Xử lý được trường hợp chưa có mẫu.")
     expect(loc("#startRunBtn")).to_have_text("Bắt đầu chạy")
     expect(loc("#backendPill")).not_to_have_text("local")
@@ -210,7 +237,6 @@ def check(page, url, primary, backup, output):
             check_project_placeholders(page)
             loc("#cancelBtn").click()
 
-    capture("widescreen-1920x1080-12shots-vi")
     gallery = loc("#galleryBox")
     gallery.hover()
     page.mouse.wheel(0, 1500)
@@ -229,7 +255,7 @@ def check(page, url, primary, backup, output):
     expect(agent.locator(".gauge.critical")).to_be_visible()
     expect(notice).to_be_hidden()
     write_quota(backup, 0, 80)
-    expect(loc("#quotaCount")).to_contain_text("Đang tạm rút 1 tài khoản hết hạn mức:")
+    expect(loc("#quotaCount")).to_contain_text("Đang tạm rút 1 tài khoản:")
     expect(notice).to_contain_text("Hết 7 ngày")
     expect(notice).not_to_contain_text(re.compile(r"\b(?:quota|5h|7d)\b", re.I))
     expect(notice).to_contain_text("Dự bị cũng hết hạn mức 5 giờ")
@@ -244,16 +270,18 @@ def check(page, url, primary, backup, output):
     expect(timer).not_to_have_text(timer.inner_text(), timeout=3500)
     measure(page, 6)
     expect(notice).to_be_in_viewport(ratio=1)
-    capture("quota-autohide-vi")
     notice.locator('[data-open="accountsBtn"]').click()
     expect(loc("#accountsModalTitle")).to_have_text("Tài khoản & Vai trò")
     expect(loc("#accountsModeBadge")).to_have_text("Cấu hình thật")
     expect(loc("#accountsQuotaAlert")).to_contain_text("Hết 7 ngày", timeout=12000)
     expect(loc("#accountsQuotaAlert")).not_to_contain_text(re.compile(r"\b(?:5h|7d|\d+h\d+m)\b"))
+    expect(loc('[data-vendor="agy"] .acc-top .sub')).to_contain_text("2 xây dựng + 1 dự bị · 2 giám khảo")
     expect(loc('[data-vendor="agy"] .slot-pair')).to_contain_text("Dự bị cho agent-03")
     expect(loc('[data-vendor="agy"] [data-copy-slot-cmd]').first).to_have_attribute(
         "title", 'HOME="$HOME/.darkbox-profiles/agent-01" agy login')
-    expect(loc('[data-vendor="codex"] .acc-cmd')).to_contain_text("Hồ sơ mặc định")
+    expect(loc('[data-vendor="codex"] [data-import-one]')).to_contain_text("Nhập từ $HOME vào")
+    expect(loc('[data-vendor="codex"] [data-import-one]')).to_contain_text("codex-main")
+    expect(loc("#accountsModal")).not_to_contain_text("chính ·")
     expect(loc("#profileStatus")).not_to_contain_text("Demo ·")
     loc("#closeAccountsBtn").click()
     loc("#newBtn").click()
@@ -289,7 +317,6 @@ def check(page, url, primary, backup, output):
             expect(loc("header")).to_be_in_viewport(ratio=1)
             expect(notice).to_be_in_viewport(ratio=1)
             expect(loc("#agents > .role-card").first).to_be_in_viewport()
-            capture("mobile-390x844")
         toggle.click()
         expect(toggle).to_have_attribute("aria-expanded", "true")
         expect(toggle).to_have_text("Ẩn thẻ tạm rút")
@@ -301,12 +328,14 @@ def check(page, url, primary, backup, output):
             expect(loc("header")).to_be_in_viewport(ratio=1)
             expect(notice).to_be_in_viewport(ratio=1)
             expect(agent).to_be_in_viewport(ratio=1)
-            capture("quota-revealed-vi")
         measure(page, 7)
         toggle.press("Enter")
         expect(agent).to_have_count(0)
         expect(toggle).to_have_text("Hiện thẻ tạm rút")
     loc("#en").click()
+    expect(loc("#pilotLabel")).to_have_text("Grok · Demo · Read-only")
+    expect(loc("#shotCount")).to_have_text("12 shots · scroll")
+    expect(loc("#boardPane .msg").first).to_contain_text("All three judges approved the sample.")
     expect(loc("#councilBox .judge .sub").first).to_have_text("Handles an empty sample window.")
     expect(toggle).to_have_text("Show benched cards")
     expect(loc("#quotaCount")).to_contain_text("1 account temporarily benched:")
@@ -323,28 +352,148 @@ def check(page, url, primary, backup, output):
     print("HUD layout, backup, auto-hide, controls and automatic recovery OK, errors=[]")
 
 
-def check_demo_footer(page, url, output):
+def check_demo_evidence(page, url, output, builder):
+    """Capture the tour and its account editor from the same disposable server."""
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
-    page.set_viewport_size({"width": 1440, "height": 900})
-    page.goto(url)
     loc = page.locator
-    expect(loc("#foundryName")).to_have_text("Pulse Monitor")
+
+    def capture(name):
+        emails = loc(".slot-email").all_text_contents()
+        if any(not email.endswith("@example.com") for email in emails):
+            raise AssertionError("Account outside the isolated fixture")
+        if page.evaluate("document.documentElement.scrollWidth - innerWidth"):
+            raise AssertionError(f"Overflow in {name}")
+        if errors:
+            raise AssertionError(errors)
+        if output:
+            page.screenshot(path=output / (name + ".png"), animations="disabled")
+
+    def check_header(vi, visible_cards=7):
+        expect(loc("#foundryName")).to_have_text("Pulse Monitor")
+        expect(loc("#accountPill")).to_have_text("Chỉ mô phỏng" if vi else "Demo only")
+        expect(loc("#statusPill")).to_have_text("Đang nghỉ" if vi else "HUD idle")
+        expect(loc("#pauseBtn")).to_be_disabled()
+        expect(loc("#agents .gauge")).to_have_count(2 * visible_cards)
+        expect(loc("#quickTeam")).to_have_text(f"{visible_cards - 1}/6")
+        expect(loc("#agents")).not_to_contain_text("N/A")
+        expect(loc(".builder-card .gauge").first).to_contain_text("Còn lại" if vi else "Remaining")
+        expect(loc("#preview")).to_have_attribute("href", "/demo/pulse")
+        for control, label in (("#preview", "Mở ứng dụng" if vi else "Open Live App"),
+                               ("#simulateLive", "Mô phỏng hoạt động" if vi else "Simulate Live")):
+            expect(loc(control)).to_have_text(label)
+            expect(loc(control)).to_be_in_viewport(ratio=1)
+
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    response = page.goto(url)
+    assert response.ok
+    check_header(False)
+    measure(page, 7)
+    check_gallery(page)
+    capture("widescreen-1920x1080-en")
     loc("#vi").click()
     expect(loc("html")).to_have_attribute("lang", "vi")
+    check_header(True)
+    check_gallery(page)
+    capture("widescreen-1920x1080-12shots-vi")
+
+    # Compare actual rendered identities and both percentages, including judges.
+    cards = {}
+    for card in loc(".builder-card, .judge-card").all():
+        email = card.locator(".slot-email").inner_text()
+        limits = re.findall(r"\d+%", card.locator(".gauges").inner_text())
+        if len(limits) != 2 or email in cards:
+            raise AssertionError((email, limits))
+        cards[email] = f"5 giờ {limits[0]} · 7 ngày {limits[1]}"
+    assert len(cards) == 6
+    expect(loc("#unbound")).to_be_visible()
+    page.set_viewport_size({"width": 1440, "height": 900})
     loc("#accountsBtn").click()
     expect(loc("#accountsModeBadge")).to_have_text("Mô phỏng · không ghi tệp")
+    expect(loc('[data-vendor="codex"] .acc-top .sub')).to_contain_text("1 xây dựng · 1 giám khảo")
+    expect(loc("#accountsModal")).not_to_contain_text("1 chính")
+    expect(loc("#accountsGuide")).to_contain_text("menu vai trò")
+    expect(loc("#copilotNoneRadio")).to_be_disabled()
+    expect(loc("#accountsSummary")).not_to_contain_text("Cố vấn: Không có")
+    expect(loc('[data-vendor="codex"] [data-import-one]')).to_contain_text("Nhập từ $HOME vào ~/.darkbox-profiles/codex-main")
+    expect(loc('[data-vendor="agy"] .acc-cmd code')).to_have_text('HOME="$HOME/.darkbox-profiles/agy-main" agy login')
     for width, height in ((1440, 900), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
-        expect(loc("#profileStatus")).to_have_text(re.compile(r"^Mô phỏng · [0-9]+/[0-9]+ hồ sơ được chọn đã đăng nhập$"))
+        expect(loc("#profileStatus")).to_have_text("Mô phỏng · 6/6 hồ sơ được chọn đã đăng nhập")
         expect(loc("#profileStatus")).to_be_in_viewport(ratio=1)
         expect(loc("#accountsModal")).not_to_contain_text("Demo ·")
-        if loc("#accountsModal").evaluate("e => e.scrollWidth > e.clientWidth") or errors:
+        for email, limits in cards.items():
+            row = loc("#accountsList .slot-row").filter(has_text=email)
+            expect(row.locator(".slot-q")).to_have_text(limits)
+        if loc("#accountsModal .acc-body").evaluate("e => e.scrollWidth > e.clientWidth") or errors:
             raise AssertionError((width, errors))
-        if output and width == 1440:
-            page.screenshot(path=output / "accounts-modal-vi.png", animations="disabled")
-    print("VI demo footer", loc("#profileStatus").inner_text(), "errors=[]")
+        if width == 1440:
+            expect(loc('[data-vendor="agy"] [data-import-one]')).to_be_in_viewport(ratio=1)
+            capture("accounts-modal-vi")
+    loc("#closeAccountsBtn").click()
+
+    # Exercise the real failover path against one simulated provider refusal.
+    # Stay in demo mode and let ordinary /api/live polling publish the cooldown.
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    page.keyboard.press("Control+Home")
+    def rate_limited(*args, **kwargs):
+        return ExecResult(False, 1, "", "Rate limit reached", 0, True, [])
+
+    result = run_with_failover(rate_limited, builder, "", Path(builder.profile_dir).parent)
+    assert result.rate_limited and builder.slots()["active_slot"] == 0
+    notice, toggle = loc("#quotaNotice"), loc("#toggleBenched")
+    expect(notice).to_contain_text("grok-1@example.com")
+    expect(loc("#quotaCount")).to_have_text("Đang tạm rút 1 tài khoản:")
+    expect(notice.locator("time")).to_be_visible()
+    expect(toggle).to_have_text("Hiện thẻ tạm rút")
+    expect(toggle).to_be_in_viewport(ratio=1)
+    check_header(True, visible_cards=6)
+    measure(page, 6)
+    capture("quota-autohide-vi")
+    toggle.click()
+    expect(toggle).to_have_text("Ẩn thẻ tạm rút")
+    expect(loc(".builder-card").filter(has_text=builder.id)).to_be_in_viewport(ratio=1)
+    measure(page, 7)
+    capture("quota-revealed-vi")
+    toggle.click()
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.keyboard.press("Control+Home")
+    expect(notice).to_be_in_viewport(ratio=1)
+    expect(loc("header")).to_be_in_viewport(ratio=1)
+    check_header(True, visible_cards=6)
+    measure(page, 6)
+    capture("mobile-390x844")
+    # A real re-run generates a multiline verdict, unlike the initial sample.
+    # A matching operator note must still be shown verbatim in both languages.
+    votes = "Council: 3/3 valid votes, 3 approved, 2 required"
+    loc("#humanInput").click()
+    page.keyboard.type(votes)
+    loc("#noteBtn").click()
+    messages = loc("#boardPane .msg p")
+    expect(messages.first).to_have_text(votes)
+    expect(loc("#boardPane .msg b").first).to_have_text("Người điều hành")
+    loc("#judgeBtn").click()
+    expect(loc("#boardPane .round-title").first).to_contain_text("Chỉ chấm lại", timeout=15000)
+    expect(messages.first).to_contain_text("3/3 phiếu hợp lệ, 3 đồng ý, cần ít nhất 2")
+    expect(messages.first).to_contain_text("Tầng 1")
+    expect(messages.first).not_to_contain_text(re.compile(r"PASS=|Score=|mode=|Layer1=|valid votes|approved|required"))
+    expect(messages.nth(1)).to_have_text(votes)
+    loc("#en").click()
+    expect(messages.first).to_contain_text(votes)
+    expect(messages.first).to_contain_text("Layer1=")
+    expect(loc("#boardPane .msg b").nth(1)).to_have_text("Operator")
+    loc("#vi").click()
+    expect(messages.first).to_contain_text("3/3 phiếu hợp lệ")
+    expect(messages.nth(1)).to_have_text(votes)
+    loc("#question").click()
+    page.keyboard.insert_text("Kết quả thế nào?")
+    loc("#askBtn").click()
+    expect(loc("#answer")).to_contain_text("3/3 phiếu hợp lệ, 3 đồng ý, cần ít nhất 2")
+    expect(loc("#answer")).not_to_contain_text("valid votes")
+    if errors or page.evaluate("document.documentElement.scrollWidth - innerWidth"):
+        raise AssertionError(("Mobile verdict", errors))
+    print("One demo, six profiles, matching EN/VI sample quotas, cooldown and verdict controls OK, errors=[]")
 
 
 @contextmanager
@@ -376,9 +525,10 @@ def main():
         with sync_playwright() as pw, pw.chromium.launch(executable_path=args.browser) as browser:
             print("Chromium", browser.version)
             with serve(args.host, config) as url:
-                check(browser.new_page(), url, primary, backup, args.output)
-            with serve(args.host, prepare_demo(Path(folder) / "tour")) as url:
-                check_demo_footer(browser.new_page(), url, args.output)
+                check(browser.new_page(), url, primary, backup)
+            tour = gallery_demo(Path(folder) / "tour")
+            with serve(args.host, tour) as url:
+                check_demo_evidence(browser.new_page(), url, args.output, tour["builders"][-1])
 
 
 if __name__ == "__main__":

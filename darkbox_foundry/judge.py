@@ -38,6 +38,8 @@ from .settings import report_name
 from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec, ExecResult, run_agent_local, run_with_failover
 from .ssh_backend import SSHConfig, build_ssh_argv, build_ssh_command, parse_ssh_config
 
+DEFAULT_JUDGE_TIMEOUT_SEC = 420
+
 SECRET_PATTERNS = (
     ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
     ("github_token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})\b")),
@@ -617,6 +619,167 @@ def is_blind_user_trial_focus(focus: str) -> bool:
     return (focus or "").strip().lower() in BLIND_USER_TRIAL_FOCUSES
 
 
+def _format_workspace_files_summary(ws_files: Sequence[str], max_listed: int = 120) -> str:
+    """Format WORKSPACE FILES without starving core source files, scripts, or root installers."""
+    if not ws_files:
+        return ""
+    total = len(ws_files)
+    if total <= max_listed:
+        return f"WORKSPACE FILES ({total}): {', '.join(ws_files)}\n\n"
+    root_files: List[str] = []
+    buckets: Dict[str, List[str]] = {}
+    for rel in ws_files:
+        if pathlib.PurePosixPath(rel).suffix.lower() in _TRIAL_IMAGE_EXTS:
+            continue
+        if "/" not in rel:
+            root_files.append(rel)
+        else:
+            top = rel.split("/", 1)[0]
+            buckets.setdefault(top, []).append(rel)
+    picked: List[str] = list(root_files[:max_listed])
+    priority_dirs = ("darkbox_foundry", "src", "lib", "app", "scripts")
+    low_priority_dirs = ("tests", "test", "contrib", "inbox")
+    high_keys = [k for k in priority_dirs if k in buckets]
+    mid_keys = [k for k in sorted(buckets) if k not in priority_dirs and k not in low_priority_dirs]
+    low_keys = [k for k in low_priority_dirs if k in buckets]
+    for group_keys in (high_keys, mid_keys, low_keys):
+        bucket_keys = list(group_keys)
+        idx = 0
+        while len(picked) < max_listed and bucket_keys:
+            next_keys: List[str] = []
+            for key in bucket_keys:
+                items = buckets[key]
+                if idx < len(items) and len(picked) < max_listed:
+                    picked.append(items[idx])
+                if idx + 1 < len(items):
+                    next_keys.append(key)
+            bucket_keys = next_keys
+            idx += 1
+    if len(picked) < max_listed:
+        picked_set = set(picked)
+        for rel in ws_files:
+            if len(picked) >= max_listed:
+                break
+            if rel not in picked_set:
+                picked.append(rel)
+                picked_set.add(rel)
+    omitted = max(0, total - len(picked))
+    suffix = f" (+{omitted} more)" if omitted else ""
+    return f"WORKSPACE FILES ({total}): {', '.join(picked)}{suffix}\n\n"
+
+
+def load_recent_verdicts(ops_room_dir: pathlib.Path, limit: int = 3) -> List[Dict[str, Any]]:
+    """Read the most recent persisted Zone 2 verdict JSON files (oldest -> newest)."""
+    vdir = ops_room_dir / "verdicts"
+    if not vdir.is_dir() or limit <= 0:
+        return []
+    out: List[Dict[str, Any]] = []
+    for fp in sorted(vdir.glob("verdict_*.json"))[-limit:]:
+        if fp.is_symlink() or not fp.is_file():
+            continue
+        try:
+            obj = json.loads(fp.read_text(encoding="utf-8"))
+            if isinstance(obj, dict):
+                out.append(obj)
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def _dedupe_blockers(blockers: Sequence[str], *, limit: int = 24) -> List[str]:
+    seen: Set[str] = set()
+    unique: List[str] = []
+    for raw in blockers:
+        item = " ".join(str(raw or "").split()).strip()
+        if not item:
+            continue
+        key = item.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+        if len(unique) >= limit:
+            break
+    return unique
+
+
+def format_council_feedback_markdown(
+    verdict: Dict[str, Any],
+    *,
+    previous_verdict: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Render a complete, deduplicated Council report (all Judges, all blockers — never truncated to [:5])."""
+    l1 = verdict.get("layer1") or {}
+    l2 = verdict.get("layer2") or {}
+    score = verdict.get("final_score")
+    passed = verdict.get("final_pass")
+    mode = verdict.get("mode") or "council"
+    ts = verdict.get("ts") or ""
+    lines = [
+        f"# Council Feedback ({ts} · mode={mode})",
+        f"- Verdict: `PASS={passed}` | Final Score: `{score}/100` (Layer 1: `{l1.get('score', 0)}/100`, Council avg: `{l2.get('avg_score', 'n/a')}/100`)",
+    ]
+    if previous_verdict is not None:
+        prev_score = previous_verdict.get("final_score")
+        prev_ts = previous_verdict.get("ts") or "previous"
+        delta = ""
+        if isinstance(score, (int, float)) and isinstance(prev_score, (int, float)):
+            diff = round(float(score) - float(prev_score), 1)
+            delta = f" ({'+' if diff >= 0 else ''}{diff})"
+        lines.append(f"- Score vs previous ({prev_ts}): `{prev_score}` -> `{score}`{delta}")
+    l1_warnings = l1.get("warnings") or []
+    if l1_warnings:
+        lines.append("- Layer 1 warnings: " + " ; ".join(str(w) for w in l1_warnings[:6]))
+    judges = l2.get("judges") or []
+    if judges:
+        lines.append("\n## Per-Judge Votes")
+        for j in judges:
+            v = j.get("verdict") or {}
+            status = "PASS" if (j.get("ok") and v.get("pass")) else ("UNAVAILABLE" if not j.get("ok") else "FAIL")
+            summary = " ".join(str(v.get("summary") or "").split())[:420]
+            lines.append(f"- **{j.get('judge')}** ({j.get('adapter')}, {status}, `{v.get('score', 0)}/100`): {summary}")
+    all_blockers = _dedupe_blockers(l2.get("blockers") or [], limit=24)
+    if all_blockers:
+        lines.append(f"\n## Open Blockers ({len(all_blockers)} total — resolve EVERY item)")
+        for idx, b in enumerate(all_blockers, start=1):
+            lines.append(f"- **#B{idx}** {b}")
+    else:
+        lines.append("\n## Open Blockers\n- None.")
+    return "\n".join(lines).strip() + "\n"
+
+
+def format_board_verdict_note(judge_res: Dict[str, Any], mode: str, *, suffix: str = "") -> str:
+    """Build a machine-parseable BOARD.md verdict note preserving ALL deduplicated blockers."""
+    verdict_msg = (
+        f"PASS={judge_res['final_pass']} | Score={judge_res['final_score']}/100 | mode={mode}{suffix}\n"
+        f"Layer1={json.dumps(judge_res['layer1']['checks'], ensure_ascii=False)}"
+    )
+    l1_warnings = judge_res["layer1"].get("warnings") or []
+    if l1_warnings:
+        verdict_msg += "\nWarnings: " + " ; ".join(str(w) for w in l1_warnings[:4])
+    council = judge_res["layer2"]
+    if council.get("skipped"):
+        verdict_msg += f"\nCouncil skipped ({council['reason']})"
+    else:
+        verdict_msg += (
+            f"\nCouncil: {council['judges_ok']}/{council['judges_total']} valid votes, "
+            f"{council['pass_votes']} approved, {council['quorum_needed']} required"
+        )
+        judges = council.get("judges") or []
+        if judges:
+            vote_bits = [
+                f"{j.get('judge')}={'UNAVAILABLE' if not j.get('ok') else str((j.get('verdict') or {}).get('score', 0)) + '/100'}"
+                for j in judges
+            ]
+            verdict_msg += "\nVotes: " + " · ".join(vote_bits)
+    blockers = _dedupe_blockers(council.get("blockers") or [], limit=16)
+    if blockers:
+        verdict_msg += "\nBlockers (" + str(len(blockers)) + "):\n" + "\n".join(
+            f"  - #B{i}: {b}" for i, b in enumerate(blockers, start=1)
+        )
+    return verdict_msg
+
+
 def build_judge_prompt(
     spec: AgentSpec,
     *,
@@ -628,32 +791,58 @@ def build_judge_prompt(
     board_tail: str,
     readme_excerpt: str = "",
     shots: Sequence[str] = (),
+    extra_shots: Sequence[str] = (),
+    extra_trial_shots: Sequence[str] = (),
+    previous_feedback: str = "",
+    timeout_sec: int = DEFAULT_JUDGE_TIMEOUT_SEC,
     report_language: str = "en",
 ) -> str:
     """Build the Zone 2 Judge prompt, with dedicated Blind End-User Trialist rubric when configured."""
+    budget_note = (
+        f"Time budget: {timeout_sec}s total — finish reading and output your final JSON verdict at least 45s before "
+        "the deadline (stay focused within ~20 targeted file/image reads; never time out)."
+    )
     schema_hint = (
+        f"{budget_note}\n"
         f"Write summaries, strengths and blockers in {report_name(report_language)}. Keep JSON keys unchanged. "
         'Return ONLY one valid JSON object: '
         '{"pass": true/false, "score": 0-100, "blockers": ["..."], "strengths": ["..."], "summary": "concise verdict"}'
     )
     focus = spec.focus or "adversarial code, security, and product quality audit"
     cap_section = f"CAPABILITY MAP EXCERPT:\n{cap_map_excerpt}\n\n" if cap_map_excerpt else ""
-    files_section = (
-        f"WORKSPACE FILES ({len(ws_files)}): {', '.join(ws_files[:40])}\n\n"
-        if ws_files
-        else ""
-    )
+    files_section = _format_workspace_files_summary(ws_files)
     target_path = "/workspace" if enclave else str(workspace_dir)
     if is_blind_user_trial_focus(spec.focus):
         readme_section = f"README.MD EXCERPT (USER FRONT DOOR):\n{readme_excerpt}\n\n" if readme_excerpt else ""
         shots_names = ", ".join(pathlib.Path(s).name for s in shots) if shots else "none attached"
+        extra_note = ""
+        if extra_trial_shots:
+            if len(extra_trial_shots) <= 6:
+                listed = ", ".join(extra_trial_shots)
+            else:
+                grouped: Dict[str, List[str]] = {}
+                for rel in extra_trial_shots:
+                    parent = pathlib.PurePosixPath(rel).parent.as_posix()
+                    name = pathlib.PurePosixPath(rel).name
+                    key = f"{parent}/" if parent and parent != "." else rel
+                    grouped.setdefault(key, []).append(name)
+                listed = "; ".join(
+                    f"{k} ({len(names)} image{'s' if len(names) != 1 else ''}) [{', '.join(names)}]"
+                    if k.endswith("/")
+                    else k
+                    for k, names in grouped.items()
+                )
+            extra_note = (
+                f" Additional README-referenced screenshots are also packaged inside `{target_path}` ({listed}); "
+                f"inspect them before marking any documented screen or modal as `UNVERIFIED`."
+            )
         return (
             f"You are an INDEPENDENT ZONE-2 BLIND END-USER TRIALIST (`{spec.id}`, focus: `{focus}`).\n"
             f"Evaluate this deliverable STRICTLY as a first-time, non-author user — do NOT assume internal author knowledge "
             f"or excuse broken UX just because internal unit tests pass.\n"
             f"Inspect `{target_path}` read-only using read-only file/image reading tools; do NOT run shell commands "
             f"or modify any workspace files. That directory is a user-facing pack containing only `README.md` "
-            f"and screenshots ({shots_names}). Do not search outside it. "
+            f"and screenshots ({shots_names}).{extra_note} Do not search outside it. "
             f"Evaluate end-user workflows (web UI clicks/modals/buttons, CLI cold-start, "
             f"or connected mobile ADB / desktop app flows) strictly from those user-facing materials.\n"
             f"Actively hunt for and flag as concrete blockers: onboarding friction (hand-editing long configs, unclear setup steps), "
@@ -672,15 +861,31 @@ def build_judge_prompt(
         if shots
         else "ATTACHED SCREENSHOTS: none\n\n"
     )
+    extra_shots_line = (
+        f"ADDITIONAL WORKSPACE SCREENSHOTS ({len(extra_shots)}): {', '.join(extra_shots)}\n\n"
+        if extra_shots
+        else ""
+    )
+    prev_section = (
+        "PREVIOUS COUNCIL CHECKLIST (verify which prior blockers are now fixed; drop resolved items and keep only "
+        f"still-open or newly introduced real defects):\n{previous_feedback.strip()}\n\n"
+        if previous_feedback.strip()
+        else ""
+    )
     return (
         f"You are an INDEPENDENT ZONE-2 JUDGE (`{spec.id}`, focus: `{focus}`).\n"
-        f"Inspect the workspace read-only (`{target_path}`). Read files and screenshots directly using read-only tools; "
-        f"do NOT run shell commands or modify any workspace files. Do not inflate scores; flag real blockers.\n"
+        f"Inspect the workspace read-only (`{target_path}`). Prefer dedicated read-only file/image tools; "
+        f"if your CLI has no file-read tool (e.g. `codex -s read-only`), you may use strictly read-only inspection "
+        f"commands (`ls`, `cat`, `head`, `sed`, `rg`, `wc`) inside `{target_path}` to read source files and docs. "
+        f"Do NOT execute project scripts/tests, install packages, access the network, or modify/create/delete any "
+        f"workspace files (pre/post SHA-256 tamper guard enforces `workspace_untouched`). Do not inflate scores; flag real blockers.\n"
         f"If UI screens or modals were added/modified, verify every touched screen/modal has rendered PNG evidence "
         f"(flag missing modal/screen screenshots as `UNVERIFIED` / blocker) and check screenshots for mixed-language leaks, "
         f"clipped labels, or wrapped single-line desktop rows.\n\n"
         f"LAYER 1 RESULT: {json.dumps(summary, ensure_ascii=False)}\n\n"
         f"{shots_line}"
+        f"{extra_shots_line}"
+        f"{prev_section}"
         f"{files_section}"
         f"{cap_section}"
         f"RECENT BOARD.MD:\n{board_tail}\n\n{schema_hint}"
@@ -750,7 +955,9 @@ def _collect_screenshots(workspace_dir: pathlib.Path, limit: int = 6) -> List[st
         return (in_evidence, -p.stat().st_mtime)
 
     shots = sorted(
-        (p for p in workspace_dir.rglob("*.png") if not any(s in SKIP_DIRS for s in p.parts)),
+        (p for p in workspace_dir.rglob("*.png")
+         if not any(s in SKIP_DIRS or s.startswith(".") for s in p.relative_to(workspace_dir).parts)
+         and not p.is_symlink() and p.is_file()),
         key=_sort_key,
     )
     if limit >= 2 and len(shots) >= 2:
@@ -773,17 +980,168 @@ def _collect_screenshots(workspace_dir: pathlib.Path, limit: int = 6) -> List[st
     return [str(p) for p in shots[:limit]]
 
 
+_TRIAL_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+_TRIAL_MAX_EXTRA_IMAGES = 48
+_TRIAL_MAX_IMAGE_BYTES = 5_000_000
+_README_IMG_REF_RE = re.compile(
+    r"(?:\(([^)\s]+?\.(?:png|jpg|jpeg|webp))(?:[?#][^)\s]*)?\)|`([^`\s]+?\.(?:png|jpg|jpeg|webp))`)",
+    re.IGNORECASE,
+)
+_README_DIR_REF_RE = re.compile(r"(?:`|\()([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/)(?:`|\))")
+
+
+def _safe_trial_subpath(ws_root: pathlib.Path, rel_raw: str) -> Optional[Tuple[pathlib.Path, str]]:
+    """Resolve a workspace-relative path without crossing symlinks, hidden dirs, or ws_root."""
+    raw = (rel_raw or "").strip().replace("\\", "/")
+    if not raw or "://" in raw or raw.startswith("/") or ":" in raw.split("/", 1)[0]:
+        return None
+    while raw.startswith("./"):
+        raw = raw[2:]
+    raw = raw.rstrip("/")
+    if not raw:
+        return None
+    parts = [p for p in raw.split("/") if p]
+    if not parts or any(p in (".", "..") or p.startswith(".") or p in SKIP_DIRS for p in parts):
+        return None
+    cur = ws_root
+    for part in parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return None
+    try:
+        resolved = cur.resolve()
+        if not resolved.is_relative_to(ws_root):
+            return None
+    except OSError:
+        return None
+    return cur, "/".join(parts)
+
+
+def _collect_readme_trial_images(
+    ws_root: pathlib.Path,
+    readme_text: str,
+    *,
+    max_images: int = _TRIAL_MAX_EXTRA_IMAGES,
+) -> List[Tuple[pathlib.Path, str]]:
+    """Collect safe, non-symlink image files explicitly referenced in README.md."""
+    found: List[Tuple[pathlib.Path, str]] = []
+    seen_rel: Set[str] = set()
+
+    def _try_add(fp: pathlib.Path, rel_posix: str) -> None:
+        if len(found) >= max_images or rel_posix in seen_rel:
+            return
+        if fp.is_symlink() or not fp.is_file() or fp.suffix.lower() not in _TRIAL_IMAGE_EXTS:
+            return
+        try:
+            if not fp.resolve().is_relative_to(ws_root):
+                return
+            sz = fp.stat().st_size
+            if sz <= 0 or sz > _TRIAL_MAX_IMAGE_BYTES:
+                return
+        except OSError:
+            return
+        seen_rel.add(rel_posix)
+        found.append((fp, rel_posix))
+
+    for m in _README_IMG_REF_RE.finditer(readme_text):
+        ref = m.group(1) or m.group(2) or ""
+        safe = _safe_trial_subpath(ws_root, ref)
+        if safe is not None:
+            _try_add(*safe)
+
+    for m in _README_DIR_REF_RE.finditer(readme_text):
+        safe = _safe_trial_subpath(ws_root, m.group(1))
+        if safe is None:
+            continue
+        dir_path, rel_dir = safe
+        if not dir_path.is_dir():
+            continue
+        try:
+            children = sorted(dir_path.iterdir(), key=lambda p: p.name)
+        except OSError:
+            continue
+        for child in children:
+            if child.name.startswith(".") or child.name in SKIP_DIRS:
+                continue
+            _try_add(child, f"{rel_dir}/{child.name}")
+            if len(found) >= max_images:
+                break
+        if len(found) >= max_images:
+            break
+
+    return found
+
+
+def _collect_additional_screenshots(
+    workspace_dir: pathlib.Path,
+    attached_shots: Sequence[str],
+    readme_text: str = "",
+    *,
+    limit: int = _TRIAL_MAX_EXTRA_IMAGES,
+) -> List[str]:
+    """List workspace-relative paths of additional non-attached evidence/README screenshots."""
+    ws_root = workspace_dir.resolve()
+    attached_resolved: Set[pathlib.Path] = set()
+    for shot in attached_shots:
+        try:
+            attached_resolved.add(pathlib.Path(shot).resolve())
+        except OSError:
+            continue
+    found: List[str] = []
+    seen_rel: Set[str] = set()
+
+    def _try_add(fp: pathlib.Path, rel_posix: str) -> None:
+        if len(found) >= limit or rel_posix in seen_rel:
+            return
+        if fp.is_symlink() or not fp.is_file() or fp.suffix.lower() not in _TRIAL_IMAGE_EXTS:
+            return
+        try:
+            res = fp.resolve()
+            if not res.is_relative_to(ws_root) or res in attached_resolved:
+                return
+            sz = fp.stat().st_size
+            if sz <= 0 or sz > _TRIAL_MAX_IMAGE_BYTES:
+                return
+        except OSError:
+            return
+        seen_rel.add(rel_posix)
+        found.append(rel_posix)
+
+    if readme_text:
+        for fp, rel_posix in _collect_readme_trial_images(ws_root, readme_text, max_images=limit):
+            _try_add(fp, rel_posix)
+
+    for folder in ("evidence", "screenshots"):
+        cand_dir = ws_root / folder
+        if not cand_dir.is_dir() or cand_dir.is_symlink():
+            continue
+        try:
+            children = sorted(cand_dir.iterdir(), key=lambda p: p.name)
+        except OSError:
+            continue
+        for child in children:
+            if child.name.startswith(".") or child.name in SKIP_DIRS:
+                continue
+            _try_add(child, f"{folder}/{child.name}")
+            if len(found) >= limit:
+                break
+
+    return found
+
+
 def _prepare_trial_view(
     ops_room_dir: pathlib.Path,
     spec_id: str,
     workspace_dir: pathlib.Path,
     shots: Sequence[str],
-) -> Tuple[pathlib.Path, List[str]]:
-    """Give a Blind End-User Trialist only README.md and screenshots.
+) -> Tuple[pathlib.Path, List[str], List[str]]:
+    """Give a Blind End-User Trialist only README.md and user-facing screenshots.
 
     Host read-only CLIs are sandboxed to their working directory, and Docker
     Judges mount that directory at ``/workspace``. The source tree, board, and
-    capability map stay outside this pack.
+    capability map stay outside this pack. Primary ``shots`` are copied to the
+    pack root (for bounded ``-i`` attachment), while image assets explicitly
+    referenced in ``README.md`` are packaged at their documented relative paths.
     """
     safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", spec_id).strip("._") or "trial"
     view = ops_room_dir / "trial_views" / safe_id
@@ -792,17 +1150,22 @@ def _prepare_trial_view(
     view.mkdir(parents=True)
     ws_root = workspace_dir.resolve()
     readme = workspace_dir / "README.md"
+    readme_text = ""
     try:
         if readme.is_file() and not readme.is_symlink() and readme.resolve().is_relative_to(ws_root):
-            (view / "README.md").write_bytes(readme.read_bytes())
+            readme_bytes = readme.read_bytes()
+            (view / "README.md").write_bytes(readme_bytes)
+            readme_text = readme_bytes.decode("utf-8", errors="ignore")
     except OSError:
         pass
     copied: List[str] = []
+    copied_sources: Set[pathlib.Path] = set()
     used = {"README.md"}
     for shot in shots:
         src = pathlib.Path(shot)
         try:
-            if not src.is_file() or src.is_symlink() or not src.resolve().is_relative_to(ws_root):
+            src_res = src.resolve()
+            if not src.is_file() or src.is_symlink() or not src_res.is_relative_to(ws_root):
                 continue
             name = src.name
             if name in used or name.startswith("."):
@@ -810,10 +1173,26 @@ def _prepare_trial_view(
             dest = view / name
             dest.write_bytes(src.read_bytes())
             used.add(name)
+            copied_sources.add(src_res)
             copied.append(str(dest))
         except OSError:
             continue
-    return view, copied
+
+    extra_rel_paths: List[str] = []
+    if readme_text:
+        for src, rel_posix in _collect_readme_trial_images(ws_root, readme_text):
+            try:
+                src_res = src.resolve()
+                dest = view / rel_posix
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(src.read_bytes())
+                top_dir = rel_posix.split("/", 1)[0].lower()
+                if not (src_res in copied_sources and ("/" not in rel_posix or top_dir in {"evidence", "screenshots"})):
+                    extra_rel_paths.append(rel_posix)
+            except OSError:
+                continue
+
+    return view, copied, extra_rel_paths
 
 
 def _snapshot_workspace(workspace_dir: pathlib.Path) -> Dict[str, Tuple[int, str]]:
@@ -822,15 +1201,26 @@ def _snapshot_workspace(workspace_dir: pathlib.Path) -> Dict[str, Tuple[int, str
     if not workspace_dir.is_dir():
         return snap
     for fp in sorted(workspace_dir.rglob("*")):
-        if not fp.is_file() or any(part in SKIP_DIRS for part in fp.parts):
+        path = fp.relative_to(workspace_dir)
+        if not fp.is_file() or any(part in SKIP_DIRS for part in path.parts):
             continue
-        rel = fp.relative_to(workspace_dir).as_posix()
+        rel = path.as_posix()
         try:
             raw_b = fp.read_bytes()
             snap[rel] = (len(raw_b), hashlib.sha256(raw_b).hexdigest())
         except OSError:
             continue
     return snap
+
+
+def normalize_judge_timeout(value: Any) -> int:
+    """Bound each Council attempt independently of builder and verification deadlines."""
+    if isinstance(value, bool):
+        return DEFAULT_JUDGE_TIMEOUT_SEC
+    try:
+        return max(60, min(1200, int(value)))
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_JUDGE_TIMEOUT_SEC
 
 
 @tracked
@@ -842,6 +1232,7 @@ def run_hybrid_judge(
     verify_cmd: Optional[Sequence[str]] = None,
     pass_threshold: int = 85,
     mode: str = "council",
+    judge_timeout_sec: int = DEFAULT_JUDGE_TIMEOUT_SEC,
     arsenal_dir: Optional[pathlib.Path] = None,
     profile_dirs: Sequence[pathlib.Path] = (),
     pipeline=None,
@@ -935,6 +1326,10 @@ def run_hybrid_judge(
         return skipped
 
     pipeline.phase("ZONE2_COUNCIL")
+    judge_timeout_sec = normalize_judge_timeout(judge_timeout_sec)
+    # Native host reviewers resolve source and attachment paths from their working directory.
+    workspace_dir = workspace_dir.absolute()
+    ops_room_dir = ops_room_dir.absolute()
     selected = list(judges[:1]) if mode == "fast" else list(judges)
     board_tail = ""
     if (workspace_dir / "BOARD.md").is_file():
@@ -942,22 +1337,52 @@ def run_hybrid_judge(
     cap_map_excerpt = ""
     if (workspace_dir / "CAPABILITY_MAP.md").is_file():
         cap_map_excerpt = (workspace_dir / "CAPABILITY_MAP.md").read_text(encoding="utf-8", errors="ignore")[:3000]
-    readme_excerpt = ""
+    readme_text = ""
     if (workspace_dir / "README.md").is_file():
-        readme_excerpt = (workspace_dir / "README.md").read_text(encoding="utf-8", errors="ignore")[:4000]
+        readme_text = (workspace_dir / "README.md").read_text(encoding="utf-8", errors="ignore")
+    readme_excerpt = readme_text[:4000]
     shots = _collect_screenshots(workspace_dir, limit=6)
+    extra_workspace_shots = _collect_additional_screenshots(workspace_dir, shots, readme_text)
     ws_files: List[str] = []
     if workspace_dir.is_dir():
-        ws_files = sorted(
-            p.relative_to(workspace_dir).as_posix()
-            for p in workspace_dir.rglob("*")
-            if p.is_file()
-            and not any(part in SKIP_DIRS or part.startswith(".") for part in p.relative_to(workspace_dir).parts)
-        )
+        ws_root = workspace_dir.resolve()
+        for dp, dirs, filenames in os.walk(workspace_dir, followlinks=False):
+            dp_path = pathlib.Path(dp)
+            dirs[:] = [
+                d for d in sorted(dirs)
+                if d not in SKIP_DIRS and not d.startswith(".") and not (dp_path / d).is_symlink()
+            ]
+            for name in sorted(filenames):
+                if name.startswith("."):
+                    continue
+                fp = dp_path / name
+                if fp.is_symlink():
+                    continue
+                try:
+                    if not fp.resolve().is_relative_to(ws_root):
+                        continue
+                except OSError:
+                    continue
+                ws_files.append(fp.relative_to(workspace_dir).as_posix())
+        ws_files.sort()
 
     # Keep the detailed streams in the verdict. Send only the bounded tail to reviewers.
     summary = {k: v for k, v in l1.items() if k != "verification"}
     summary["verification"] = {k: l1["verification"][k] for k in ("status", "exit_code")}
+
+    prev_council = next(
+        (v for v in reversed(load_recent_verdicts(ops_room_dir, limit=6)) if not (v.get("layer2") or {}).get("skipped")),
+        None,
+    )
+    prev_feedback_excerpt = ""
+    if prev_council is not None:
+        prev_blockers = _dedupe_blockers((prev_council.get("layer2") or {}).get("blockers") or [], limit=16)
+        if prev_blockers:
+            prev_lines = [
+                f"Previous score: {prev_council.get('final_score')}/100 (PASS={prev_council.get('final_pass')}, ts={prev_council.get('ts', '')})"
+            ]
+            prev_lines.extend(f"- #B{idx}: {b}" for idx, b in enumerate(prev_blockers, start=1))
+            prev_feedback_excerpt = "\n".join(prev_lines)[:2600]
 
     def _run_one(spec: AgentSpec) -> Dict[str, Any]:
         adapter_low = spec.adapter.strip().lower()
@@ -979,23 +1404,29 @@ def run_hybrid_judge(
         if not enclave and adapter_low in UNSAFE_ZONE2_ADAPTERS:
             msg = f"UNSAFE_ZONE2_JUDGE_ADAPTER:{adapter_low} has no verified native read-only CLI flag"
             return unavailable(msg, -2, 0.0, state="blocked")
-        exec_cwd = workspace_dir if enclave else ops_room_dir
-        prompt_root = workspace_dir
+        exec_cwd = workspace_dir
         prompt_shots = list(shots)
+        extra_trial_shots: List[str] = []
         if trial_role:
-            exec_cwd, prompt_shots = _prepare_trial_view(ops_room_dir, spec.id, workspace_dir, shots)
-            prompt_root = exec_cwd
+            exec_cwd, prompt_shots, extra_trial_shots = _prepare_trial_view(
+                ops_room_dir, spec.id, workspace_dir, shots
+            )
         imgs = prompt_shots if spec.adapter.lower() == "codex" else []
         prompt = build_judge_prompt(
             spec,
             enclave=enclave,
-            workspace_dir=prompt_root,
+            workspace_dir=exec_cwd,
             summary={} if trial_role else summary,
             ws_files=[] if trial_role else ws_files,
             cap_map_excerpt="" if trial_role else cap_map_excerpt,
             board_tail="" if trial_role else board_tail,
             readme_excerpt=readme_excerpt,
-            shots=prompt_shots, report_language=report_language,
+            shots=prompt_shots,
+            extra_shots=() if trial_role else extra_workspace_shots,
+            extra_trial_shots=extra_trial_shots if trial_role else (),
+            previous_feedback="" if trial_role else prev_feedback_excerpt,
+            timeout_sec=judge_timeout_sec,
+            report_language=report_language,
         )
         extra = {}
         if enclave:
@@ -1008,7 +1439,7 @@ def run_hybrid_judge(
                                     on_slot=lambda s: pipeline.agent(s, "judges", vision=bool(imgs)),
                                     read_only=True, images=imgs,
                                     arsenal_dir=None if trial_role else arsenal_dir,
-                                    timeout_sec=240, **extra)
+                                    timeout_sec=judge_timeout_sec, **extra)
         except OSError as exc:
             return unavailable(f"JUDGE_LAUNCH_FAILED:{type(exc).__name__}", -1,
                                round(time.monotonic() - started, 2), bool(imgs))
@@ -1101,11 +1532,17 @@ def run_hybrid_judge(
     }
 
     persist(out)
+    feedback_md = format_council_feedback_markdown(out, previous_verdict=prev_council)
+    fb_dest = ops_room_dir / "COUNCIL_FEEDBACK.md"
+    fb_tmp = fb_dest.with_suffix(".tmp")
+    fb_tmp.write_text(feedback_md, encoding="utf-8")
+    fb_tmp.replace(fb_dest)
     with rboard.open("a", encoding="utf-8") as fh:
         fh.write(
             f"\n## [HYBRID JUDGE — {out['ts']} — mode={mode}]\n"
             f"- Final: `PASS={final_pass}` | Score: `{final_score}/100` (L1=`{l1['score']}`, Council=`{avg_ai}`, Votes=`{sum(passes)}/{len(selected)}`)\n"
         )
-        if blockers:
-            fh.write("- Blockers: " + " ; ".join(blockers[:6]) + "\n")
+        all_unique = _dedupe_blockers(blockers, limit=16)
+        if all_unique:
+            fh.write("- Blockers (" + str(len(all_unique)) + "):\n" + "\n".join(f"  - #B{i}: {b}" for i, b in enumerate(all_unique, start=1)) + "\n")
     return out

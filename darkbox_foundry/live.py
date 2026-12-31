@@ -38,7 +38,7 @@ def _backup_status(spec, profile, home_dir):
             return {"has_healthy_backup": True}
         windows.add(status["exhausted_window"])
     result = {"has_healthy_backup": False}
-    if windows in ({"5h"}, {"7d"}):
+    if windows in ({"5h"}, {"7d"}, {"tokens"}):
         result["backup_exhausted_window"] = windows.pop()
     return result
 
@@ -64,6 +64,9 @@ def role_snapshot(spec, *, demo=False, demo_profiles=None, home_dir=None, demo_c
                 for path in spec.profile_dirs:
                     pool.setdefault(path, len(pool) + 1)
                 email = accounts.demo_email(ad, profile, pool[profile])
+                sample = accounts.demo_quota(email)
+                metrics.update(source=sample["source"], five_hour_remaining_pct=sample["five_hour_pct"],
+                               weekly_remaining_pct=sample["weekly_pct"])
         else:
             metrics.setdefault("exhausted", False)
             if metrics["exhausted"]:

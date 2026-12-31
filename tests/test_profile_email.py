@@ -85,6 +85,20 @@ class ProfileIdentity(unittest.TestCase):
                     if route == "accounts":
                         vendor = next(v for v in data["vendors"] if v["adapter"] == "codex")
                         self.assertEqual(vendor["slots"][0]["email"], data["builders"][0]["account_email"])
+                        if opts["backend"] == "demo":
+                            slots = {s["email"]: s for v in data["vendors"] for s in v["slots"]
+                                     if s["authenticated"]}
+                            self.assertEqual(len(slots), 6)
+                            self.assertFalse(data["advisor_adapter"])
+                            for agent in data["builders"] + data["judges"]:
+                                slot = slots[agent["account_email"]]
+                                self.assertEqual(agent["quota"]["source"], "demo")
+                                self.assertEqual(slot["quota"]["source"], "demo")
+                                for key in ("five_hour", "weekly"):
+                                    value = agent["quota"][key + "_remaining_pct"]
+                                    self.assertTrue(0 < value <= 100)
+                                    self.assertEqual(slot["quota"][key + "_pct"], value)
+
             finally:
                 server.shutdown()
                 thread.join()

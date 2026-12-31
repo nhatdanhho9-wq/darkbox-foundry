@@ -27,7 +27,7 @@ from .capabilities import (
     render_capability_prompt_summary,
     write_capability_map,
 )
-from .judge import _snapshot_workspace, run_hybrid_judge
+from .judge import DEFAULT_JUDGE_TIMEOUT_SEC, _snapshot_workspace, format_board_verdict_note, run_hybrid_judge
 from .remote_workspace import download_round, upload_round
 from .skill_sync import sync_all_profiles
 from .ssh_backend import SSHConfig, parse_ssh_config
@@ -45,6 +45,7 @@ def build_peer_prompt(
     arsenal_dir: pathlib.Path,
     timeout_sec: int = 900,
     capability_summary: str = "",
+    council_feedback: str = "",
 ) -> str:
     inbox_rel = f"inbox/r{round_num:03d}_{agent_id.lower()}.md"
     mission_block = (
@@ -53,6 +54,12 @@ def build_peer_prompt(
         else "OPEN WORKSPACE (ZERO-SCRIPTING MODE):\nNo fixed persona or role is scripted. Self-organize freely on `BOARD.md` with your peers.\n\n"
     )
     cap_block = f"{capability_summary.strip()}\n\n" if capability_summary.strip() else ""
+    feedback_block = (
+        f"--- FULL COUNCIL FEEDBACK (ALL JUDGES — RESOLVE EVERY OPEN BLOCKER) ---\n"
+        f"{council_feedback.strip()}\n\n"
+        if council_feedback.strip()
+        else ""
+    )
     return (
         f"=== DARKBOX FOUNDRY ({agent_count} PEER AGENTS) | Round {round_num:03d} | You are {agent_id} ===\n"
         f"You share this workspace, `BOARD.md`, and the persistent Shared Arsenal (`{arsenal_dir}`).\n\n"
@@ -73,6 +80,7 @@ def build_peer_prompt(
         f"1. Update `PROJECT_BRAIN.md` (Verified Features, Canonical Patterns & Do-Not-Copy Legacy, Known Limits, Exact Test Commands).\n"
         f"2. Convert any defect caught by tests, Zone 2 Judges, or the Operator into a deterministic automated test / hard gate first (never rely on prose alone).\n"
         f"3. Distill any genuinely reusable cross-project tool, workflow, or pitfall lesson into `$EVO_ARSENAL/skills/<name>/SKILL.md` + `$EVO_ARSENAL/CATALOG.md` (auto-synced to all vendor CLIs after every round) — or write `RETRO: no new reusable skill needed` in `{inbox_rel}` if none applies.\n\n"
+        f"{feedback_block}"
         f"--- RECENT BOARD.MD ---\n{board_tail}\n"
     )
 
@@ -99,6 +107,7 @@ def run_foundry_loop(
     consensus_quorum: int = 2,
     pass_threshold: int = 85,
     round_timeout_sec: int = 900,
+    judge_timeout_sec: int = DEFAULT_JUDGE_TIMEOUT_SEC,
     stagger_sec: float = 2.0,
     backend: str = "local",
     judge_backend: str = "host",
@@ -163,6 +172,12 @@ def run_foundry_loop(
         pipeline.phase("BUILD_TEAM", round=rnd, builders=[], judges=[])
         board_text = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore")
         board_tail = board_text[-9000:]
+        fb_file = ops_room_dir / "COUNCIL_FEEDBACK.md"
+        council_feedback = (
+            fb_file.read_text(encoding="utf-8", errors="ignore")[-4500:]
+            if fb_file.is_file() and not fb_file.is_symlink()
+            else ""
+        )
 
         remote = backend == "ssh" and executor is run_agent_local
         round_cfg = eff_ssh_cfg
@@ -185,6 +200,7 @@ def run_foundry_loop(
                 arsenal_dir=round_cfg.remote_arsenal if remote else arsenal_dir,
                 timeout_sec=round_timeout_sec,
                 capability_summary=cap_summary,
+                council_feedback=council_feedback,
             )
             exec_kwargs: Dict[str, Any] = {"read_only": False, "arsenal_dir": arsenal_dir, "timeout_sec": round_timeout_sec}
             if executor is run_agent_local:
@@ -255,6 +271,7 @@ def run_foundry_loop(
             verify_cmd=verify_cmd,
             pass_threshold=pass_threshold,
             mode=jmode, report_language=report_language,
+            judge_timeout_sec=judge_timeout_sec,
             arsenal_dir=arsenal_dir,
             profile_dirs=builder_profiles,
             executor=executor,
@@ -263,22 +280,7 @@ def run_foundry_loop(
             backend=backend, judge_backend=judge_backend, docker_image=docker_image, docker_network=docker_network,
             ssh_config=eff_ssh_cfg,
         )
-        verdict_msg = (
-            f"PASS={judge_res['final_pass']} | Score={judge_res['final_score']}/100 | mode={jmode}\n"
-            f"Layer1={json.dumps(judge_res['layer1']['checks'], ensure_ascii=False)}"
-        )
-        l1_warnings = judge_res["layer1"].get("warnings") or []
-        if l1_warnings:
-            verdict_msg += "\nWarnings: " + " ; ".join(str(w) for w in l1_warnings[:4])
-        council = judge_res["layer2"]
-        if council.get("skipped"):
-            verdict_msg += f"\nCouncil skipped ({council['reason']})"
-        else:
-            verdict_msg += (f"\nCouncil: {council['judges_ok']}/{council['judges_total']} valid votes, "
-                            f"{council['pass_votes']} approved, {council['quorum_needed']} required")
-        blockers = council.get("blockers") or []
-        if blockers:
-            verdict_msg += "\nBlockers: " + " ; ".join(blockers[:5])
+        verdict_msg = format_board_verdict_note(judge_res, jmode)
         inject_board_note(workspace_dir, f"HOST GATE VERDICT — Round {rnd:03d}", verdict_msg)
 
         rounds_log.append({

@@ -1,4 +1,4 @@
-"""End-to-end v0.4.3 cross-audit regression tests (device-code parsing, example TOML round-trip, mixed Council boundaries)."""
+"""End-to-end v0.4.4 cross-audit regression tests (device-code parsing, example TOML round-trip, mixed Council boundaries)."""
 from __future__ import annotations
 
 import json
@@ -146,7 +146,7 @@ class TestV041AuditRegressions(unittest.TestCase):
 
         for fname in ("install.sh", "install.ps1", "Dockerfile.sandbox"):
             txt = (REPO_ROOT / fname).read_text(encoding="utf-8")
-            self.assertIn("v0.4.3", txt, f"{fname} should carry v0.4.3 release header")
+            self.assertIn("v0.4.4", txt, f"{fname} should carry v0.4.4 release header")
 
     def test_hud_exposes_accounts_wizard_endpoints_and_labels(self) -> None:
         from darkbox_foundry.hud import HUD_HTML

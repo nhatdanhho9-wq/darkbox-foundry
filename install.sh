@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DarkBox Foundry v0.4.3 — Zero-Prereq Blank-Machine Installer (Linux + macOS + Headless VPS)
+# DarkBox Foundry v0.4.4 — Zero-Prereq Blank-Machine Installer (Linux + macOS + Headless VPS)
 # Checks/installs git, python3 >= 3.11, optional docker, optional node + vendor CLIs,
 # clones or updates darkbox-foundry, and launches `foundry up`.
 #
@@ -27,7 +27,7 @@ HUD_PORT="8787"
 
 usage() {
   cat <<'EOF'
-DarkBox Foundry v0.4.3 — Zero-Prereq Installer (Linux / macOS / Headless VPS)
+DarkBox Foundry v0.4.4 — Zero-Prereq Installer (Linux / macOS / Headless VPS)
 
 Options:
   --dry-run                Print every planned step without modifying the machine
@@ -114,17 +114,20 @@ print_headless_guidance() {
   cat <<EOF
 
 === Headless Linux Server Guidance ===
-No local GUI display detected (\$DISPLAY is empty). To access the Web HUD safely from your laptop
-without exposing port ${HUD_PORT} on public interfaces, forward loopback over SSH:
+No local GUI display detected (\$DISPLAY is empty). Keep the Web HUD bound to 127.0.0.1:${HUD_PORT}.
 
+1. On your laptop (separate terminal), forward loopback over SSH:
   ssh -L ${HUD_PORT}:127.0.0.1:${HUD_PORT} <user>@<your-server-host>
   Then open: http://127.0.0.1:${HUD_PORT}/
 
-For headless CLI OAuth sign-in without a local browser:
+2. On this server (or via Web HUD -> Accounts & Roles -> Device Login per row),
+   sign in at least 2 isolated CLI slots (for example codex-main and codex-slot-2):
   - OpenAI Codex CLI:    codex login --device-auth
   - Claude Code CLI:     claude login
-  - Antigravity CLI:     agy auth login
-  - Grok CLI:            grok auth login
+  - Antigravity CLI:     agy login
+  - Grok CLI:            grok login
+  - OpenCode CLI:        opencode auth login
+  Example isolated slot: HOME="\$HOME/.darkbox-profiles/codex-main" codex login --device-auth
 EOF
 }
 

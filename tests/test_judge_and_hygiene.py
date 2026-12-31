@@ -14,7 +14,7 @@ import sys
 import tempfile
 import unittest
 
-from darkbox_foundry.adapters import AgentSpec, ExecResult
+from darkbox_foundry.adapters import AgentSpec, ExecResult, build_command_and_env
 from darkbox_foundry.doctor import generate_auto_config, run_doctor, validate_cli_slots
 from darkbox_foundry.judge import run_hybrid_judge, run_layer1_checks, scan_secret_hygiene
 
@@ -403,11 +403,64 @@ class TestJudgeAndHygiene(unittest.TestCase):
             self.assertIn('adapter = "opencode"', toml_txt)
             self.assertNotIn("[[judges]]", toml_txt)
 
+    def test_host_technical_judges_can_read_source_with_native_read_only_flags(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws = root / "build" / "workspace"
+            sources = ws / "darkbox_foundry"
+            sources.mkdir(parents=True)
+            shot = ws / "review.png"
+            shot.write_bytes(b"\x89PNG\r\n\x1a\n")
+            for name in ("web.py", "hud.py"):
+                (sources / name).write_text(f"# {name}\n", encoding="utf-8")
+            judges = [AgentSpec("Judge-" + vendor, vendor, str(root / vendor))
+                      for vendor in ("codex", "grok")]
+
+            def inspect_source(spec, prompt, cwd, **options):
+                self.assertTrue(options["read_only"])
+                self.assertEqual(options["timeout_sec"], 420)
+                self.assertEqual(options["images"], [str(shot)] if spec.adapter == "codex" else [])
+                cmd, _ = build_command_and_env(spec, prompt, cwd, read_only=options["read_only"])
+                directory, mode, flag = (("-C", "-s", "read-only") if spec.adapter == "codex"
+                                         else ("--cwd", "--permission-mode", "plan"))
+                self.assertEqual(cmd[cmd.index(mode) + 1], flag)
+                self.assertEqual(cmd[cmd.index(directory) + 1], str(ws))
+                for name in ("web.py", "hud.py"):
+                    source = cwd / "darkbox_foundry" / name
+                    self.assertEqual(source.read_text(encoding="utf-8"), f"# {name}\n")
+                return ExecResult(True, 0, '{"score":95,"pass":true}', "", 0, False, [])
+
+            result = run_hybrid_judge(ws, root / "ops", judges, executor=inspect_source,
+                                      verify_cmd=[sys.executable, "-c", "print('ok')"])
+            self.assertEqual(result["layer2"]["judges_ok"], 2)
+            self.assertTrue(result["layer2"]["workspace_untouched"])
+            self.assertTrue(result["final_pass"])
+
+    def test_judge_timeout_clamps_each_review_and_defaults_on_invalid_config(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws = root / "workspace"
+            ws.mkdir()
+            judge = AgentSpec("Judge-Grok", "grok", str(root / "grok"))
+            seen = []
+
+            def review(spec, prompt, cwd, **options):
+                seen.append(options["timeout_sec"])
+                return ExecResult(True, 0, '{"score":95,"pass":true}', "", 0, False, [])
+
+            for value, expected in ((0, 60), (631, 631), (9999, 1200), ("bad", 420), (True, 420)):
+                with self.subTest(value=value):
+                    seen.clear()
+                    run_hybrid_judge(ws, root / "ops", [judge], executor=review,
+                                     judge_timeout_sec=value, verify_cmd=[sys.executable, "-c", "print('ok')"])
+                    self.assertEqual(seen, [expected])
+
     def test_zone2_host_guard_blocks_workspace_mutation_during_readonly_audit(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
-            ws, ops = root / "ws", root / "ops"
-            ws.mkdir()
+            # A parent named "build" must not exclude the entire workspace from the guard.
+            ws, ops = root / "build" / "ws", root / "ops"
+            ws.mkdir(parents=True)
             (ws / "BOARD.md").write_text("# Board\n", encoding="utf-8")
             (ws / "app.py").write_text("print('clean')\n", encoding="utf-8")
 
@@ -552,6 +605,106 @@ class TestJudgeAndHygiene(unittest.TestCase):
             self.assertIn("Run `python3 app.py` to launch.", prompts_by_judge["Judge-Trialist"])
             self.assertIn("hud.png", prompts_by_judge["Judge-Trialist"])
             self.assertNotIn("BLIND END-USER TRIALIST", prompts_by_judge["Judge-Tech"])
+
+    def test_technical_judge_prompt_exposes_additional_screenshots_and_readonly_inspection_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws, ops = root / "ws", root / "ops"
+            png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+            (ws / "evidence").mkdir(parents=True)
+            for name in (
+                "desktop-1.png",
+                "mobile-390.png",
+                "accounts-modal-vi.png",
+                "quota-1.png",
+                "quota-2.png",
+                "widescreen-en.png",
+            ):
+                (ws / "evidence" / name).write_bytes(png)
+            gaps = ws / "docs" / "assets" / "council-gaps"
+            gaps.mkdir(parents=True)
+            (ws / "docs" / "assets" / "hero.png").write_bytes(png)
+            (gaps / "demo-running-vi.png").write_bytes(png)
+            (gaps / "new-project-foot-vi-390.png").write_bytes(png)
+            outside = root / "outside.png"
+            outside.write_bytes(png)
+            symlink_created = False
+            try:
+                (gaps / "escape.png").symlink_to(outside)
+                symlink_created = True
+            except OSError:
+                pass
+
+            # Populate >90 files across root, darkbox_foundry/, scripts/, tests/, and inbox/
+            # so naive alphabetical [:40] truncation would hide installers, scripts, and later source files.
+            (ws / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+            (ws / "install.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            (ws / "README.md").write_text(
+                "# App\n"
+                "![Hero](docs/assets/hero.png)\n"
+                "[Running](docs/assets/council-gaps/demo-running-vi.png)\n"
+                "[Mobile](docs/assets/council-gaps/new-project-foot-vi-390.png)\n"
+                "![Escape](../outside.png)\n",
+                encoding="utf-8",
+            )
+            (ws / "darkbox_foundry").mkdir()
+            for name in ("hud.py", "judge.py", "web.py"):
+                (ws / "darkbox_foundry" / name).write_text(f"# {name}\n", encoding="utf-8")
+            (ws / "scripts").mkdir()
+            (ws / "scripts" / "capture_council_gaps.py").write_text("# capture\n", encoding="utf-8")
+            (ws / "contrib").mkdir()
+            for i in range(70):
+                (ws / "contrib" / f"extra_{i:02d}.txt").write_text("x\n", encoding="utf-8")
+            (ws / "inbox").mkdir()
+            for i in range(70):
+                (ws / "inbox" / f"r{i:03d}_peer.md").write_text("note\n", encoding="utf-8")
+
+            captured: dict[str, object] = {}
+
+            def fake_exec(spec: AgentSpec, prompt: str, cwd: pathlib.Path, **kwargs):
+                captured["prompt"] = prompt
+                captured["images"] = list(kwargs.get("images") or [])
+                return ExecResult(
+                    ok=True,
+                    rc=0,
+                    stdout='{"pass": true, "score": 95, "blockers": [], "strengths": ["verified"], "summary": "ok"}',
+                    stderr="",
+                    elapsed_sec=0.01,
+                    rate_limited=False,
+                    cmd=[],
+                )
+
+            judges = [AgentSpec("Judge-Codex", "codex", str(root / "jc"), focus="code_and_vision")]
+            res = run_hybrid_judge(
+                ws,
+                ops,
+                judges,
+                verify_cmd=[sys.executable, "-c", "print('ok')"],
+                mode="council",
+                executor=fake_exec,
+            )
+            self.assertTrue(res["final_pass"])
+            prompt = str(captured["prompt"])
+            self.assertEqual(len(captured["images"]), 6)
+            self.assertIn("ADDITIONAL WORKSPACE SCREENSHOTS (3):", prompt)
+            self.assertIn("docs/assets/hero.png", prompt)
+            self.assertIn("docs/assets/council-gaps/demo-running-vi.png", prompt)
+            self.assertIn("docs/assets/council-gaps/new-project-foot-vi-390.png", prompt)
+            if symlink_created:
+                self.assertNotIn("escape.png", prompt)
+            self.assertNotIn("outside.png", prompt)
+            self.assertIn("strictly read-only inspection commands", prompt)
+            self.assertIn("codex -s read-only", prompt)
+            self.assertIn("workspace_untouched", prompt)
+            self.assertNotIn("do NOT run shell commands", prompt)
+            for important in (
+                "install.sh",
+                "darkbox_foundry/hud.py",
+                "darkbox_foundry/judge.py",
+                "darkbox_foundry/web.py",
+                "scripts/capture_council_gaps.py",
+            ):
+                self.assertIn(important, prompt)
 
     def test_mcp_and_bridge_pack_loads_cleanly_and_exposes_host_gateway_tools(self) -> None:
         from darkbox_foundry.cli import load_config

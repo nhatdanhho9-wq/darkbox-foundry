@@ -115,6 +115,47 @@ class TestI18nAdvisorAndHotplug(unittest.TestCase):
         self.assertEqual(parsed["foundry"]["ui_language"], "vi")
         self.assertEqual(parsed["foundry"]["report_language"], "vi")
 
+    def test_pulse_app_tracks_hud_language_and_has_its_own_icon(self) -> None:
+        base = self._serve()
+        for language in ("en", "vi", "en"):
+            self.assertEqual(self._call(base, "/api/settings/language", {"ui_language": language})[0], 200)
+            with urlopen(base + "/demo/pulse", timeout=5) as response:
+                html = response.read().decode()
+            self.assertIn(f'<html lang="{language}">', html)
+            self.assertIn('rel="icon" href="data:image/svg+xml', html)
+
+    def test_vietnamese_demo_advice_translates_sample_only(self) -> None:
+        sample = "All three judges approved the sample."
+        state = dict(backend="demo", latest_verdict=dict(final_pass=True, final_score=95.8),
+                     live_status=dict(phase="IDLE"), files=["pulse.py"], board_md=sample)
+
+        def reply(language):
+            return advisor.advise("Next?", state, self.root, None, "", "", report_language=language)
+
+        self.assertIn(sample, reply("en"))
+        self.assertIn("Cả ba giám khảo đều đồng ý phê duyệt mẫu này.", reply("vi"))
+        self.assertIn("Đang nghỉ", reply("vi"))
+        self.assertNotRegex(reply("vi"), r"IDLE|PASS|All three judges")
+        state.update(board_md="Keep this operator note.", latest_verdict={})
+        self.assertIn("Keep this operator note.", reply("vi"))
+        self.assertNotIn("pending", reply("vi"))
+        state.update(board_md="", latest_verdict=dict(final_pass=False, final_score=40))
+        self.assertNotRegex(reply("vi"), r"FAIL|No board notes")
+
+    def test_demo_advice_localizes_only_generated_vote_lines(self) -> None:
+        votes = "Council: 1/3 valid votes, 0 approved, 2 required"
+        gate = "## [HOST GATE VERDICT — Round 002]\nPASS=False | Score=87.4/100 | mode=council\n"
+
+        def reply(board, language="vi"):
+            state = dict(backend="demo", latest_verdict=dict(final_pass=False, final_score=87.4),
+                         live_status=dict(phase="IDLE"), files=["pulse.py"], board_md=board)
+            return advisor.advise("Next?", state, self.root, None, "", "", report_language=language)
+
+        self.assertIn("1/3 phiếu hợp lệ, 0 đồng ý, cần ít nhất 2", reply(gate + votes))
+        self.assertIn(votes, reply(gate + votes, "en"))
+        self.assertIn(votes, reply(gate + votes + "\n\n## [HUMAN OPERATOR — 14:20]\n" + votes))
+        self.assertIn("Bỏ qua hội đồng", reply(gate + "Council skipped (layer1_failed)"))
+
     def test_report_language_wired_into_sandbox_judge_and_advisor_prompts(self) -> None:
         ws = self.root / "ws"
         ars = self.root / "ars"

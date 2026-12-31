@@ -24,7 +24,7 @@ Zero external Python runtime dependencies (Python >= 3.11 stdlib + Git).
 - `foundry init [--new-run] [--title NAME] [--from PATH_OR_HTTPS_GIT]`  Archive-First init or import
 - `foundry sync-skills`              Sync 1 rules file + SKILL.md library into all vendor CLI profiles
 - `foundry capabilities`             Probe [[tools]], PATH toolchains & $EVO_ARSENAL -> CAPABILITY_MAP.md
-- `foundry quota [--probe-grok | --write DIR --h5 PCT --week PCT]`  Inspect or update local 5h/7d quota snapshots
+- `foundry quota [--probe-grok | --probe-relay | --write DIR]`  Inspect or update local 5h/7d & relay token snapshots
 - `foundry run --serve 8787 [--verify-cmd "pytest -q"] [--mission-file MISSION.md]`
 - `foundry serve --host 127.0.0.1 --port 8787`   Start Live Web HUD + HTTP MCP (`/mcp`)
 - `foundry judge [--mode fast|council]`          Run Layer 1 + Zone 2 Judge Council only (skip Builders)
@@ -65,7 +65,7 @@ report_language = "en"       # "en" | "vi"
 rules_file = "./rules/AGENTS.example.md"
 skills_dir = "./skills"
 verify_cmd = ["python3", "-m", "unittest", "discover", "-v"]
-max_rounds = 6               # pass_threshold = 85, consensus_quorum = 2, round_timeout_sec = 900
+max_rounds = 6               # pass_threshold = 85, consensus_quorum = 2, round_timeout_sec = 900, judge_timeout_sec = 420
 
 [environment]
 gpu = false                  # extra_mounts, extra_ports, extra_hosts, extra_devices, extra_skill_dirs, extra_env
@@ -127,7 +127,7 @@ Keep private org rules/skills outside public Git via `rules_file` and `[environm
 Zone 2 Hybrid 2-Layer Judge (strictly read-only):
 - Layer 1 (deterministic host gate): secret/private-IP/profile-leak scan + `verify_cmd` execution. Fails immediately on any leak or test exit != 0.
 - Layer 2 (independent multi-vendor AI Council): reads source, Layer 1 output, `CAPABILITY_MAP.md`, and real workspace PNGs (`-i` vision).
-  `focus = "blind_user_trial"` exercises the product as a skeptical first-time user.
+  Per-judge timeout is `[foundry].judge_timeout_sec` (default `420`s, clamped `[60, 1200]`). Technical host judges inspect workspace read-only under `workspace_untouched`; `focus = "blind_user_trial"` runs in an isolated pack (`README.md` + screenshots only).
 - Trigger Judge-only (skipping Builders): CLI `foundry judge --mode council`, HUD `Re-run Judge`, or MCP `darkbox_run_control(action="judge", mode="council")`.
 """,
     "ssh": """# foundry spec ssh

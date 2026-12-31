@@ -70,12 +70,14 @@ def check(browser, base, out, device, width, height):
         expect(loc("#pipeline > div")).to_have_count(4)
         expect(loc("#agents > div")).to_have_count(7)
         expect(loc("#agents .gauge svg")).to_have_count(14)
+        expect(loc("#quickTeam")).to_have_text("6/6")
         expect(loc("#savedLabel")).to_contain_text("Saved Projects")
         paints = loc("#mcpBtn,#accountsBtn,#newBtn,#preview,#pauseBtn").evaluate_all(
             "buttons=>buttons.map(b=>getComputedStyle(b).backgroundImage)")
         if len(set(paints)) != 5:
             raise RuntimeError(paints)
         button("Simulate Live").click()
+        expect(loc("#pauseBtn")).to_be_disabled()
         for role in ("builder", "judge", "advisor"):
             card = loc(f".{role}-card.working").first
             expect(card.locator(".gauge")).to_have_count(2)
@@ -131,7 +133,7 @@ def check(browser, base, out, device, width, height):
             raise RuntimeError("Vietnamese HUD overflow")
         page.screenshot(path=out / f"vi-{device}.png", animations="disabled")
         expect(loc("#boardPane .round-title").first).to_contain_text("Kết quả kiểm tra")
-        expect(loc("#boardPane .msg").first).to_contain_text("All three judges approved")
+        expect(loc("#boardPane .msg").first).to_contain_text("Cả ba giám khảo đều đồng ý phê duyệt mẫu này.")
         loc("#accountsBtn").click()
         expect(loc('[data-vendor="codex"] .slot-pill').first).to_contain_text("codex-1@example.com")
         expect(loc("#accountsModalTitle")).to_have_text("Tài khoản & Vai trò")
@@ -148,7 +150,7 @@ def check(browser, base, out, device, width, height):
         if any(bad in vi_acc_summary for bad in ("Selected:", "builder", "judge", "Advisor:")):
             raise RuntimeError(f"Mixed-language leak in VI accountsSummary: {vi_acc_summary!r}")
         vi_card_sub = card.locator(".acc-top .sub").inner_text()
-        if "· Advisor" in vi_card_sub or "backup" in vi_card_sub or "primary" in vi_card_sub:
+        if "· Advisor" in vi_card_sub or "backup" in vi_card_sub or "primary" in vi_card_sub or "1 chính" in vi_card_sub:
             raise RuntimeError(f"Mixed-language leak in VI vendor header: {vi_card_sub!r}")
         if width >= 1000:
             row_heights = loc("#accountsModal .slot-row").evaluate_all("els => els.map(e => Math.round(e.getBoundingClientRect().height))")
@@ -186,6 +188,7 @@ def check(browser, base, out, device, width, height):
         report["vi_dialogs"] = ["accounts", "tools", "project", "mcp"]
         click("EN", "settings/language")
         expect(loc("#boardPane .round-title").first).to_contain_text("Gate verdict")
+        expect(loc("#boardPane .msg").first).to_contain_text("All three judges approved the sample.")
         expect(loc("#pilot h2")).to_have_text("Command Advisor")
         if not page.evaluate("window.sameDocument"):
             raise RuntimeError("Language change reloaded the HUD")
@@ -298,12 +301,7 @@ def check(browser, base, out, device, width, height):
         button("pulse.py").click()
         expect(loc("#modalContent")).to_contain_text("def availability(")
         button("Close").click()
-        click("Pause", "toggle-pause")
-        expect(loc("#statusPill")).to_have_text("Paused")
-        report["steps"][-1]["dom"] = loc("#statusPill").inner_text()
-        click("Resume", "toggle-pause")
-        expect(loc("#statusPill")).to_have_text("HUD idle")
-        report["steps"][-1]["dom"] = loc("#statusPill").inner_text()
+        expect(loc("#pauseBtn")).to_be_disabled()
         button("+ New Project").click()
         expect(loc("#projectModal")).to_be_visible()
         report["steps"].append({"button": "+ New Project", "dom": loc("#projectModal h2").inner_text()})
@@ -367,7 +365,15 @@ def check(browser, base, out, device, width, height):
         if modal.evaluate("e => e.scrollWidth > e.clientWidth"):
             raise RuntimeError("Accounts panel overflows horizontally")
         expect(loc("#accountsSummary")).to_be_visible()
-        expect(loc("#accountsSummary")).to_contain_text("Advisor:")
+        expect(loc("#accountsSummary")).not_to_contain_text("Advisor: None")
+        expect(loc("#copilotNoneRadio")).to_be_checked()
+        expect(loc("#copilotNoneRadio")).to_be_disabled()
+        expect(loc("#accountsGuide")).to_contain_text("Command Advisor")
+        expect(loc('[data-vendor="codex"] [data-import-one]')).to_contain_text("codex-main")
+        expect(loc('[data-vendor="codex"] [data-copy-cmd]')).to_have_count(0)
+        for copy_button in loc("[data-copy-slot-cmd]").all():
+            command = copy_button.get_attribute("title")
+            expect(copy_button.locator("xpath=ancestor::div[contains(@class,'slot-row')]/following-sibling::span[1]/code")).to_have_text(command)
         expect(loc("#profileStatus")).to_contain_text("selected profiles with login")
         expect(modal.locator("label").filter(has_text="No Advisor")).to_be_visible()
         expect(loc("#accountPill")).to_have_text("Demo only")
@@ -441,13 +447,17 @@ def check(browser, base, out, device, width, height):
         if saved["saved_to_disk"]:
             raise RuntimeError("Demo saved real configuration")
         expect(loc("#agents")).to_contain_text("Slot 1/2")
+        expect(loc("#quickTeam")).to_have_text("7/7")
         loc("#accountsBtn").click()
         check_pools()
         loc("#copilotNoneRadio").check()
-        expect(loc("#accountsSummary")).to_contain_text("Advisor: None")
+        expect(loc("#accountsSummary")).not_to_contain_text("Advisor:")
+        expect(loc("#copilotNoneRadio")).to_be_checked()
+        expect(loc("#copilotNoneRadio")).to_be_disabled()
         codex.locator('[data-rm-slot][aria-label$="codex-slot-4"]').click()
         click("Preview only", "accounts/save")
         expect(loc("#agents")).not_to_contain_text("Slot 1/2")
+        expect(loc("#quickTeam")).to_have_text("6/6")
         if errors:
             raise RuntimeError(errors)
         report["complete"] = True
@@ -480,6 +490,13 @@ def check_live(browser, host, out):
             motion = {}
             try:
                 expect(page.locator(".running #pipeline .active")).to_be_visible(timeout=10000)
+                pause = page.locator("#pauseBtn")
+                expect(pause).to_be_enabled()
+                pause.click()
+                expect(page.locator("#statusPill")).to_have_text("Paused")
+                expect(pause).to_have_text("Resume")
+                pause.click()
+                expect(page.locator("#statusPill")).to_have_text("Running")
                 for width, height in ((390, 844), (1440, 900)):
                     page.set_viewport_size({"width": width, "height": height})
                     for mode in ("reduce", "no-preference"):
@@ -500,6 +517,7 @@ def check_live(browser, host, out):
             expect(page.locator("#councilPill")).to_have_text("PASS")
             expect(page.locator("#slotState")).to_contain_text("Alpha · Slot 2/2 · 1 failover")
             expect(page.locator("#statusPill")).to_have_text("HUD idle")
+            expect(pause).to_be_disabled()
             with page.expect_popup() as preview:
                 page.locator("#preview").click()
             expect(preview.value.locator("body")).to_have_text("Alpha + Beta")
@@ -518,6 +536,18 @@ def check_live(browser, host, out):
             (out / "two-peers.json").write_text(json.dumps(report, indent=2))
             expect(page.locator("#notice")).to_be_hidden(timeout=8000)
             page.screenshot(path=out / "two-peers.png")
+            page.locator("#vi").click()
+            expect(page.locator("#judgeBtn")).to_have_attribute(
+                "title", "Chỉ chạy kiểm tra tầng 1 và hội đồng vùng 2, bỏ qua nhóm xây dựng")
+            expect(page.locator("#councilBox .summary small")).to_have_text("Chấm nhanh · Mã thoát kiểm tra 0")
+            gate = page.locator("#boardPane .msg p").first
+            expect(gate).to_contain_text("Đạt · Điểm 97.2/100 · Chấm nhanh")
+            expect(gate).to_contain_text("Nhóm xây dựng hoàn thành: 2/2")
+            expect(gate).to_contain_text("1/1 phiếu hợp lệ, 1 đồng ý, cần ít nhất 1")
+            expect(page.locator("#boardPane")).to_contain_text("Alpha completed its file.")
+            page.locator("#en").click()
+            expect(gate).to_contain_text("Council: 1/1 valid votes, 1 approved, 1 required")
+            expect(page.locator("#councilBox .summary small")).to_have_text("fast · Verification exit 0")
             print(report)
         finally:
             page.close()

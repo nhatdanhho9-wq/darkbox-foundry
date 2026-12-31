@@ -45,6 +45,14 @@ class TestInstallersAndFoundryUp(unittest.TestCase):
             self.assertEqual(chk.returncode, 0, chk.stderr)
             self.assertIn("ssh -L 8787:127.0.0.1:8787", chk.stdout)
             self.assertIn("codex login --device-auth", chk.stdout)
+            self.assertIn("agy login", chk.stdout)
+            self.assertIn("grok login", chk.stdout)
+            self.assertIn("opencode auth login", chk.stdout)
+            self.assertNotIn("agy auth login", chk.stdout)
+            self.assertNotIn("grok auth login", chk.stdout)
+            self.assertIn("On your laptop", chk.stdout)
+            self.assertIn("On this server", chk.stdout)
+            self.assertIn("codex-slot-2", chk.stdout)
 
             dry = subprocess.run(
                 ["bash", str(install_sh), "--dry-run", "--no-docker-build"],
@@ -126,6 +134,17 @@ class TestInstallersAndFoundryUp(unittest.TestCase):
             self.assertIn("Accounts & Roles", out)
             self.assertIn("serve --port", out)
             self.assertNotIn("Starting the disposable demo", out)
+
+            # When `foundry` entrypoint is not installed, `cli_command` falls back cleanly to python -m
+            fake_no_foundry = dict(fake_report, cli_command="python3 -m darkbox_foundry.cli")
+            buf2 = io.StringIO()
+            with mock.patch.object(cli, "run_doctor", return_value=fake_no_foundry):
+                with contextlib.redirect_stdout(buf2):
+                    rc2 = cli.main(["--config", str(cfg_path), "up", "--no-docker-build", "--no-serve"])
+            self.assertEqual(rc2, 0)
+            out2 = buf2.getvalue()
+            self.assertIn("python3 -m darkbox_foundry.cli --config", out2)
+            self.assertIn("`python3 -m darkbox_foundry.cli doctor`", out2)
 
     def test_up_live_opens_file_backed_hud_before_login_and_preserves_config(self) -> None:
         with tempfile.TemporaryDirectory(prefix="foundry first start ") as td:

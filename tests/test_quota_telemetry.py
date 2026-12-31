@@ -132,6 +132,141 @@ class QuotaTelemetry(unittest.TestCase):
         self.assertIsNone(data["resets_at"])
         self.assertIsNone(data["weekly_remaining_pct"])
 
+    def test_relay_dials_only_validated_address_and_keeps_cache_on_redirect(self):
+        from io import BytesIO
+        from unittest.mock import MagicMock
+
+        profile = self.root / "codex-fixture"
+        profile.mkdir()
+        (profile / "config.toml").write_text(
+            'model_provider = "custom"\n[model_providers.custom]\n'
+            'base_url = "http://relay.example.com/v1"\napi_key = "fixture"\n',
+            encoding="utf-8")
+        cache = profile / "quota_live.json"
+        addr = "93.184.216.34"
+        sock = MagicMock()
+        sock.makefile.side_effect = [
+            BytesIO(b'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n'
+                    b'{"tokens_used":20,"remaining_tokens":80,"key_prefix":"forbidden"}'),
+            BytesIO(b'HTTP/1.1 302 Found\r\nLocation: http://localhost/\r\nContent-Length: 0\r\n\r\n'),
+        ]
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", (addr, 80))]) as dns, \
+                patch("socket.create_connection", return_value=sock) as dial:
+            self.assertEqual(quota.probe_codex_relay_quota(profile)["remaining_tokens"], 80)
+            self.assertEqual(dial.call_args.args[0], (addr, 80))
+            self.assertIn(b"GET /v1/usage HTTP/1.1", sock.sendall.call_args.args[0])
+            self.assertIn(b"Host: relay.example.com", sock.sendall.call_args.args[0])
+            saved = cache.read_bytes()
+            self.assertNotIn(b"forbidden", saved)
+            self.assertNotIn(b"fixture", saved)
+            self.assertIsNone(quota.probe_codex_relay_quota(profile))
+            self.assertEqual(cache.read_bytes(), saved)
+            self.assertEqual(dial.call_count, 2)
+            self.assertEqual(dns.call_count, 2)
+
+    def test_relay_atomic_cache_rejects_invalid_counters_and_never_calls_dns(self):
+        profile = self.root / "codex-fixture"
+        profile.mkdir()
+        spec = AgentSpec("fixture", "codex", str(profile))
+        path = profile / "quota_live.json"
+        with patch("socket.getaddrinfo", side_effect=AssertionError("network access")):
+            for raw in (b"{", b"[]", b'{"remaining_tokens":true}', b'{"tokens_used":"NaN"}',
+                        b'{"remaining_tokens":1e999}', b'{"tokens_used":7}' + b" " * 65536):
+                path.write_bytes(raw)
+                self.assertIsNone(live.role_snapshot(spec)["quota"].get("remaining_tokens"))
+                self.assertIsNone(live.role_snapshot(spec)["quota"].get("tokens_used"))
+            quota._atomic_write_json(path, {
+                "remaining_tokens": 80_000_000, "tokens_used": 20_000_000,
+                "balance_tokens": 100_000_000, "expires_at": "2051-06-15T00:00:00Z",
+                "key_prefix": "forbidden-marker", "api_key": "forbidden-marker",
+                "experimental_bearer_token": "forbidden-marker", "source": "forbidden-marker",
+            })
+            for data in (live.role_snapshot(spec)["quota"], quota.profile_quota_status("codex", profile)):
+                self.assertEqual(data["remaining_tokens"], 80_000_000)
+                self.assertEqual(data["tokens_used"], 20_000_000)
+                self.assertEqual(data["balance_tokens"], 100_000_000)
+                self.assertIsInstance(data["expires_at"], int)
+                self.assertNotIn("forbidden-marker", json.dumps(data, allow_nan=False))
+
+    def test_relay_partial_cache_matches_probe_and_respects_session_windows(self):
+        cache = self.root / "quota_live.json"
+        for cap in ("token_limit", "balance_tokens"):
+            with self.subTest(cap=cap):
+                payload = {"tokens_used": 90, cap: 100, "min_reserve_tokens": 10}
+                quota._atomic_write_json(cache, payload)
+                current = quota.profile_quota_status("codex", self.root)
+                parsed = quota._parse_relay_usage_payload(payload)
+                self.assertEqual(current["remaining_tokens"], parsed["remaining_tokens"])
+                self.assertEqual(current["token_remaining_pct"], 10)
+                self.assertEqual(current["exhausted_window"], "tokens")
+        self.write(event(25, 50))
+        normal = quota.profile_quota_status("codex", self.root)
+        self.assertEqual((normal["five_hour_pct"], normal["weekly_pct"]), (75, 50))
+        self.assertFalse(normal["exhausted"])
+        self.assertIsNone(normal["remaining_tokens"])
+
+    def test_live_balance_and_exhaustion_share_one_cache_revision(self):
+        spec = AgentSpec("relay", "codex", str(self.root))
+        path = self.root / "quota_live.json"
+        quota._atomic_write_json(path, {"remaining_tokens": 0})
+        read = quota._read_token_balance
+
+        def top_up_after_read(profile):
+            snapshot = read(profile)
+            quota._atomic_write_json(path, {"remaining_tokens": 100})
+            return snapshot
+
+        with patch.object(quota, "_read_token_balance", side_effect=top_up_after_read) as reader:
+            before = live.role_snapshot(spec)["quota"]
+            self.assertEqual(before["remaining_tokens"], 0)
+            self.assertTrue(before["exhausted"])
+            self.assertEqual(before["exhausted_window"], "tokens")
+            reader.assert_called_once_with(self.root)
+        after = live.role_snapshot(spec)["quota"]
+        self.assertEqual(after["remaining_tokens"], 100)
+        self.assertFalse(after["exhausted"])
+
+    def test_relay_top_up_releases_bench_without_bypassing_cli_rate_limit(self):
+        profiles = [self.root / "codex-ctk-5", self.root / "codex-ctk-5b"]
+        spec = AgentSpec("relay", "codex", profile_dirs=list(map(str, profiles)))
+
+        def update(profile, remaining):
+            quota._atomic_write_json(profile / "quota_live.json", {
+                "remaining_tokens": remaining, "min_reserve_tokens": 50,
+                "token_limit": 1000, "tokens_used": 1000 - remaining,
+            })
+
+        def blocked(*args):
+            self.fail("Attempted to launch a depleted or rate-limited relay")
+
+        for profile in profiles:
+            profile.mkdir()
+            (profile / "config.toml").write_text(
+                'model_provider = "relay"\n[model_providers.relay]\n'
+                'base_url = "https://relay.example.com/v1"\nexperimental_bearer_token = "fixture"\n',
+                encoding="utf-8",
+            )
+            update(profile, 50)
+
+        self.assertEqual(run_with_failover(blocked, spec, "", self.root).rc, 75)
+        benched = live.role_snapshot(spec)
+        self.assertEqual(benched["quota"]["exhausted_window"], "tokens")
+        self.assertFalse(benched["has_healthy_backup"])
+        self.assertIsNone(benched["quota"]["resets_at"])
+
+        update(profiles[1], 51)
+        self.assertTrue(live.role_snapshot(spec)["has_healthy_backup"])
+        attempts = []
+
+        def execute(slot, *args):
+            attempts.append(slot.profile_dir)
+            return ExecResult(False, 1, "", "429 retry in 2m", 0.1, True, [])
+
+        self.assertEqual(run_with_failover(execute, spec, "", self.root).rc, 75)
+        self.assertEqual(attempts, [str(profiles[1])])
+        update(profiles[1], 500)
+        self.assertEqual(run_with_failover(blocked, spec, "", self.root).rc, 75)
+
     def test_hud_backup_requires_login_and_available_quota(self):
         primary, backup = self.root / "primary", self.root / "backup"
         for profile in (primary, backup):

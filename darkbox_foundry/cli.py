@@ -41,10 +41,11 @@ from .doctor import (
     seed_profiles_from_home,
     validate_cli_slots,
 )
-from .judge import run_hybrid_judge
+from .judge import normalize_judge_timeout, run_hybrid_judge
 from .quota import (
     collect_quota_report,
     probe_configured_grok_quotas,
+    probe_configured_relay_quotas,
     profile_quota_status,
     write_quota_snapshot,
 )
@@ -169,6 +170,7 @@ def _build_hud_server(
         "max_rounds": int(fcfg.get("max_rounds", 3)),
         "consensus_quorum": int(fcfg.get("consensus_quorum", 2)),
         "round_timeout_sec": int(fcfg.get("round_timeout_sec", 900)),
+        "judge_timeout_sec": normalize_judge_timeout(fcfg.get("judge_timeout_sec")),
         "mcp_token": fcfg.get("_mcp_token"),
         "preview_cmd": fcfg.get("preview_cmd") or None,
         "preview_url": str(fcfg.get("preview_url") or ""),
@@ -229,19 +231,20 @@ def _up(args: argparse.Namespace) -> int:
         if result:
             print(output.getvalue(), file=sys.stderr)
             return result
+    cli_cmd = str(report.get("cli_command") or "foundry").strip() or "foundry"
     launch = "serve" if args.live or slots >= 2 else "demo"
     if launch == "demo":
         if not args.no_serve:
             print("Starting the disposable demo. Changes here are previews only. Press Ctrl+C to exit.")
-            print("Use foundry up --live to save roles before signing in.")
-        command = ["foundry", "--config", str(config), "serve", "--port", str(args.port)]
+            print(f"Use `{cli_cmd} up --live` to open Live config on port {args.port} before signing in.")
+        command = [*shlex.split(cli_cmd), "--config", str(config), "serve", "--port", str(args.port)]
         launch_hint = subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
         print(f"To connect real accounts, run {launch_hint} and open Accounts & Roles. Select two builders.")
-        print("Use codex login --device-auth or claude login. Check readiness with foundry doctor.")
+        print(f"Use codex login --device-auth or claude login (per isolated slot). Check readiness with `{cli_cmd} doctor`.")
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         if args.port:
-            print(f"Open an SSH tunnel from your workstation: ssh -L {args.port}:127.0.0.1:{args.port} user@host")
-        print("Codex on a server without a browser: codex login --device-auth")
+            print(f"On your workstation, open an SSH tunnel: ssh -L {args.port}:127.0.0.1:{args.port} user@host")
+        print("On this server, sign in per isolated slot via Accounts & Roles -> Device Login or `codex login --device-auth`.")
     if args.no_serve:
         return 0
     return main(prefix + [launch, "--host", args.host, "--port", str(args.port)] + (["--mcp-token", args.mcp_token] if args.mcp_token else []))
@@ -289,8 +292,9 @@ def main(argv: List[str] | None = None) -> int:
     p_cap.add_argument("--pack", action="append", default=[], help="Optional environment pack TOML to merge")
     p_cap.add_argument("--no-write", action="store_true", help="Print discovered capabilities JSON without writing CAPABILITY_MAP.md")
 
-    p_quota = sub.add_parser("quota", help="Inspect local 5h/7d quota telemetry, probe Grok billing, or write quota_live.json")
+    p_quota = sub.add_parser("quota", help="Inspect local 5h/7d or Codex relay token telemetry, probe Grok/relay, or write quota_live.json")
     p_quota.add_argument("--probe-grok", action="store_true", help="Refresh Grok weekly billing snapshots via the official grok CLI (POSIX)")
+    p_quota.add_argument("--probe-relay", action="store_true", help="Refresh Codex custom API relay token balances via GET <base_url>/usage")
     p_quota.add_argument("--write", default="", metavar="PROFILE_DIR", help="Atomically write quota_live.json inside PROFILE_DIR (for agy/grok)")
     p_quota.add_argument("--h5", type=float, default=None, help="Remaining 5-hour quota percentage (0-100) for --write")
     p_quota.add_argument("--week", type=float, default=None, help="Remaining weekly quota percentage (0-100) for --write")
@@ -299,7 +303,7 @@ def main(argv: List[str] | None = None) -> int:
     p_quota.add_argument("--cooldown-reset", default=None, help="Optional cooldown reset time (Unix epoch, ISO-8601 UTC, or 'clear') for --write")
     p_quota.add_argument("--profile", action="append", default=[], help="Target one or more profile directories directly without foundry.toml")
     p_quota.add_argument("--adapter", choices=["codex", "agy", "grok", "claude", "opencode"], default="agy", help="Adapter when inspecting --profile without foundry.toml")
-    p_quota.add_argument("--timeout", type=float, default=10.0, help="Per-profile timeout seconds for --probe-grok")
+    p_quota.add_argument("--timeout", type=float, default=10.0, help="Per-profile timeout seconds for --probe-grok / --probe-relay")
 
     p_run = sub.add_parser("run", help="Run the Dual-Zone multi-vendor build + judge loop (supports --serve <PORT> one-terminal HUD)")
     p_run.add_argument("--mission-file", default="", help="Optional markdown mission brief (omit for blank zero-scripting mode)")
@@ -407,13 +411,36 @@ def main(argv: List[str] | None = None) -> int:
             }
             print(json.dumps(payload, indent=2, ensure_ascii=False))
             return 0
-        if args.probe_grok:
+        if args.probe_relay and not args.probe_grok:
+            payload = probe_configured_relay_quotas(profile_dirs=args.profile, timeout_sec=args.timeout)
+            payload["entries"] = [
+                {"role": "profile", "id": pathlib.Path(p).name or p, "adapter": "codex", "profile_dir": p,
+                 "quota": profile_quota_status("codex", p)}
+                for p in args.profile
+            ]
+        elif args.probe_grok and not args.probe_relay:
             payload = probe_configured_grok_quotas(profile_dirs=args.profile, timeout_sec=args.timeout)
             payload["entries"] = [
                 {"role": "profile", "id": pathlib.Path(p).name or p, "adapter": "grok", "profile_dir": p,
                  "quota": profile_quota_status("grok", p)}
                 for p in args.profile
             ]
+        elif args.probe_grok and args.probe_relay:
+            grok_res = probe_configured_grok_quotas(profile_dirs=args.profile, timeout_sec=args.timeout)
+            relay_res = probe_configured_relay_quotas(profile_dirs=args.profile, timeout_sec=args.timeout)
+            payload = {
+                "ok": True,
+                "grok": grok_res,
+                "relay": relay_res,
+                "updated": int(grok_res.get("updated", 0)) + int(relay_res.get("updated", 0)),
+                "failed": int(grok_res.get("failed", 0)) + int(relay_res.get("failed", 0)),
+                "probed": [*(grok_res.get("probed") or []), *(relay_res.get("probed") or [])],
+                "entries": [
+                    {"role": "profile", "id": pathlib.Path(p).name or p, "adapter": args.adapter, "profile_dir": p,
+                     "quota": profile_quota_status(args.adapter, p)}
+                    for p in args.profile
+                ],
+            }
         else:
             payload = {
                 "ok": True,
@@ -591,7 +618,30 @@ def main(argv: List[str] | None = None) -> int:
             caps["written_to"] = str(cap_path)
         res = {"ok": True, "capabilities": caps}
     elif args.cmd == "quota":
-        if args.probe_grok:
+        if args.probe_grok and args.probe_relay:
+            grok_res = probe_configured_grok_quotas(
+                builders, judges, fcfg.get("copilot"), timeout_sec=args.timeout
+            )
+            relay_res = probe_configured_relay_quotas(
+                builders, judges, fcfg.get("copilot"), timeout_sec=args.timeout
+            )
+            rep = collect_quota_report(builders, judges, fcfg.get("copilot"))
+            res = {
+                "ok": True,
+                "grok": grok_res,
+                "relay": relay_res,
+                "updated": int(grok_res.get("updated", 0)) + int(relay_res.get("updated", 0)),
+                "failed": int(grok_res.get("failed", 0)) + int(relay_res.get("failed", 0)),
+                "probed": [*(grok_res.get("probed") or []), *(relay_res.get("probed") or [])],
+                "entries": rep["entries"],
+            }
+        elif args.probe_relay:
+            probe_res = probe_configured_relay_quotas(
+                builders, judges, fcfg.get("copilot"), timeout_sec=args.timeout
+            )
+            rep = collect_quota_report(builders, judges, fcfg.get("copilot"))
+            res = {**probe_res, "entries": rep["entries"]}
+        elif args.probe_grok:
             probe_res = probe_configured_grok_quotas(
                 builders, judges, fcfg.get("copilot"), timeout_sec=args.timeout
             )
@@ -608,6 +658,7 @@ def main(argv: List[str] | None = None) -> int:
             verify_cmd=vcmd,
             pass_threshold=int(fcfg.get("pass_threshold", 85)),
             mode=args.mode,
+            judge_timeout_sec=normalize_judge_timeout(fcfg.get("judge_timeout_sec")),
             backend=fcfg.get("backend", "local"), judge_backend=judge_backend,
             docker_image=fcfg.get("docker_image", DEFAULT_DOCKER_IMAGE),
             docker_network=fcfg.get("docker_network", "none"),
@@ -689,6 +740,7 @@ def main(argv: List[str] | None = None) -> int:
                 consensus_quorum=int(fcfg.get("consensus_quorum", 2)),
                 pass_threshold=int(fcfg.get("pass_threshold", 85)),
                 round_timeout_sec=int(fcfg.get("round_timeout_sec", 900)),
+                judge_timeout_sec=normalize_judge_timeout(fcfg.get("judge_timeout_sec")),
                 judge_backend=judge_backend,
                 backend=args.backend or str(fcfg.get("backend") or "local"),
                 docker_image=str(fcfg.get("docker_image") or DEFAULT_DOCKER_IMAGE),

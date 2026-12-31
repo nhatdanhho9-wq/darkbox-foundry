@@ -56,6 +56,7 @@ def resolve_token(host, ops, token=None):
 
 
 LIMITS = {"max_rounds": (1, 1000), "round_timeout_sec": (1, 86400),
+          "judge_timeout_sec": (60, 1200),
           "pass_threshold": (0, 100), "consensus_quorum": (1, 100)}
 CHOICES = {"ui_language": ("en", "vi"), "report_language": ("en", "vi"),
            "backend": ("local", "docker", "ssh"), "judge_backend": ("host", "docker"),
@@ -119,11 +120,23 @@ ASSIGNMENT = re.compile(r"""(?ix)(["']?[\w-]{0,48}(?:token|secret|api[_-]?key|pa
 BEARER = re.compile(r"(?i)\b(?:bearer\s+|sk-|gh[pousr]_|github_pat_|ya29\.|eyJ)[\w.~/+=-]+")
 
 
+_PRIVATE_JSON_KEY = re.compile(r"(?i)(?:api[_-]?key|key[_-]?prefix|bearer|authorization)")
+_SAFE_TOKEN_TELEMETRY_KEYS = frozenset({
+    "total_tokens",
+    "tokens_used",
+    "remaining_tokens",
+    "token_limit",
+    "balance_tokens",
+    "min_reserve_tokens",
+    "token_remaining_pct",
+})
+
+
 def clean(value):
     if isinstance(value, dict):
         return {k: clean(v) for k, v in value.items()
-                if (k != "account_email" and not PRIVATE.search(k))
-                or (k == "total_tokens" and (v is None or type(v) is int))}
+                if (k != "account_email" and not PRIVATE.search(k) and not _PRIVATE_JSON_KEY.search(k))
+                or (k in _SAFE_TOKEN_TELEMETRY_KEYS and (v is None or type(v) is int or (k == "token_remaining_pct" and type(v) is float)))}
     if isinstance(value, list):
         return [clean(x) for x in value]
     if isinstance(value, str):

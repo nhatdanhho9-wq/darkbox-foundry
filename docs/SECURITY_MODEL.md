@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.4.3 — Security Model & Isolation Boundaries
+# DarkBox Foundry v0.4.4 — Security Model & Isolation Boundaries
 
 DarkBox Foundry enforces a **Dual-Zone** split between **Zone 1 (Build Sandbox)** and **Zone 2 (Host Verification & Judge Council)**. This document states the exact controls implemented in code and their known residual risks — without claiming air-gapped guarantees where outbound network access and mounted credentials coexist.
 
@@ -51,7 +51,7 @@ Auditors can verify every boundary directly in the source tree:
   - Never grants 100/100 or standalone PASS when `verify_cmd` is unconfigured (`score = 50`, `verify_cmd_pass = None`, `final_pass = False`) or when `unittest` discovers 0 tests.
 - **Layer 2 (`run_hybrid_judge()`)**:
   - Docker runs each Judge in a separate container. The workspace, Arsenal and selected Judge profile are read-only. Builder extra mounts are excluded. A networked reviewer can transmit readable content. Restrict network access and use dedicated accounts. OpenCode is allowed here.
-  - Host mode runs Judges **on the host outside Zone 1 containers** (`cwd = ops_room_dir`, never mounted into Zone 1) with `read_only=True`.
+  - Host technical Judges start in the workspace with `read_only=True` so relative paths resolve to project files. Blind trialists start in a separate directory under `ops_room_dir/trial_views` containing only the README and screenshots. Host mode relies on the vendor CLI for read-only behavior. Only use trusted executables for custom adapters.
   - Passes verified vendor read-only CLI modes in `adapters.py`:
     - `codex`: `-c approval_policy="never" -s read-only`
     - `claude`: `--permission-mode plan`

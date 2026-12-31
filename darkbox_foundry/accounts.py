@@ -27,7 +27,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec
-from .quota import profile_quota_status
+from .quota import has_codex_relay_config, profile_quota_status
 from .doctor import (
     VENDOR_CATALOG,
     _find_first_auth,
@@ -210,6 +210,17 @@ def demo_email(adapter: str, profile: str, index: int) -> str:
     elif match := re.fullmatch(rf"{adapter}-slot-([0-9]{{1,4}})", name):
         index = match[1]
     return f"{adapter}-{index}@example.com"
+
+
+def demo_quota(email: str) -> Dict[str, Any]:
+    """Use the same illustrative limits for a sample identity in every role."""
+    hours, week = {
+        "codex-1@example.com": (74, 52), "codex-2@example.com": (89, 12),
+        "claude-1@example.com": (12, 29), "claude-2@example.com": (62, 70),
+        "grok-1@example.com": (39, 81), "grok-2@example.com": (24, 91),
+    }.get(email, (92, 34))
+    return {"source": "demo", "five_hour_pct": hours, "weekly_pct": week,
+            "low": False, "exhausted": False}
 
 
 def _display_path(path: pathlib.Path | str, home_dir: pathlib.Path) -> str:
@@ -546,7 +557,7 @@ def _profile_has_auth(
         paths = tuple(dict.fromkeys((*meta["profile_auth_paths"], *meta["home_auth_paths"])))
     else:
         paths = meta["profile_auth_paths"]
-    return _find_first_auth(base, paths) is not None
+    return _find_first_auth(base, paths) is not None or (adapter == "codex" and has_codex_relay_config(base))
 
 
 def roster_account_gate(
@@ -751,12 +762,15 @@ def collect_accounts_state(
             ready_paths.update(session["slot_dir"] for session in sessions
                                if session["adapter"] == ad and session["logged_in"])
             isolated_count = len(ready_paths)
-            slot_details = [
-                {"path": s, "email": demo_email(ad, s, i) if s in ready_paths else "",
-                 "authenticated": s in ready_paths, "source": "profile" if s in ready_paths else "none",
-                 "quota": None, "error": ""}
-                for i, s in enumerate(dict.fromkeys([*configured_raw, *sorted(ready_paths)]), 1)
-            ]
+            slot_details = []
+            for i, path in enumerate(dict.fromkeys([*configured_raw, *sorted(ready_paths)]), 1):
+                ready = path in ready_paths
+                email = demo_email(ad, path, i) if ready else ""
+                slot_details.append({
+                    "path": path, "email": email, "authenticated": ready,
+                    "source": "profile" if ready else "none",
+                    "quota": demo_quota(email) if ready else None, "error": "",
+                })
         else:
             dv = doctor_by_ad.get(ad, {})
             installed = bool(dv.get("installed"))
@@ -767,7 +781,7 @@ def collect_accounts_state(
             if eff_proot.is_dir():
                 for child in sorted(eff_proot.iterdir()):
                     if child.is_dir() and child.name.startswith(f"{ad}-"):
-                        if _find_first_auth(child, meta["profile_auth_paths"]) is not None:
+                        if _profile_has_auth(ad, child, home_dir=eff_home):
                             detected_isolated.append(child)
             isolated_count = len(detected_isolated)
 
@@ -789,7 +803,7 @@ def collect_accounts_state(
                     auth_ok = (
                         home_auth
                         if is_home_ref
-                        else (_find_first_auth(resolved, meta["profile_auth_paths"]) is not None)
+                        else _profile_has_auth(ad, resolved, home_dir=eff_home)
                     )
                     src = "home" if (is_home_ref and auth_ok) else ("profile" if auth_ok else "none")
                 except OSError:

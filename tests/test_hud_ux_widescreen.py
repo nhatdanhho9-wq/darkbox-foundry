@@ -72,7 +72,7 @@ class HudWidescreenAndAutoHideRegressionTests(unittest.TestCase):
             "'5h exhausted':'Hết 5 giờ'",
             "'7d exhausted':'Hết 7 ngày'",
             "'Resets in':'hồi sau'",
-            ".replace(/^(\\d+) accounts? temporarily benched$/,'Đang tạm rút $1 tài khoản hết hạn mức')",
+            ".replace(/^(\\d+) accounts? temporarily benched$/,'Đang tạm rút $1 tài khoản')",
             "body.has-benched #quotaNotice,body.has-benched #agents{order:0}",
             "applyLanguage('vi');post('/api/settings/language'",
             "lastQuotaDetails='';",
@@ -285,6 +285,78 @@ class HudWidescreenAndAutoHideRegressionTests(unittest.TestCase):
                 finally:
                     server.shutdown()
                     thread.join()
+
+    def test_v044_council_ux_four_fixes_and_scroll_affordance(self) -> None:
+        # 1. Clean VI translations for built-in demo board messages, slot validation banners, and Demo · Read-only labels
+        for snippet in (
+            "const SAMPLE_BOARD_VI = {",
+            "'All three judges approved the sample.':",
+            "'Cả ba giám khảo đều đồng ý phê duyệt mẫu này.'",
+            "Chưa chọn giám khảo. Hệ thống chỉ chạy kiểm tra tầng 1.",
+            "'Demo · Read-only':'Mô phỏng · Chỉ đọc'",
+            ".replace(/ · Demo(?= · |$)/g,' · Mẫu')",
+            "if(typeof latest.board_md==='string')board(latest.board_md);",
+        ):
+            self.assertIn(snippet, HUD_HTML, f"Missing VI demo/board polish snippet: {snippet}")
+
+        # 2. #shots scroll affordance (>4 images): EN/VI scroll label + visible scrollbar + bottom fade
+        for snippet in (
+            "#shots.has-scroll::after{",
+            "#shots.has-scroll.at-bottom::after{opacity:0}",
+            "#galleryBox::-webkit-scrollbar{width:7px}",
+            "#shots.has-scroll #shotCount::after{content:\" ↓\"}",
+            "`${shotTotal} shots · scroll`",
+            ".replace(/^(\\d+) shots · scroll$/,'$1 ảnh · cuộn xem thêm')",
+            "function syncShotsScroll(){",
+        ):
+            self.assertIn(snippet, HUD_HTML, f"Missing #shots scroll cue snippet: {snippet}")
+
+        # 3. #pauseBtn disabled & muted when idle (!running && !paused)
+        for snippet in (
+            '<button id="pauseBtn" disabled>Pause</button>',
+            "#pauseBtn:disabled{opacity:.48;",
+            "const pauseActive=Boolean(d.running||d.paused);",
+            "pauseBtn.disabled=!pauseActive;",
+            "pauseBtn.classList.toggle('is-idle',!pauseActive);",
+            "'Pause is available while a run is active':'Chỉ tạm dừng được khi hệ thống đang chạy'",
+        ):
+            self.assertIn(snippet, HUD_HTML, f"Missing #pauseBtn idle state snippet: {snippet}")
+
+        # 4. Consistent EN/VI role labels in Accounts modal ("1 xây dựng · 1 giám khảo", not "1 chính")
+        self.assertIn(
+            "`${bp.length} builder${bp.length===1?'':'s'}${bb.length?` + ${bb.length} backup`:''}`",
+            HUD_HTML,
+        )
+        self.assertIn(
+            ".replace(/(\\d+) (?:builders?|primary) \\+ (\\d+) backup/g,'$1 xây dựng + $2 dự bị').replace(/(\\d+) (?:builders?|primary)\\b/g,'$1 xây dựng')",
+            HUD_HTML,
+        )
+        self.assertNotIn("'$1 chính'", HUD_HTML)
+        self.assertNotIn("'$1 chính + $2 dự bị'", HUD_HTML)
+
+        # Layout gate enforces all 4 UX fixes on real Chromium
+        layout_script = (REPO_ROOT / "scripts" / "check_hud_layout.py").read_text(encoding="utf-8")
+        for marker in (
+            '"12 ảnh · cuộn xem thêm"',
+            '"12 shots · scroll"',
+            'expect(loc("#pauseBtn")).to_be_disabled()',
+            '"Grok · Mẫu · Chỉ đọc"',
+            '"Cả ba giám khảo đều đồng ý phê duyệt mẫu này."',
+            '"1 xây dựng · 1 giám khảo"',
+            '"2 xây dựng + 1 dự bị · 2 giám khảo"',
+        ):
+            self.assertIn(marker, layout_script, f"check_hud_layout.py missing v0.4.4 UX gate {marker!r}")
+
+    def test_vietnamese_host_verdict_is_scoped_and_exercised_after_a_run(self) -> None:
+        # The initial tour contains no counters. Require the browser gate to
+        # exercise the actual generated verdict and a lookalike operator note.
+        layout = (REPO_ROOT / "scripts/check_hud_layout.py").read_text(encoding="utf-8")
+        for marker in ('loc("#judgeBtn").click()', 'expect(messages.nth(1)).to_have_text(votes)',
+                       'expect(messages.first).to_contain_text(votes)', '3/3 phiếu hợp lệ'):
+            self.assertIn(marker, layout)
+        for marker in ("g.title.startsWith('HOST GATE VERDICT — ')", "m.who==='Foundry'",
+                       "phiếu hợp lệ", "Chỉ chấm lại", "Bỏ qua hội đồng"):
+            self.assertIn(marker, HUD_HTML, f"Missing generated verdict guard or label: {marker}")
 
     def test_curated_six_evidence_pngs_and_multi_item_skills(self) -> None:
         evidence_dir = REPO_ROOT / "evidence"

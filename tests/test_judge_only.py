@@ -1,4 +1,7 @@
 """Verify 1-click Zone 2 Judge-Only re-evaluation via HUD API (/api/judge) and MCP."""
+from contextlib import redirect_stdout
+from hashlib import sha256
+from io import StringIO
 import json
 import sys
 import tempfile
@@ -6,16 +9,89 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from darkbox_foundry.adapters import AgentSpec, ExecResult
+from darkbox_foundry import cli
+from darkbox_foundry.adapters import AgentSpec, ExecResult, run_with_failover
 from darkbox_foundry.demo import prepare_demo
+from darkbox_foundry.judge import _collect_screenshots
 from darkbox_foundry.web import create_hud_server
 from darkbox_foundry.workspace import init_workspace
 
 
 class JudgeOnlyReEvaluationTests(unittest.TestCase):
+    def test_primary_attachments_exclude_links_and_directories_in_small_projects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = root / "workspace"
+            ws.mkdir()
+            image = ws / "mobile.png"
+            image.write_bytes(Path(__file__).resolve().parents[1].joinpath("darkbox_foundry/pulse.png").read_bytes())
+            (ws / "directory.png").mkdir()
+            outside = root / "unrelated.png"
+            outside.write_bytes(image.read_bytes())
+            try:
+                (ws / "escape.png").symlink_to(outside)
+                (ws / "duplicate.png").symlink_to(image)
+            except OSError:
+                if sys.platform != "win32":
+                    raise
+            self.assertEqual(_collect_screenshots(ws), [str(image)])
+
+    def test_toml_reaches_host_judge_in_cli_and_full_round(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = root / "workspace"
+            ws.mkdir()
+            (ws / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+            checkout = Path(__file__).resolve().parents[1]
+            expected = {}
+            for name in ("README.md", "install.sh", "install.ps1", "darkbox_foundry/web.py",
+                         "darkbox_foundry/hud.py", "darkbox_foundry/judge.py"):
+                data = (checkout / name).read_bytes()
+                (ws / name).parent.mkdir(exist_ok=True)
+                (ws / name).write_bytes(data)
+                expected[name] = sha256(data).hexdigest()
+
+            # A host reviewer must read the published files relative to its own cwd.
+            review = (
+                "from hashlib import sha256\n"
+                "from pathlib import Path\n"
+                f"for name, digest in {expected!r}.items():\n"
+                "    if sha256(Path(name).read_bytes()).hexdigest() != digest:\n"
+                "        raise SystemExit(name)\n"
+                """print('{"pass":true,"score":96,"summary":"Sources readable"}')"""
+            )
+            config = root / "foundry.toml"
+            config.write_text(
+                '[foundry]\nbackend = "local"\njudge_backend = "host"\n'
+                'judge_timeout_sec = 537\nround_timeout_sec = 713\nmax_rounds = 1\n'
+                f'verify_cmd = {json.dumps([sys.executable, "-c", "print(1)"])}\n'
+                '[[builders]]\nid = "Builder"\nadapter = "custom"\n'
+                f'profile_dir = {json.dumps(str(root / "builder"))}\n'
+                f'binary = {json.dumps(sys.executable)}\ncustom_args = ["-c", "print(1)"]\n'
+                '[[judges]]\nid = "Reviewer"\nadapter = "custom"\n'
+                f'profile_dir = {json.dumps(str(root / "reviewer"))}\n'
+                f'binary = {json.dumps(sys.executable)}\ncustom_args = {json.dumps(["-c", review])}\n',
+                encoding="utf-8",
+            )
+            verdict_dir = root / "release-ops" / "verdicts"
+            for args in (["judge"], ["run", "--allow-single-slot"]):
+                with self.subTest(command=args[0]), redirect_stdout(StringIO()), patch(
+                    "darkbox_foundry.judge.run_with_failover", wraps=run_with_failover
+                ) as launch:
+                    previous = set(verdict_dir.glob("verdict_*.json"))
+                    self.assertEqual(cli.main(["-c", str(config), *args]), 0)
+                    launch.assert_called_once()
+                    self.assertTrue(launch.call_args.kwargs["read_only"])
+                    self.assertEqual(launch.call_args.kwargs["timeout_sec"], 537)
+                    verdict, = set(verdict_dir.glob("verdict_*.json")) - previous
+                    result = json.loads(verdict.read_text(encoding="utf-8"))
+                    self.assertTrue(result["layer2"]["workspace_untouched"])
+                    self.assertTrue(result["final_pass"], result["layer2"])
+
     def _post(self, url: str, body: dict):
         req = Request(url, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"})
         try:
@@ -84,9 +160,11 @@ class JudgeOnlyReEvaluationTests(unittest.TestCase):
             (ws / "app.py").write_text("print('edited by human')\n", encoding="utf-8")
 
             called_ids = []
+            judge_options = []
 
             def fake_exec(spec, prompt, cwd, **kwargs):
                 called_ids.append((spec.id, kwargs.get("read_only")))
+                judge_options.append((cwd, kwargs["timeout_sec"]))
                 verdict = json.dumps({
                     "pass": True,
                     "score": 94,
@@ -100,6 +178,7 @@ class JudgeOnlyReEvaluationTests(unittest.TestCase):
                 port=0,
                 backend="local",
                 judge_backend="host",
+                judge_timeout_sec=563,
                 workspace_dir=ws,
                 runs_archive_dir=arc,
                 arsenal_dir=ars,
@@ -127,6 +206,8 @@ class JudgeOnlyReEvaluationTests(unittest.TestCase):
                 self.assertFalse(live["running"])
                 self.assertEqual({cid for cid, _ in called_ids}, {"Judge-A", "Judge-B"})
                 self.assertTrue(all(ro is True for _, ro in called_ids))
+                self.assertEqual(judge_options, [(ws, 563), (ws, 563)])
+                self.assertTrue(live["latest_verdict"]["layer2"]["workspace_untouched"])
                 self.assertTrue(live["latest_verdict"]["final_pass"])
                 self.assertGreaterEqual(live["latest_verdict"]["final_score"], 90)
                 self.assertIn("HOST GATE VERDICT — Judge Only", live["board_md"])

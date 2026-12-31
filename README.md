@@ -6,7 +6,7 @@
 
 **Dual-Zone Multi-CLI Agent Factory: give two or more coding CLIs a shared workspace, a live 4-stage pipeline HUD, a read-only Command Advisor, and an independent multi-vendor Judge Council.**
 
-[![Version](https://img.shields.io/badge/version-0.4.3-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor--3-role-verification) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22C55E?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.4.4-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor--3-role-verification) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22C55E?style=flat-square)](LICENSE)
 
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
@@ -19,39 +19,42 @@ You can sign the same account into multiple isolated CLI profiles, for example a
 
 ## 3 Onboarding Paths
 
-### Path 1 — Zero-Prereq Blank Machine (`install.sh` / `install.ps1`)
-Download just `install.sh` or `install.ps1` from your trusted repository (e.g. `curl -fsSLO <repo-raw-url>/install.sh`; no Git checkout needed, both accept `FOUNDRY_REPO_URL`). On fresh Linux, macOS, headless VPS, or clean Windows 10/11 (`winget`), it installs prerequisites, optional Docker and vendor CLIs (`codex`, `claude`, `opencode`), clones/updates the repo, and launches `foundry up`.
+### Path 1 — New machine
+Run one block on the machine that will host Foundry. Review the downloaded installer before running it. This example installs Codex, prepares two builder profiles on a clean machine and opens [Live config on port 8787](http://127.0.0.1:8787/). For an existing checkout use Path 2.
 
+**Linux, macOS or VPS** (Bash and curl)
 ```bash
-# Linux / macOS / headless VPS (--check / --dry-run supported)
+curl -fsSLo install.sh https://raw.githubusercontent.com/nhatdanhho9-wq/darkbox-foundry/HEAD/install.sh
 bash install.sh --check
-printf "Repository HTTPS clone URL: "; read -r repo
-bash install.sh --repo "$repo" --install-clis "codex claude"
-# Headless server ($DISPLAY empty): tunnel HUD locally & sign in without a browser
-ssh -L 8787:127.0.0.1:8787 <user>@<your-server-host>
-codex login --device-auth     # or `claude login` for Claude Code
+bash install.sh --repo "https://github.com/nhatdanhho9-wq/darkbox-foundry.git" --install-clis codex --no-launch
+cd "$HOME/darkbox-foundry" && ./start.sh --live
 ```
-
+**Windows 10/11** (PowerShell and winget)
 ```powershell
-# Clean Windows 10/11 via winget (-Check / -DryRun supported)
+Invoke-WebRequest https://raw.githubusercontent.com/nhatdanhho9-wq/darkbox-foundry/HEAD/install.ps1 -OutFile install.ps1
 .\install.ps1 -Check
-.\install.ps1 -RepoUrl (Read-Host "Repository HTTPS clone URL") -InstallClis "codex claude"
+.\install.ps1 -RepoUrl "https://github.com/nhatdanhho9-wq/darkbox-foundry.git" -InstallClis codex -NoLaunch
+Set-Location "$HOME\darkbox-foundry"
+.\start.bat --live
 ```
-
-### Path 2 — 1-Command Launcher (`foundry up` / `start.sh` / `start.bat`) or 0-Credential `demo`
-From a fresh clone with Python 3.11+ and Git, choose one launch method. No Python packages are required.
-
+**VPS only.** Leave the server running. On your laptop open a second terminal and use your SSH destination in place of `user@host`. Keep the tunnel open and use the same 8787 link in your laptop browser. The HUD has no login of its own. Keep it on loopback ([security model](docs/SECURITY_MODEL.md)).
 ```bash
-# Preview with sample accounts and limits. Changes disappear on exit.
-python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080
-# Or create or reuse foundry.toml and open the live HUD, even before login. Skip the optional Docker build with --no-docker-build.
-./start.sh --live             # Windows users can run start.bat --live
-# Optional editable install for the short `foundry` command (venv avoids PEP 668 on Ubuntu 24.04 / Debian 12+)
-python3 -m venv .venv && . .venv/bin/activate
-python -m pip install -e . && foundry up --live
+ssh -N -L 8787:127.0.0.1:8787 user@host
 ```
 
-Open the [demo on port 8080](http://127.0.0.1:8080/) or the [live HUD on port 8787](http://127.0.0.1:8787/). Plain `foundry up` also uses 8787 and opens a disposable demo if it detects fewer than two signed-in slots. The HUD has no built-in login and binds to loopback by default. Pass `--host 0.0.0.0` only on a trusted LAN or behind an authenticated reverse proxy ([`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)).
+### Path 2 — Existing checkout with Git and Python 3.11+
+Run one command from the project root. On Windows use `py -3` for `python3`. No package installation is required.
+
+| Mode | Command | Open |
+|---|---|---|
+| Disposable demo, no login | `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` | [Pulse Monitor](http://127.0.0.1:8080/) |
+| Live config, even before login | `./start.sh --live` or Windows `.\start.bat --live` | [Accounts & Roles](http://127.0.0.1:8787/) |
+
+Without `--live`, `./start.sh` uses 8787 for both modes and falls back to the demo below two signed-in slots. When later examples use the optional `foundry` command, substitute `python3 -m darkbox_foundry.cli` from the checkout.
+
+**First live run for either path.** In **Accounts & Roles** check **Live config**. Set `codex-main` and `codex-slot-2` to **Builder · Primary**. Use **+ Add Account** if needed. Click **Device Login** on each row separately and confirm each code in your browser. Foundry runs `codex login --device-auth` on the host for that profile. Sign in separately for `codex-judge` and any other selected roles. Check the signed-in count and click **Save Roles to foundry.toml**.
+
+**Docker and cloud CLIs.** Docker starts offline (`docker_network = "none"`, `allow_oauth_egress = false`). Only for trusted builds, set `docker_network = "bridge"` and `allow_oauth_egress = true` under `[foundry]` and restart the HUD, or use `run --docker-network bridge --allow-oauth-egress` for a single CLI run. To reuse existing host logins, `python3 -m darkbox_foundry.cli doctor --seed-profiles` populates the main profiles only.
 
 ## 1-Prompt AI Install (Path 3 — You Don't Need to Learn DarkBox; Your Agent Does)
 
@@ -63,8 +66,6 @@ Open darkbox-foundry, run `python3 -m darkbox_foundry.cli spec` to load the comp
 2. If < 2 slots are logged in, start `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` for an instant preview and show my sign-in options (`2x agy`, `agy + codex`, `claude + codex`, `codex + grok`).
 3. Generate `foundry.toml` (`python3 -m darkbox_foundry.cli doctor --write-config foundry.toml`), attach any pack from `packs/`, build `Dockerfile.sandbox` if Docker is available, run `init` + `sync-skills`, and verify the test suite.
 ```
-
----
 
 ## Recommended Operating Model: 3-Tier Commander + Built-in MCP
 
@@ -87,7 +88,7 @@ The **EN | VI** switch changes both the HUD and the report language. Choose **AI
 
 ## Why Peer-Flat + Multi-Vendor + 3-Role Verification?
 
-Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.3` — read the full deep-dive and measured evidence in **[`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md)**.
+Real engineering lessons from dogfooding DarkBox Foundry across `v0.2.0 -> v0.4.4` — read the full deep-dive and measured evidence in **[`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md)**.
 
 ### Honest Field Reality: What AI Team + Judge Council Solves vs. Why Humans Stay Essential
 
@@ -107,26 +108,29 @@ Dogfooding DarkBox Foundry on itself across 13+ autonomous rounds revealed an ho
 
 ### Hierarchical Leader-Worker Tickets vs. Peer-Flat & Single-Vendor vs. Multi-Vendor
 
-| Dimension / Setup | Legacy / Narrow Approach | DarkBox Foundry (`v0.4.3`) |
+| Dimension / Setup | Legacy / Narrow Approach | DarkBox Foundry (`v0.4.4`) |
 |---|---|---|
 | **Coordination** | Hierarchical Leader → Worker tickets bottleneck context and leave workers blind to sibling stubs. | **Peer-Flat + Shared Harness** (`BOARD.md` + `CAPABILITY_MAP.md`) steered by **1 Human Operator + 1 Read-Only Command Advisor (`[advisor]`)** via 1-click **Send Plan → Team Board**. |
 | **Vendor Diversity** | **Single-Vendor** (`2x agy`, `2x codex`) meets the `>= 2` slot minimum quickly but shares correlated blind spots. | **2–3 Multi-Vendor** (`codex` + `claude`/`agy` + `grok`) caught real `390×844` mobile contrast/Ready-dot bugs, host `verify_cmd` exposure, timing-math errors, and Windows/UX defects in dogfooding. |
 
----
-
 ## Reading a live run
 
-1. Open **Pulse Monitor** in `foundry demo`. The gallery shows four HTTP responses (`3/4` pass because redirects count as healthy). **Open Live App** opens the sample page in a new tab.
-   Quota and 12-shot widescreen proof live in `evidence/` (sample profiles). Extra demo flow shots live in `docs/assets/council-gaps/` (`demo-vi-1440.png`, `demo-simulate-vi.png`, `demo-running-vi.png`, `demo-advisor-vi.png`, `preview-pulse-vi.png`, `mcp-modal-vi-1440.png`, `switch-modal-vi-1440.png`, `attach-tool-vi-1440.png`, `capabilities-vi-1440.png`, `accounts-opencode-vi.png`, plus 390px copies). **Simulate Live** and **Open Live App** (`/demo/pulse`) exist only in `foundry demo`. Board messages stay in their original language.
+1. Open **Pulse Monitor** in `foundry demo`. The gallery shows four HTTP responses (`3/4` pass because redirects count as healthy).
+   **Simulate Live** previews activity in the demo. **Open Live App** opens `/demo/pulse` in the demo or the configured preview in a live project. The sample board follows EN/VI. Real posts keep their original language.
 2. Ask the Command Advisor how to test the empty window, review the proposed plan, and send it to the board (saves a note without launching a round).
 3. Click **Start Run** in the header to launch rounds on the current project, or use **Send & Run** in the board composer to post a new directive and start builders (**Note only** saves without running).
 4. Watch the 4-stage pipeline and agent cards as builders finish: slot numbers identify the active account without publishing profile paths, and failover counts span the current process. On widescreen (`1920×1080` / `2K`) the dashboard fills the full window width and remaining cards expand smoothly across one row when a card drops out.
-   If an account hits a 5h or 7d limit or enters cooldown with no healthy backup available, the HUD hides its card and shows a notice strip above the team with account, reason and reset countdown when available. Click **Show benched cards** to inspect it (button switches to **Hide benched cards**) or **Accounts & Roles** to manage backups. The card returns automatically when quota recovers.
+   If an account hits a 5h, 7d, or relay token-balance limit or enters cooldown with no healthy backup available, the HUD hides its card and shows a notice strip above the team with account, reason and reset countdown when available. Click **Show benched cards** to inspect it (button switches to **Hide benched cards**) or **Accounts & Roles** to manage backups. The card returns automatically when quota recovers.
 5. Check Layer 1 before reading Council votes: a failed gate skips the Council, a fast review can be provisional, and the pipeline returns to idle when the loop stops.
+
+The six captures in `evidence/` show one demo with 12 images, sample limits and a simulated rate-limit cooldown. With more than four images, **12 shots · scroll** marks the scrollable gallery. **Pause** is disabled while idle.
+- **Demo** · [Desktop](docs/assets/council-gaps/demo-vi-1440.png) · [Mobile](docs/assets/council-gaps/demo-vi-390.png) · [Pulse Monitor](docs/assets/council-gaps/preview-pulse-vi.png) · [Simulation](docs/assets/council-gaps/demo-simulate-vi.png) · [Running](docs/assets/council-gaps/demo-running-vi.png) · [Paused](docs/assets/council-gaps/demo-paused-vi.png) · [Advisor reply](docs/assets/council-gaps/demo-advisor-vi.png) · [Plan on board](docs/assets/council-gaps/demo-plan-sent-vi.png)
+- **Projects and tools** · [Connect AI](docs/assets/council-gaps/mcp-modal-vi-1440.png) · [Mobile MCP](docs/assets/council-gaps/mcp-modal-vi-390.png) · [New project](docs/assets/council-gaps/new-project-vi-1440.png) · [Mobile import](docs/assets/council-gaps/new-project-vi-390.png) · [Mobile cancel and create](docs/assets/council-gaps/new-project-foot-vi-390.png) · [Switch](docs/assets/council-gaps/switch-modal-vi-1440.png) · [Mobile switch](docs/assets/council-gaps/switch-modal-vi-390.png) · [Capabilities](docs/assets/council-gaps/capabilities-vi-1440.png) · [Attach tool](docs/assets/council-gaps/attach-tool-vi-1440.png) · [Mobile tools](docs/assets/council-gaps/attach-tool-vi-390.png)
+- **Accounts** · [Device login and save](docs/assets/council-gaps/accounts-live-vi-1440.png) · [Paired backup](docs/assets/council-gaps/accounts-backup-vi-1440.png) · [Mobile backup](docs/assets/council-gaps/accounts-backup-vi-390.png) · [Claude](docs/assets/council-gaps/accounts-claude-vi-390.png) · [Grok](docs/assets/council-gaps/accounts-grok-vi-390.png) · [OpenCode](docs/assets/council-gaps/accounts-opencode-vi-390.png) · [Demo roles](docs/assets/council-gaps/accounts-opencode-vi.png) · [Mobile footer](docs/assets/council-gaps/accounts-foot-vi-390.png)
 
 ### Connecting Accounts & Live Command Advisor (Web UI Wizard + Host/Docker Modes)
 
-Run `foundry up --live` or `./start.sh --live` once. Open the [HUD](http://127.0.0.1:8787/), click **Accounts & Roles** and check for **Live config**. The CLI attaches `foundry.toml` automatically. Import an existing login from `$HOME` or use **Device Login** / **Re-login** for Codex and **Copy login** for the other CLIs. Each row shows login status and any available 5h/7d quota data. Click **+ Add Account** to add a profile. Choose **Off (Unused)**, **Builder · Primary**, **Builder · Backup**, **Judge · Primary**, **Judge · Backup** or **Command Advisor** in its dropdown. Host mode disables judge roles for `opencode`. Primary accounts run in parallel. A backup can replace the primary it is paired with on errors or quota limits. Click **Save Roles to foundry.toml** to keep changes across restarts (saves submitted during an active run are queued and auto-applied when the run finishes). **Apply in Memory** appears only on an embedded HUD without a config file. **Preview only** in the demo never writes roles.
+Run `foundry up --live` or `./start.sh --live` once. Open the [HUD](http://127.0.0.1:8787/), click **Accounts & Roles** and check for **Live config**. The CLI attaches `foundry.toml` automatically. Import an existing `$HOME` login into the main profile named on the button, or use **Device Login** / **Re-login** for Codex and **Copy login** for the other CLIs. Review the command below the row and run it on the host. Each row shows login status and any available 5h/7d quota data. Click **+ Add Account** to add a profile. Choose **Off (Unused)**, **Builder · Primary**, **Builder · Backup**, **Judge · Primary**, **Judge · Backup** or **Command Advisor** in its dropdown. Host mode disables judge roles for `opencode`. Primary accounts run in parallel. A backup can replace the primary it is paired with on errors or quota limits. Click **Save Roles to foundry.toml** to keep changes across restarts (saves submitted during an active run are queued and auto-applied when the run finishes). **Apply in Memory** appears only on an embedded HUD without a config file. **Preview only** in the demo never writes roles.
 
 The header splits engine state (**HUD idle** / **Running** / **Paused** / **Ready to run**) from logins (**Sign in** / **Accounts OK** / **Demo only**). Each profile belongs to one role (older shared folders are split in draft); `agy` passes `--no-server` so each `profile_dir` uses its own OAuth home. Docker starts offline (`docker_network = "bridge"` + `allow_oauth_egress = true` is opt-in for trusted cloud builds), and `preview_cmd` runs only with `backend = "local"`. **Command Advisor** respects `judge_backend` (`"host"` read-only on an empty scratch dir, or `"docker"` `:ro` enclave). To reopen an existing config without setup, run `foundry -c foundry.toml serve`.
 
@@ -138,8 +142,6 @@ The header splits engine state (**HUD idle** / **Running** / **Paused** / **Read
 | **Local (`local`)** | **`>= 2`** | Linux, macOS, Win11/WSL2 | Python `>=3.11`, Git, CLIs | 4c / 8 GiB / 10 GiB | Isolated `HOME`; shares host FS & network |
 | **Docker (Rec.)** | **`>= 2`** (2–4) | Linux, macOS, WSL2 | Python `>=3.11`, Git, Docker `>=24` | 4–8c / 16 GiB / 30 GiB | Non-root `--cap-drop=ALL`, default `--network none` |
 | **SSH / KVM Fleet** | **4–6** | Linux KVM / Proxmox / VPS | Python `>=3.11`, OpenSSH, Docker | 16–32c / 24–32 GiB / 100+ GiB | Full VM kernel + optional host L3 firewall |
-
----
 
 ## Architecture (Dual-Zone Sandbox + Live 4-Stage Pipeline)
 
@@ -182,7 +184,7 @@ preview_url = "http://127.0.0.1:3000/"
 
 The HUD starts the foreground command in the workspace, stops it before a build or project change, and restarts it after the run or archive restore. Closing the HUD server stops the process. Use `python` on Windows if needed. This runs generated code with your host permissions. Demo, Docker and SSH workspaces never launch this command on the host. For those backends, use an already running app with a reachable preview URL.
 
-## Key v0.4.3 Configuration Snippets (`foundry.toml`)
+## Key v0.4.4 Configuration Snippets (`foundry.toml`)
 
 See [`foundry.example.toml`](foundry.example.toml) for the full annotated template and [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) for every mount, network, Web HUD, and Command Advisor security boundary.
 
@@ -190,7 +192,7 @@ See [`foundry.example.toml`](foundry.example.toml) for the full annotated templa
 ```toml
 [foundry]
 backend = "docker"           # "docker" (recommended), "local", or "ssh"
-judge_backend = "docker"     # separate read-only /workspace:ro Judge enclaves
+judge_backend = "docker"     # separate read-only /workspace:ro Judge enclaves (or host read-only; judge_timeout_sec = 420, clamped [60, 1200])
 docker_network = "none"      # default offline; set "bridge" + allow_oauth_egress = true for cloud CLIs
 allow_oauth_egress = false   # opt-in mounts /profile:ro; preview_cmd runs only in backend = "local"
 verify_cmd = ["python3", "-m", "unittest", "discover", "-v"]
@@ -206,7 +208,7 @@ reasoning_effort = "high"
 
 #### Reading local quota data
 
-The 5h and weekly gauges show **remaining** percentages from the active profile. Codex uses that profile as `CODEX_HOME` and writes `sessions/**/*.jsonl`. Foundry reads the latest matching token-count event. If it reports only a reset time, the clock keeps counting down and the percentage shows `--`. For Antigravity (`agy`) and xAI Grok (`grok`), run `foundry -c foundry.toml quota` to inspect local snapshots, `foundry -c foundry.toml quota --probe-grok` (or `POST /api/accounts/connect` with `action: "refresh_quota"` on POSIX) to refresh Grok's weekly SuperGrok snapshot via the official `grok` CLI without spending LLM tokens, or `foundry quota --write <profile_dir> --h5 <pct> --week <pct> --h5-reset <ts> --week-reset <ts>` to update `quota_live.json` atomically (`FOUNDRY_AGY_QUOTA_FILE` / `FOUNDRY_GROK_QUOTA_FILE` overrides also apply per adapter).
+The 5h and weekly gauges show **remaining** percentages from the active profile. Codex uses that profile as `CODEX_HOME` and writes `sessions/**/*.jsonl`; for custom OpenAI-compatible Codex API relays (`model_provider` + `base_url`), run `foundry -c foundry.toml quota --probe-relay` (or `POST /api/accounts/connect` with `action: "refresh_quota"`) to cache sanitized `remaining_tokens`/`tokens_used` in `quota_live.json` (SSRF-blocked, zero API keys/prefixes serialized, auto-failover when depleted). For Antigravity (`agy`) and xAI Grok (`grok`), run `foundry -c foundry.toml quota` to inspect local snapshots, `foundry -c foundry.toml quota --probe-grok` (POSIX) to refresh Grok's weekly SuperGrok snapshot via the official `grok` CLI without spending LLM tokens, or `foundry quota --write <profile_dir> --h5 <pct> --week <pct> --h5-reset <ts> --week-reset <ts>` to update `quota_live.json` atomically (`FOUNDRY_AGY_QUOTA_FILE` / `FOUNDRY_GROK_QUOTA_FILE` overrides also apply per adapter).
 
 The reader makes no network requests during HUD rendering. A missing local record, including sessions written only inside a container or remote VM, can leave a gauge unavailable. A rate-limited slot waits for the CLI's retry interval or five hours if none is reported. Turn counts and cooldowns live in the running server. They reset when you restart it or replace the roster.
 
@@ -229,8 +231,6 @@ remote_arsenal = "/opt/evo-arsenal"
 strict_host_key_checking = "accept-new"
 ```
 Command Advisor reads bounded live context via `POST /api/advisor` (1-click **Send Plan → Team Board**; deterministic zero-credential advisor in `foundry demo`). `backend = "ssh"` streams the workspace (excluding `.git/`) over OpenSSH + `tar` each round; optional KVM/cloud-init/L3 firewall kit lives in [`contrib/kvm-cloudinit/README.md`](contrib/kvm-cloudinit/README.md).
-
----
 
 ## Full Production CLI Workflow
 
@@ -258,8 +258,6 @@ python3 -m darkbox_foundry.cli -c foundry.toml run --serve 8787 --verify-cmd "py
 > **Docker Sandbox vs. Sidecar Services (Postgres/Redis) vs. KVM:** DarkBox intentionally **never mounts `/var/run/docker.sock`** into Zone 1 builders (mounting `docker.sock` grants instant host-root escape). For 90% of projects, a single `Dockerfile.sandbox` container (`INSTALL_BROWSER=1` + needed `INSTALL_TOOLCHAINS`) is everything the AI team needs. If your project needs extra test services (PostgreSQL, Redis, MinIO, or another test container), run them on the host (`docker compose up -d`) and attach them via `host.docker.internal` + **+ Attach Tool / Device** (`[[tools]]`) — builders can also post `ACTION_NEEDED:` when a host service is missing. Only projects that must run Docker-in-Docker or `systemd` inside the sandbox itself need `backend = "ssh"` pointing to an isolated KVM VM (`contrib/kvm-cloudinit/`).
 
 > **Minimum `>= 2` CLI Slots Enforcement:** `run` validates `>= 2` builder slots before launching (`MIN_CLI_SLOTS_REQUIRED`, exit code `2` if `< 2`; pass `--allow-single-slot` only for single-agent debugging, or use `foundry demo` for zero-AI preview).
-
----
 
 ## Pluggable Environment Packs (`packs/`), Skill Sync & Archive-First
 
@@ -341,7 +339,7 @@ python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-pr
 python3 -m scripts.check_hud_layout --output evidence
 ```
 
-- **Linux + Docker release verification (`v0.4.3`):** All unit, built-in MCP (`stdio` + fail-closed `HTTP 401` Bearer token), bilingual `EN | VI` + `report_language`, hotplug `+ Attach Tool / Device` + `extra_devices`, cross-platform `packs/`, Windows 11 concurrency/compat, Accounts & Roles wizard, host/Docker Command Advisor, partial `builders_ready`, `blind_user_trial`, `preview_cmd`, Dual-Docker enclave, real loopback OpenSSH (`sshd`), and HTTP tests pass with `0 skipped`; see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
+- **Linux + Docker release verification (`v0.4.4`):** All unit, Codex relay token telemetry & failover, configurable `judge_timeout_sec` + host read-only workspace audit, built-in MCP (`stdio` + fail-closed `HTTP 401` Bearer token), bilingual `EN | VI` + `report_language`, hotplug `+ Attach Tool / Device` + `extra_devices`, cross-platform `packs/`, Windows 11 concurrency/compat, Accounts & Roles wizard, host/Docker Command Advisor, partial `builders_ready`, `blind_user_trial`, `preview_cmd`, Dual-Docker enclave, real loopback OpenSSH (`sshd`), and HTTP tests pass with `0 skipped`; see [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md) and [`docs/FIELD_NOTES.md`](docs/FIELD_NOTES.md).
 - **Browser acceptance (`scripts/check_demo.py`):** Exercises Desktop (`1440×900`) and Mobile (`390×844`) Chromium views (Precision Foundry theme + `@keyframes` & `prefers-reduced-motion`, live `EN <-> VI` toggle, `Connect AI (MCP)` modal + `Copy MCP Config`, `Command Advisor` unbound notice + `Send Plan → Team Board`, `Action Needed` strip, `+ Attach Tool / Device` + `Refresh Capabilities`, **Accounts & Roles** wizard, **Switch Project**, `overflow=0`, `overlapPx=0`, `errors=[]`).
 - **Built-in Layer 1 Release Hygiene (`darkbox_foundry/judge.py`):** Blocks Zone 2 promotion on leaked private keys, cloud/vendor tokens, staged/obfuscated profile credentials, or RFC 1918 / RFC 6598 private LAN IP addresses.
 

@@ -28,7 +28,13 @@ from .hud_address import bind_host
 from .preview import Preview
 from . import accounts, advisor as advisor_api, live, quota, settings
 from .http_body import read_http_body
-from .judge import detect_verify_cmd, run_hybrid_judge
+from .judge import (
+    DEFAULT_JUDGE_TIMEOUT_SEC,
+    detect_verify_cmd,
+    format_board_verdict_note,
+    normalize_judge_timeout,
+    run_hybrid_judge,
+)
 from .mcp_server import PROTOCOL_VERSIONS, validate_patch
 from .sandbox import run_foundry_loop
 from .separate_box import SeparateBoxManager
@@ -179,6 +185,7 @@ def create_hud_server(
     max_rounds: int = 3,
     consensus_quorum: int = 2,
     round_timeout_sec: int = 900,
+    judge_timeout_sec: int = DEFAULT_JUDGE_TIMEOUT_SEC,
     mcp_token: Optional[str] = None,
     external_running: Optional[threading.Event] = None,
     executor: Callable[..., ExecResult] = run_agent_local,
@@ -195,7 +202,8 @@ def create_hud_server(
     tools = parse_tool_specs(tools)
     languages = {"ui_language": settings.language(ui_language), "report_language": settings.language(report_language)}
     tuning = dict(max_rounds=max_rounds, consensus_quorum=consensus_quorum,
-                  round_timeout_sec=round_timeout_sec, pass_threshold=pass_threshold)
+                  round_timeout_sec=round_timeout_sec, pass_threshold=pass_threshold,
+                  judge_timeout_sec=normalize_judge_timeout(judge_timeout_sec))
     pause_file = ops_room_dir / "PAUSE_FOUNDRY"
     verify_override_file = ops_room_dir / "project_verify_cmd.json"
 
@@ -384,10 +392,57 @@ def create_hud_server(
                 last_probe = time.monotonic()
             return snapshot
 
+    advisor_brief: Dict[str, Any] = {"text": "", "ts": "", "source_verdict_ts": "", "running": False, "error": ""}
+
+    def _clear_advisor_brief() -> None:
+        advisor_brief.update({"text": "", "ts": "", "source_verdict_ts": "", "running": False, "error": ""})
+
+    def _trigger_auto_brief() -> None:
+        """Synthesize a post-run executive brief automatically via Command Advisor in the background."""
+        if closed or backend == "demo" or executor is not run_agent_local:
+            return
+        with pilot_lock:
+            cur_pilot = pilot
+        if not cur_pilot:
+            return
+        if advisor_brief.get("running"):
+            return
+        advisor_brief["running"] = True
+        advisor_brief["error"] = ""
+
+        def _bg_brief() -> None:
+            try:
+                with advice_lock:
+                    ctx = state()
+                    ctx["copilot"] = cur_pilot.adapter
+                    ctx["judge_backend"] = judge_backend
+                    reply = advisor_api.advise(
+                        advisor_api.BRIEF_DEFAULT_QUESTION,
+                        ctx, workspace_dir, cur_pilot,
+                        docker_image, docker_network, arsenal_dir=arsenal_dir,
+                        ops_room_dir=ops_room_dir, mode="executive_brief",
+                        judge_backend=judge_backend, report_language=languages["report_language"],
+                        allow_oauth_egress=allow_oauth_egress,
+                    )
+                advisor_brief.update({
+                    "text": reply,
+                    "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "source_verdict_ts": str((ctx.get("latest_verdict") or {}).get("ts") or ""),
+                    "running": False,
+                    "error": "",
+                })
+            except Exception as exc:
+                advisor_brief["running"] = False
+                advisor_brief["error"] = f"Auto-brief skipped ({type(exc).__name__})."
+
+        threading.Thread(target=_bg_brief, daemon=True).start()
+
     def _move_verdicts(archived_to: str, restore: str = "") -> None:
         # Keep Council results in Zone 2 when switching projects.
         worker_state["last_result"] = None
+        _clear_advisor_brief()
         (ops_room_dir / "live_status.json").unlink(missing_ok=True)
+        (ops_room_dir / "COUNCIL_FEEDBACK.md").unlink(missing_ok=True)
         archive = ops_room_dir / "project_verdicts"
         active = ops_room_dir / "verdicts"
         if archived_to and active.is_dir():
@@ -462,12 +517,16 @@ def create_hud_server(
                 worker_state["error"] = f"Run failed ({type(error).__name__}). Check the server log."
                 raise
             finally:
+                should_brief = False
                 with worker_lock:
                     worker_state["running"] = False
                     worker_state["thread"] = None
                     _flush_pending_roles()
                     if not closed and not worker_state["error"]:
                         preview.start()
+                        should_brief = True
+                if should_brief:
+                    _trigger_auto_brief()
 
         bg_thread = threading.Thread(target=_bg, daemon=True)
         with worker_lock:
@@ -483,6 +542,7 @@ def create_hud_server(
             run_judges = list(judges_list)
             run_language = languages["report_language"]
             pass_thr = int(tuning["pass_threshold"])
+            judge_timeout = tuning["judge_timeout_sec"]
             worker_state["last_result"] = None
             worker_state["running"] = True
             worker_state["error"] = ""
@@ -497,6 +557,7 @@ def create_hud_server(
                     run_judges,
                     verify_cmd=_effective_verify_cmd(),
                     pass_threshold=pass_thr,
+                    judge_timeout_sec=judge_timeout,
                     mode=mode,
                     report_language=run_language,
                     arsenal_dir=arsenal_dir,
@@ -511,21 +572,7 @@ def create_hud_server(
                     docker_network=docker_network,
                     ssh_config=ssh_config,
                 )
-                verdict_msg = (
-                    f"PASS={judge_res['final_pass']} | Score={judge_res['final_score']}/100 | mode={mode} (judge-only)\n"
-                    f"Layer1={json.dumps(judge_res['layer1']['checks'], ensure_ascii=False)}"
-                )
-                council = judge_res["layer2"]
-                if council.get("skipped"):
-                    verdict_msg += f"\nCouncil skipped ({council['reason']})"
-                else:
-                    verdict_msg += (
-                        f"\nCouncil: {council['judges_ok']}/{council['judges_total']} valid votes, "
-                        f"{council['pass_votes']} approved, {council['quorum_needed']} required"
-                    )
-                blockers = council.get("blockers") or []
-                if blockers:
-                    verdict_msg += "\nBlockers: " + " ; ".join(blockers[:5])
+                verdict_msg = format_board_verdict_note(judge_res, mode, suffix=" (judge-only)")
                 inject_board_note(workspace_dir, "HOST GATE VERDICT — Judge Only", verdict_msg)
                 worker_state["last_result"] = {
                     "ok": True,
@@ -538,6 +585,7 @@ def create_hud_server(
                 worker_state["error"] = f"Judge run failed ({type(error).__name__}). Check the server log."
                 raise
             finally:
+                should_brief = False
                 try:
                     pipeline.phase("IDLE")
                 finally:
@@ -545,6 +593,9 @@ def create_hud_server(
                         worker_state["running"] = False
                         worker_state["thread"] = None
                         _flush_pending_roles()
+                        should_brief = not closed and not worker_state["error"]
+                if should_brief:
+                    _trigger_auto_brief()
 
         bg_thread = threading.Thread(target=_bg_judge, daemon=True)
         with worker_lock:
@@ -645,7 +696,10 @@ def create_hud_server(
                 self._mcp_method_not_allowed()
                 return
             if parsed.path == "/demo/pulse" and backend == "demo":
-                self._send(200, pathlib.Path(__file__).with_name("pulse.html").read_bytes())
+                pulse = pathlib.Path(__file__).with_name("pulse.html").read_bytes()
+                if languages["ui_language"] == "vi":
+                    pulse = pulse.replace(b'<html lang="en">', b'<html lang="vi">', 1)
+                self._send(200, pulse)
                 return
             if parsed.path == "/api/live":
                 # Sample running state under worker_lock BEFORE reading BOARD.md / verdicts so
@@ -665,6 +719,7 @@ def create_hud_server(
                 data["preview_error"] = preview_err
                 data["judge_backend"] = judge_backend
                 data["running"] = running_now
+                data["advisor_brief"] = dict(advisor_brief)
                 data["separate_boxes"] = box_manager.list_boxes()
                 data["worker_error"] = worker_err or preview_err
                 data["isolation"] = describe_isolation(
@@ -850,9 +905,14 @@ def create_hud_server(
                     return
                 self._send(200, json.dumps(result).encode(), "application/json")
                 return
-            if parsed.path in ("/api/advisor", "/api/copilot"):
-                message = body.get("message") or body.get("question")
-                if not isinstance(message, str) or not 0 < len(message.strip()) <= 3000:
+            if parsed.path in ("/api/advisor", "/api/copilot", "/api/advisor/brief"):
+                is_brief = parsed.path == "/api/advisor/brief"
+                raw_msg = body.get("message") or body.get("question")
+                message = (
+                    str(raw_msg).strip() if isinstance(raw_msg, str) and raw_msg.strip()
+                    else (advisor_api.BRIEF_DEFAULT_QUESTION if is_brief else "")
+                )
+                if not 0 < len(message) <= 3000:
                     self._send(400, b'{"ok":false,"error":"Enter 1 to 3000 characters."}', "application/json")
                     return
                 with pilot_lock:
@@ -867,12 +927,22 @@ def create_hud_server(
                             context["copilot"] = cur_pilot.adapter
                         context["judge_backend"] = judge_backend
                         reply = advisor_api.advise(
-                            message.strip(), context, workspace_dir, cur_pilot,
+                            message, context, workspace_dir, cur_pilot,
                             docker_image, docker_network, arsenal_dir=arsenal_dir,
+                            ops_room_dir=ops_room_dir,
+                            mode="executive_brief" if is_brief else "chat",
                             judge_backend=judge_backend, report_language=languages["report_language"],
                             allow_oauth_egress=allow_oauth_egress,
                         )
-                    payload = dict(ok=True, reply=reply, label=context["copilot"])
+                    if is_brief:
+                        advisor_brief.update({
+                            "text": reply,
+                            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+                            "source_verdict_ts": str((context.get("latest_verdict") or {}).get("ts") or ""),
+                            "running": False,
+                            "error": "",
+                        })
+                    payload = dict(ok=True, reply=reply, label=context["copilot"], mode="executive_brief" if is_brief else "chat")
                     self._send(200, json.dumps(payload).encode(), "application/json")
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                     hint = (
@@ -1077,7 +1147,9 @@ def create_hud_server(
                 refreshed: List[Dict[str, Any]] = []
                 skipped: List[Dict[str, Any]] = []
                 targets: List[pathlib.Path] = []
+                relay_targets: List[pathlib.Path] = []
                 grok_bin: Optional[str] = None
+                acc_before: Optional[Dict[str, Any]] = None
                 if adapter in ("", "grok"):
                     if slot_dir:
                         try:
@@ -1132,10 +1204,67 @@ def create_hud_server(
                                     })
                                 else:
                                     skipped.append({"adapter": "grok", "slot_dir": disp, "reason": "unavailable"})
-                if refreshed:
-                    msg = f"Refreshed Grok quota for {len(refreshed)} profile(s)."
+                if adapter in ("", "codex"):
+                    if slot_dir:
+                        try:
+                            relay_targets = [accounts.resolve_isolated_slot_dir(
+                                slot_dir,
+                                adapter="codex",
+                                profiles_root=dev_mgr.profiles_root,
+                                home_dir=dev_mgr.home_dir,
+                            )]
+                        except ValueError as exc:
+                            self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
+                            return
+                    else:
+                        if acc_before is None:
+                            acc_before = _accounts_state()
+                        codex_vendor = next((v for v in acc_before.get("vendors") or [] if v.get("adapter") == "codex"), None)
+                        seen_relay: set[pathlib.Path] = set()
+                        for item in (codex_vendor or {}).get("slots") or []:
+                            if not item.get("authenticated"):
+                                continue
+                            raw_slot = str(item.get("path") or "").strip()
+                            if not raw_slot:
+                                continue
+                            try:
+                                resolved = (
+                                    (dev_mgr.home_dir / raw_slot[2:]).resolve()
+                                    if raw_slot.startswith("~/")
+                                    else pathlib.Path(raw_slot).expanduser().resolve()
+                                )
+                            except OSError:
+                                continue
+                            if resolved not in seen_relay and resolved.is_dir() and quota.has_codex_relay_config(resolved):
+                                seen_relay.add(resolved)
+                                relay_targets.append(resolved)
+                    for target_path in relay_targets[:16]:
+                        disp = accounts._display_path(target_path, dev_mgr.home_dir)
+                        snap = quota.probe_codex_relay_quota(target_path, timeout_sec=4.0)
+                        if isinstance(snap, dict):
+                            refreshed.append({
+                                "adapter": "codex",
+                                "slot_dir": disp,
+                                "remaining_tokens": snap.get("remaining_tokens"),
+                                "tokens_used": snap.get("tokens_used"),
+                                "token_limit": snap.get("token_limit"),
+                                "balance_tokens": snap.get("balance_tokens"),
+                                "expires_at": snap.get("expires_at"),
+                            })
+                        else:
+                            skipped.append({"adapter": "codex", "slot_dir": disp, "reason": "unavailable"})
+                grok_count = sum(1 for item in refreshed if item.get("adapter") == "grok")
+                relay_count = sum(1 for item in refreshed if item.get("adapter") == "codex")
+                if grok_count and not relay_count:
+                    msg = f"Refreshed Grok quota for {grok_count} profile(s)."
+                elif relay_count and not grok_count:
+                    msg = f"Refreshed Codex relay quota for {relay_count} profile(s)."
+                elif refreshed:
+                    msg = f"Refreshed quota for {len(refreshed)} profile(s)."
                 elif adapter == "grok" and not targets:
                     msg = "No logged-in Grok profiles found to probe."
+                elif adapter == "codex" and not relay_targets:
+                    msg = "No Codex relay profiles found to probe."
                 elif any(s.get("reason") == "posix_only" for s in skipped):
                     msg = "Refreshed local quota files (automatic Grok billing probe requires POSIX)."
                 elif any(s.get("reason") == "binary_missing" for s in skipped):
@@ -1297,6 +1426,7 @@ def create_hud_server(
                         max_rounds=cur_tuning["max_rounds"],
                         consensus_quorum=cur_tuning["consensus_quorum"],
                         round_timeout_sec=cur_tuning["round_timeout_sec"],
+                        judge_timeout_sec=cur_tuning["judge_timeout_sec"],
                         executor=executor,
                     )
                 except OverflowError:

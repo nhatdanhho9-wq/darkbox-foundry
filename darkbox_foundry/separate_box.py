@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 from .adapters import AgentSpec, ExecResult, run_agent_local
 from .capabilities import EnvironmentConfig, ToolSpec, parse_environment_config, parse_tool_specs
 from .hud_address import hud_url
+from .judge import DEFAULT_JUDGE_TIMEOUT_SEC
 from .ssh_backend import SSHConfig, parse_ssh_config
 
 MAX_SEPARATE_BOXES = 8
@@ -251,6 +252,7 @@ class SeparateBoxManager:
         max_rounds: int,
         consensus_quorum: int,
         round_timeout_sec: int,
+        judge_timeout_sec: int = DEFAULT_JUDGE_TIMEOUT_SEC,
         executor: Callable[..., ExecResult],
     ) -> Dict[str, Any]:
         from .demo import demo_turn
@@ -300,6 +302,7 @@ class SeparateBoxManager:
                 "max_rounds": max_rounds,
                 "consensus_quorum": consensus_quorum,
                 "round_timeout_sec": round_timeout_sec,
+                "judge_timeout_sec": judge_timeout_sec,
             }
             handle = self._spawn_subprocess(box_info=box_info, host=host, payload=payload)
         else:
@@ -336,6 +339,7 @@ class SeparateBoxManager:
                 "max_rounds": max_rounds,
                 "consensus_quorum": consensus_quorum,
                 "round_timeout_sec": round_timeout_sec,
+                "judge_timeout_sec": judge_timeout_sec,
                 "executor": executor,
             }
             child_server = _bind_hud_server(
@@ -505,6 +509,7 @@ def _main() -> int:
             "max_rounds": int(cfg.get("max_rounds") or 3),
             "consensus_quorum": int(cfg.get("consensus_quorum") or 2),
             "round_timeout_sec": int(cfg.get("round_timeout_sec") or 900),
+            "judge_timeout_sec": cfg.get("judge_timeout_sec", DEFAULT_JUDGE_TIMEOUT_SEC),
             "executor": demo_turn if backend == "demo" else run_agent_local,
         }
         server = _bind_hud_server(

@@ -583,7 +583,58 @@ class TestMCPServerE2E(unittest.TestCase):
             token=token,
         )
         self.assertEqual(code, 200)
-        self.assertNotEqual(json.loads(cfg_read["result"]["content"][0]["text"])["settings"].get("max_rounds"), 99)
+        cfg_settings = json.loads(cfg_read["result"]["content"][0]["text"])["settings"]
+        self.assertNotEqual(cfg_settings.get("max_rounds"), 99)
+        self.assertEqual(cfg_settings.get("judge_timeout_sec"), 420)
+
+        # darkbox_config allows judge_timeout_sec in [60, 1200] and rejects out-of-range values
+        code, cfg_jt_ok = self._post_mcp(
+            port,
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "darkbox_config", "arguments": {"action": "patch", "patch": {"judge_timeout_sec": 600}}}},
+            token=token,
+        )
+        self.assertEqual(code, 200)
+        self.assertFalse(cfg_jt_ok["result"]["isError"], cfg_jt_ok)
+        self.assertEqual(json.loads(cfg_jt_ok["result"]["content"][0]["text"])["settings"]["judge_timeout_sec"], 600)
+
+        for bad_timeout in (59, 1201):
+            code, cfg_jt_bad = self._post_mcp(
+                port,
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "darkbox_config", "arguments": {"action": "patch", "patch": {"judge_timeout_sec": bad_timeout}}}},
+                token=token,
+            )
+            self.assertEqual(code, 200)
+            self.assertTrue(cfg_jt_bad["result"]["isError"], (bad_timeout, cfg_jt_bad))
+
+    def test_clean_allows_numeric_relay_token_metrics_and_strips_relay_secrets(self) -> None:
+        from darkbox_foundry.mcp_server import clean
+
+        dirty = {
+            "remaining_tokens": 80_000_000,
+            "tokens_used": 20_000_000,
+            "token_limit": 100_000_000,
+            "balance_tokens": None,
+            "min_reserve_tokens": 500_000,
+            "total_tokens": 1234,
+            "exhausted_window": "tokens",
+            "experimental_bearer_token": "secret-relay-value",
+            "api_key": "relay-secret-key",
+            "key_prefix": "rk_live_1234",
+            "authorization": "Bearer supersecret",
+            "access_token": "opaque",
+        }
+        sanitized = clean(dirty)
+        self.assertEqual(sanitized["remaining_tokens"], 80_000_000)
+        self.assertEqual(sanitized["tokens_used"], 20_000_000)
+        self.assertEqual(sanitized["token_limit"], 100_000_000)
+        self.assertIsNone(sanitized["balance_tokens"])
+        self.assertEqual(sanitized["min_reserve_tokens"], 500_000)
+        self.assertEqual(sanitized["total_tokens"], 1234)
+        self.assertEqual(sanitized["exhausted_window"], "tokens")
+        for forbidden in ("experimental_bearer_token", "api_key", "key_prefix", "authorization", "access_token"):
+            self.assertNotIn(forbidden, sanitized)
+        # Non-int values on token telemetry keys are still stripped fail-closed
+        self.assertEqual(clean({"remaining_tokens": "secret-string", "tokens_used": True}), {})
 
 
 if __name__ == "__main__":
