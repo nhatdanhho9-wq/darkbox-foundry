@@ -39,9 +39,11 @@ from .doctor import (
 
 SUPPORTED_ADAPTERS: Tuple[str, ...] = ("codex", "agy", "claude", "grok", "opencode")
 COPILOT_ADAPTERS = frozenset({"codex", "agy", "claude", "grok"})
-DEVICE_LOGIN_ADAPTERS = frozenset({"codex", "grok"})
+DEVICE_LOGIN_ADAPTERS = frozenset({"codex", "grok", "agy", "opencode"})
+PASTE_CODE_ADAPTERS = frozenset({"agy"})
 CODEX_DEVICE_URL = "https://auth.openai.com/codex/device"
 GROK_DEVICE_URL = "https://accounts.x.ai/oauth2/device"
+AGY_OAUTH_URL = "https://accounts.google.com/o/oauth2/auth"
 
 VENDOR_META: Dict[str, Dict[str, Any]] = {
     str(v["adapter"]): dict(v) for v in VENDOR_CATALOG
@@ -55,7 +57,7 @@ VENDOR_LABELS: Dict[str, str] = {
 }
 VENDOR_LOGIN_CMDS: Dict[str, str] = {
     "codex": "codex login --device-auth",
-    "agy": "agy login",
+    "agy": "agy login --no-browser",
     "claude": "claude login",
     "grok": "grok login --device-auth",
     "opencode": "opencode auth login",
@@ -63,6 +65,7 @@ VENDOR_LOGIN_CMDS: Dict[str, str] = {
 
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 _URL_RE = re.compile(r"https://auth\.openai\.com/codex/device[^\s\)\"']*", re.IGNORECASE)
+_GOOGLE_OAUTH_URL_RE = re.compile(r"https://accounts\.google\.com/o/oauth2/[^\s\)\"']+", re.IGNORECASE)
 _FALLBACK_URL_RE = re.compile(r"https://[^\s\)\"']*device[^\s\)\"']*", re.IGNORECASE)
 _CODE_RE = re.compile(r"\b([A-Z0-9]{4}-[A-Z0-9]{4,5})\b")
 _FALLBACK_CODE_RE = re.compile(r"(?:code|enter)[^A-Z0-9\n]{0,24}\b([A-Z0-9]{3,5}-[A-Z0-9]{4,5})\b", re.IGNORECASE)
@@ -97,10 +100,14 @@ def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text or "")
 
 
-def parse_device_auth_output(text: str) -> Tuple[str, str]:
-    """Extract `(verification_url, user_code)` from `codex login --device-auth` output."""
+def parse_device_auth_output(text: str, adapter: str = "") -> Tuple[str, str]:
+    """Extract `(verification_url, user_code)` from CLI browser/device-auth output."""
     clean = strip_ansi(text)
-    url_match = _URL_RE.search(clean) or _FALLBACK_URL_RE.search(clean)
+    ad = str(adapter or "").strip().lower()
+    if ad == "agy":
+        gmatch = _GOOGLE_OAUTH_URL_RE.search(clean)
+        return (gmatch.group(0).rstrip(".,;:") if gmatch else ""), ""
+    url_match = _URL_RE.search(clean) or _FALLBACK_URL_RE.search(clean) or _GOOGLE_OAUTH_URL_RE.search(clean)
     url = url_match.group(0).rstrip(".,;:") if url_match else ""
     scrubbed = re.sub(r"https?://\S+", " ", clean)
 
@@ -430,7 +437,7 @@ def _check_codex_auth(slot_dir: pathlib.Path) -> bool:
 
 
 class DeviceLoginManager:
-    """Manage background `codex` / `grok` `login --device-auth` sessions safely per slot."""
+    """Manage background inline browser/device login sessions safely per isolated CLI slot."""
 
     def __init__(
         self,
@@ -441,6 +448,7 @@ class DeviceLoginManager:
         which_fn: Callable[[str], Optional[str]] = shutil.which,
         popen_fn: Callable[..., Any] = subprocess.Popen,
         timeout_sec: int = 900,
+        on_login_success: Optional[Callable[[str, pathlib.Path], None]] = None,
     ) -> None:
         self.home_dir = (home_dir or pathlib.Path.home()).expanduser().resolve()
         raw_root = pathlib.Path(profiles_root).expanduser() if profiles_root is not None else (self.home_dir / ".darkbox-profiles")
@@ -453,25 +461,42 @@ class DeviceLoginManager:
         self.which_fn = which_fn
         self.popen_fn = popen_fn
         self.timeout_sec = max(30, int(timeout_sec))
+        self.on_login_success = on_login_success
         self._lock = threading.Lock()
         self._sessions: Dict[str, Dict[str, Any]] = {}
+
+    @staticmethod
+    def _adapter_label(adapter: str) -> str:
+        return {"codex": "Codex", "grok": "Grok", "agy": "AGY", "opencode": "OpenCode"}.get(adapter, adapter.title())
+
+    def _notify_login_success(self, session: Dict[str, Any]) -> None:
+        if session.get("_notified_success") or session.get("demo"):
+            return
+        session["_notified_success"] = True
+        cb = self.on_login_success
+        slot_path = session.get("_slot_path")
+        ad = str(session.get("adapter") or "").strip().lower()
+        if cb is not None and isinstance(slot_path, pathlib.Path):
+            threading.Thread(target=cb, args=(ad, slot_path), daemon=True).start()
 
     def _public_view(self, session: Dict[str, Any]) -> Dict[str, Any]:
         slot_path = session.get("_slot_path")
         ad = str(session.get("adapter") or "codex").strip().lower()
-        label = "Grok" if ad == "grok" else "Codex"
+        label = self._adapter_label(ad)
         if (
             not session.get("demo")
-            and session.get("status") in ("starting", "awaiting_auth")
+            and session.get("status") in ("starting", "awaiting_auth", "awaiting_code", "completing")
             and isinstance(slot_path, pathlib.Path)
             and _check_adapter_auth(ad, slot_path)
         ):
             session["status"] = "logged_in"
             session["logged_in"] = True
             session["message"] = f"{label} authenticated in isolated profile slot."
+            self._notify_login_success(session)
         return {
             "session_id": session["session_id"],
             "adapter": ad,
+            "login_mode": str(session.get("login_mode") or ("paste_code" if ad in PASTE_CODE_ADAPTERS else "device_code")),
             "slot_dir": session["slot_dir"],
             "status": session["status"],
             "verification_url": session["verification_url"],
@@ -486,24 +511,29 @@ class DeviceLoginManager:
     def start_demo_device_login(self, adapter: str = "codex", slot_dir: Optional[str] = None) -> Dict[str, Any]:
         ad = str(adapter or "codex").strip().lower()
         if ad not in DEVICE_LOGIN_ADAPTERS:
-            raise ValueError(f"Browser Device Login is supported for Codex and Grok, not {adapter!r}.")
+            raise ValueError(f"Browser Device Login is supported for Codex, Grok, AGY, and OpenCode, not {adapter!r}.")
         display_slot = _validate_slot_string(slot_dir) if slot_dir else f"~/.darkbox-profiles/{ad}-main"
         sid = "demo-" + uuid.uuid4().hex[:10]
-        is_grok = ad == "grok"
+        is_paste = ad in PASTE_CODE_ADAPTERS
+        url = GROK_DEVICE_URL if ad == "grok" else (AGY_OAUTH_URL if ad == "agy" else CODEX_DEVICE_URL)
+        code = "" if is_paste else ("GROK-7X2P" if ad == "grok" else ("OPEN-4K9M" if ad == "opencode" else "DEMO-9K4X"))
+        msg_map = {
+            "grok": "Demo preview: real mode spawns `grok login --device-auth` with isolated HOME.",
+            "agy": "Demo preview: real mode spawns `agy login --no-browser` and accepts the Google authorization code.",
+            "opencode": "Demo preview: real mode spawns `opencode auth login` headless device flow.",
+            "codex": "Demo preview: real mode spawns `codex login --device-auth` with isolated CODEX_HOME.",
+        }
         rec = {
             "session_id": sid,
             "adapter": ad,
+            "login_mode": "paste_code" if is_paste else "device_code",
             "slot_dir": display_slot,
-            "status": "awaiting_auth",
-            "verification_url": GROK_DEVICE_URL if is_grok else CODEX_DEVICE_URL,
-            "user_code": "GROK-7X2P" if is_grok else "DEMO-9K4X",
+            "status": "awaiting_code" if is_paste else "awaiting_auth",
+            "verification_url": url,
+            "user_code": code,
             "logged_in": False,
             "demo": True,
-            "message": (
-                "Demo preview: real mode spawns `grok login --device-auth` with isolated HOME."
-                if is_grok
-                else "Demo preview: real mode spawns `codex login --device-auth` with isolated CODEX_HOME."
-            ),
+            "message": msg_map.get(ad, msg_map["codex"]),
             "_started": time.monotonic(),
             "_polls": 0,
         }
@@ -523,7 +553,7 @@ class DeviceLoginManager:
     ) -> Dict[str, Any]:
         ad = str(adapter or "codex").strip().lower()
         if ad not in DEVICE_LOGIN_ADAPTERS:
-            raise ValueError(f"Browser Device Login is supported for Codex and Grok, not {adapter!r}.")
+            raise ValueError(f"Browser Device Login is supported for Codex, Grok, AGY, and OpenCode, not {adapter!r}.")
         target = resolve_isolated_slot_dir(
             slot_dir,
             adapter=ad,
@@ -541,8 +571,9 @@ class DeviceLoginManager:
             display_profiles_root=self.display_profiles_root,
             home_dir=self.home_dir,
         )
-        label = "Grok" if ad == "grok" else "Codex"
-        default_url = GROK_DEVICE_URL if ad == "grok" else CODEX_DEVICE_URL
+        label = self._adapter_label(ad)
+        login_mode = "paste_code" if ad in PASTE_CODE_ADAPTERS else "device_code"
+        default_url = GROK_DEVICE_URL if ad == "grok" else ("" if ad == "agy" else CODEX_DEVICE_URL)
 
         # Terminate any prior pending login targeting the same slot to prevent lock contention.
         with self._lock:
@@ -572,9 +603,22 @@ class DeviceLoginManager:
         env["NO_COLOR"] = "1"
         env["TERM"] = "dumb"
 
+        if ad == "agy":
+            argv = [binary, "login", "--no-browser"]
+            stdin_mode = subprocess.PIPE
+            start_msg = "Starting `agy login --no-browser`…"
+        elif ad == "opencode":
+            argv = [binary, "auth", "login", "-p", "openai", "-m", "ChatGPT Pro/Plus (headless)"]
+            stdin_mode = subprocess.DEVNULL
+            start_msg = "Starting `opencode auth login`…"
+        else:
+            argv = [binary, "login", "--device-auth"]
+            stdin_mode = subprocess.DEVNULL
+            start_msg = f"Starting `{ad} login --device-auth`…"
+
         proc = self.popen_fn(
-            [binary, "login", "--device-auth"],
-            stdin=subprocess.DEVNULL,
+            argv,
+            stdin=stdin_mode,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -586,21 +630,25 @@ class DeviceLoginManager:
 
         sid = uuid.uuid4().hex[:12]
         ready = threading.Event()
+        done_evt = threading.Event()
         rec: Dict[str, Any] = {
             "session_id": sid,
             "adapter": ad,
+            "login_mode": login_mode,
             "slot_dir": display_slot,
             "status": "starting",
             "verification_url": default_url,
             "user_code": "",
             "logged_in": False,
             "demo": False,
-            "message": f"Starting `{ad} login --device-auth`…",
+            "message": start_msg,
             "error_detail": "",
             "_started": time.monotonic(),
             "_slot_path": target,
             "_proc": proc,
             "_ready": ready,
+            "_done": done_evt,
+            "_notified_success": False,
         }
         with self._lock:
             self._sessions[sid] = rec
@@ -613,10 +661,15 @@ class DeviceLoginManager:
                     for line in stream:
                         chunks.append(line)
                         joined = "".join(chunks[-40:])
-                        url, code = parse_device_auth_output(joined)
+                        url, code = parse_device_auth_output(joined, adapter=ad)
                         with self._lock:
                             if url and not (ad == "grok" and url == CODEX_DEVICE_URL):
                                 rec["verification_url"] = url
+                            if login_mode == "paste_code" and url:
+                                if rec["status"] == "starting":
+                                    rec["status"] = "awaiting_code"
+                                    rec["message"] = "Open the sign-in link in your browser, then paste the authorization code or callback URL below."
+                                ready.set()
                             if code:
                                 rec["user_code"] = code
                                 if rec["status"] == "starting":
@@ -627,6 +680,7 @@ class DeviceLoginManager:
                                 rec["status"] = "logged_in"
                                 rec["logged_in"] = True
                                 rec["message"] = f"{label} authenticated in isolated profile slot."
+                                self._notify_login_success(rec)
                                 ready.set()
                 rc = proc.wait(timeout=max(5, self.timeout_sec))
                 with self._lock:
@@ -634,6 +688,7 @@ class DeviceLoginManager:
                         rec["status"] = "logged_in"
                         rec["logged_in"] = True
                         rec["message"] = f"{label} authenticated in isolated profile slot."
+                        self._notify_login_success(rec)
                     elif rec["status"] != "logged_in":
                         detail = _sanitize_device_error(chunks)
                         rec["status"] = "failed"
@@ -667,6 +722,7 @@ class DeviceLoginManager:
                         rec["message"] = f"Device login error ({type(exc).__name__})."
             finally:
                 ready.set()
+                done_evt.set()
                 if proc.stdout is not None:
                     proc.stdout.close()
 
@@ -692,6 +748,40 @@ class DeviceLoginManager:
         with self._lock:
             return self._public_view(rec)
 
+    def submit_device_code(self, session_id: str, code: str, *, wait_sec: float = 3.0) -> Dict[str, Any]:
+        """Submit pasted OAuth authorization code / callback URL for `paste_code` sessions (e.g. AGY)."""
+        clean = str(code or "").strip()
+        if not clean or len(clean) > 2048 or any(ch in clean for ch in ("\n", "\r", "\0")):
+            raise ValueError("Enter a valid authorization code or callback URL.")
+        with self._lock:
+            rec = self._sessions.get(session_id)
+            if rec is None:
+                raise KeyError("Login session not found.")
+            if rec.get("demo"):
+                rec["status"] = "logged_in"
+                rec["logged_in"] = True
+                lbl = self._adapter_label(str(rec.get("adapter") or "agy"))
+                rec["message"] = f"Demo preview: simulated {lbl} authentication complete."
+                return self._public_view(rec)
+            if rec.get("login_mode") != "paste_code":
+                raise ValueError("This login session does not accept pasted codes.")
+            proc = rec.get("_proc")
+            if proc is None or proc.poll() is not None or proc.stdin is None:
+                raise ValueError("Login session already ended; click Retry to start a new link.")
+            try:
+                proc.stdin.write(clean + "\n")
+                proc.stdin.flush()
+                proc.stdin.close()
+            except OSError as exc:
+                raise ValueError(f"Could not deliver code to CLI ({type(exc).__name__}).") from exc
+            rec["status"] = "completing"
+            rec["message"] = "Exchanging authorization code…"
+            done_evt = rec.get("_done")
+        if isinstance(done_evt, threading.Event):
+            done_evt.wait(timeout=max(0.2, float(wait_sec)))
+        with self._lock:
+            return self._public_view(rec)
+
     def start_codex_login(
         self,
         slot_dir: Optional[str] = None,
@@ -705,12 +795,12 @@ class DeviceLoginManager:
             rec = self._sessions.get(session_id)
             if rec is None:
                 return None
-            if rec.get("demo"):
+            if rec.get("demo") and rec.get("login_mode") != "paste_code":
                 rec["_polls"] = int(rec.get("_polls", 0)) + 1
                 if rec["_polls"] >= 2 and not rec["logged_in"]:
                     rec["status"] = "logged_in"
                     rec["logged_in"] = True
-                    lbl = "Grok" if rec.get("adapter") == "grok" else "Codex"
+                    lbl = self._adapter_label(str(rec.get("adapter") or "codex"))
                     rec["message"] = f"Demo preview: simulated {lbl} device authentication complete."
             return self._public_view(rec)
 

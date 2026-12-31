@@ -8,9 +8,11 @@ import json
 import math
 import os
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import tomllib
 import urllib.error
@@ -543,39 +545,286 @@ def _apply_relay_cache(row, profile):
     return _decorate_token_row(merged)
 
 
+def _read_codex_window_cache(profile: Path):
+    """Read optional 5h/7d window snapshot written by `probe_codex_rate_limits` (`quota_live.json`)."""
+    path = profile / "quota_live.json"
+    out = unavailable()
+    try:
+        if profile.is_symlink() or path.is_symlink() or not path.is_file():
+            return out
+        mtime = int(path.stat().st_mtime)
+        with path.open("rb") as stream:
+            data = _obj(json.loads(stream.read(65537)))
+    except (OSError, ValueError, RecursionError):
+        return out
+    if str(data.get("source") or "").strip().lower() == "relay":
+        return out
+    for key, name in (("h5", "five_hour"), ("week", "weekly")):
+        pct = _number(data.get(key + "_pct"))
+        _window(out, name, pct, data.get(key + "_reset"))
+        if pct is not None:
+            out["source"] = "codex"
+    if not _has_window(out):
+        return unavailable()
+    out["updated_at"] = _epoch(data.get("updated_at")) or mtime
+    return out
+
+
 def read_codex_quota(codex_home=None):
     """Use the effective CODEX_HOME, defaulting to the CLI's home for standalone calls.
 
-    Session 5h/7d windows stay authoritative. Relay token numbers are read from the
-    local `quota_live.json` cache and never trigger a network call.
+    Session 5h/7d windows and live `codex app-server` window caches are compared by
+    freshest `updated_at`. Relay token numbers stay in `quota_live.json` without network calls.
     """
     profile = Path(codex_home or os.environ.get("CODEX_HOME") or "~/.codex").expanduser()
     root = profile / "sessions"
     files = []
     result = unavailable()
-    if root.is_symlink():
-        return _apply_relay_cache(result, profile)
-    for base, _, names in os.walk(root, followlinks=False):
-        for name in names:
-            if not name.endswith(".jsonl"):
-                continue
-            path = Path(base) / name
+    session_row = None
+    if not root.is_symlink():
+        for base, _, names in os.walk(root, followlinks=False):
+            for name in names:
+                if not name.endswith(".jsonl"):
+                    continue
+                path = Path(base) / name
+                try:
+                    if path.is_file() and not path.is_symlink():
+                        stat = path.stat()
+                        files.append((stat.st_mtime_ns, path, stat.st_size))
+                except OSError:
+                    continue
+        for stamp, path, size in sorted(files, reverse=True):
             try:
-                if path.is_file() and not path.is_symlink():
-                    stat = path.stat()
-                    files.append((stat.st_mtime_ns, path, stat.st_size))
+                row = _session(path, stamp, size)
             except OSError:
                 continue
-    for stamp, path, size in sorted(files, reverse=True):
-        try:
-            row = _session(path, stamp, size)
-        except OSError:
-            continue
-        if result["total_tokens"] is None:
-            result["total_tokens"] = row["total_tokens"]
-        if _has_window(row):
-            return dict(row, total_tokens=result["total_tokens"], updated_at=int(stamp // 1_000_000_000))
+            if result["total_tokens"] is None:
+                result["total_tokens"] = row["total_tokens"]
+            if _has_window(row):
+                session_row = dict(row, total_tokens=result["total_tokens"], updated_at=int(stamp // 1_000_000_000))
+                break
+
+    cached_win = _read_codex_window_cache(profile)
+    if session_row is not None and _has_window(cached_win):
+        if int(cached_win.get("updated_at") or 0) > int(session_row.get("updated_at") or 0):
+            return dict(cached_win, total_tokens=session_row.get("total_tokens"))
+        return session_row
+    if session_row is not None:
+        return session_row
+    if _has_window(cached_win):
+        return dict(cached_win, total_tokens=result["total_tokens"])
     return _apply_relay_cache(result, profile)
+
+
+def probe_codex_rate_limits(profile_dir, *, binary="codex", timeout_sec: float = 8.0):
+    """Query official Codex 5h/7d rate limits via `codex app-server` JSON-RPC (0 LLM tokens).
+
+    Skips custom relay profiles (which use `probe_codex_relay_quota`). Atomically writes
+    `<profile_dir>/quota_live.json` on success or returns `None` when unavailable.
+    """
+    prof = Path(profile_dir).expanduser()
+    if prof.is_symlink() or not prof.is_dir() or has_codex_relay_config(prof):
+        return None
+    target = prof / "quota_live.json"
+    if target.is_symlink():
+        return None
+    resolved = prof.resolve()
+    env = dict(os.environ, HOME=str(resolved), CODEX_HOME=str(resolved), NO_COLOR="1")
+    if os.name == "nt":
+        env["USERPROFILE"] = str(resolved)
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            [binary, "app-server"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=tempfile.gettempdir(),
+            env=env,
+        )
+        found: dict = {}
+        done = threading.Event()
+
+        def _reader() -> None:
+            stream = proc.stdout
+            if stream is None:
+                done.set()
+                return
+            try:
+                for raw in stream:
+                    line = raw.strip()
+                    if not line or not line.startswith("{"):
+                        continue
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(msg, dict) and msg.get("id") == 2:
+                        found["msg"] = msg
+                        done.set()
+                        return
+            except OSError:
+                pass
+            finally:
+                done.set()
+
+        t = threading.Thread(target=_reader, daemon=True)
+        t.start()
+        assert proc.stdin is not None
+        for req in (
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"clientInfo": {"name": "darkbox-foundry", "version": "0.4.5"}}},
+            {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}},
+        ):
+            proc.stdin.write(json.dumps(req) + "\n")
+            proc.stdin.flush()
+        done.wait(timeout=max(2.0, float(timeout_sec)))
+    except (OSError, ValueError):
+        return None
+    finally:
+        if proc is not None:
+            try:
+                if proc.stdin is not None:
+                    proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            try:
+                if proc.stdout is not None:
+                    proc.stdout.close()
+            except OSError:
+                pass
+
+    msg = _obj(found.get("msg"))
+    result = _obj(msg.get("result"))
+    rl = _obj(result.get("rateLimits"))
+    if not rl:
+        by_id = _obj(result.get("rateLimitsByLimitId"))
+        rl = _obj(by_id.get("codex")) or next((_obj(v) for v in by_id.values() if isinstance(v, dict)), {})
+    if not rl:
+        return None
+    payload: dict = {"source": "codex", "updated_at": int(time.time())}
+    for key, prefix, mins in (("primary", "h5", 300), ("secondary", "week", 10080)):
+        win = _obj(rl.get(key))
+        wmins = _number(win.get("windowDurationMins"))
+        if wmins is not None and int(round(wmins)) != mins:
+            continue
+        used = _number(win.get("usedPercent"))
+        if used is not None:
+            payload[f"{prefix}_pct"] = round(max(0.0, min(100.0, 100.0 - used)), 1)
+        res_at = _epoch(win.get("resetsAt"))
+        if res_at is not None:
+            payload[f"{prefix}_reset"] = res_at
+    if "h5_pct" not in payload and "week_pct" not in payload:
+        return None
+    plan = str(rl.get("planType") or "").strip()
+    if plan:
+        payload["subscription_tier"] = plan
+    _atomic_write_json(target, payload)
+    return payload
+
+
+def probe_agy_usage(profile_dir, *, binary="agy", timeout_sec: float = 10.0):
+    """Query official Antigravity (`agy`) 5h/7d quota via `agy usage --json` (0 LLM tokens).
+
+    Atomically writes `<profile_dir>/quota_live.json` on success or returns `None`.
+    """
+    prof = Path(profile_dir).expanduser()
+    if prof.is_symlink() or not prof.is_dir():
+        return None
+    target = prof / "quota_live.json"
+    if target.is_symlink():
+        return None
+    resolved = prof.resolve()
+    env = dict(os.environ, HOME=str(resolved), NO_COLOR="1")
+    if os.name == "nt":
+        env["USERPROFILE"] = str(resolved)
+    try:
+        res = subprocess.run(
+            [binary, "usage", "--json"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=tempfile.gettempdir(),
+            env=env,
+            timeout=max(2.0, float(timeout_sec)),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    try:
+        data = json.loads(res.stdout)
+    except ValueError:
+        return None
+    groups = _obj(_obj(_obj(data).get("command")).get("data")).get("groups")
+    if not isinstance(groups, list) or not groups:
+        return None
+    chosen = next(
+        (g for g in groups if isinstance(g, dict) and "gemini" in str(g.get("name") or "").lower()),
+        groups[0] if isinstance(groups[0], dict) else {},
+    )
+    buckets = chosen.get("buckets") if isinstance(chosen, dict) else None
+    if not isinstance(buckets, list):
+        return None
+    payload: dict = {"source": "agy", "updated_at": int(time.time())}
+    for b in buckets:
+        if not isinstance(b, dict):
+            continue
+        win = str(b.get("window") or "").strip().lower()
+        frac = _number(b.get("remaining_fraction"))
+        if frac is None:
+            continue
+        pct = round(max(0.0, min(100.0, frac * 100.0 if frac <= 1.0 else frac)), 1)
+        res_at = _epoch(b.get("reset_time"))
+        if win == "5h":
+            payload["h5_pct"] = pct
+            if res_at is not None:
+                payload["h5_reset"] = res_at
+        elif win in ("weekly", "7d", "week"):
+            payload["week_pct"] = pct
+            if res_at is not None:
+                payload["week_reset"] = res_at
+    if "h5_pct" not in payload and "week_pct" not in payload:
+        return None
+    if payload.get("week_pct") == 0.0 and payload.get("week_reset"):
+        payload["cooldown_resets_at"] = payload["week_reset"]
+    elif payload.get("h5_pct") == 0.0 and payload.get("h5_reset"):
+        payload["cooldown_resets_at"] = payload["h5_reset"]
+    _atomic_write_json(target, payload)
+    return payload
+
+
+def probe_slot_quota(adapter: str, profile_dir, *, which_fn=shutil.which, timeout_sec: float = 8.0):
+    """Unified zero-LLM-token quota probe for a single authenticated isolated profile slot."""
+    ad = str(adapter or "").strip().lower()
+    if ad == "grok":
+        if os.name != "posix":
+            return None
+        binary = which_fn("grok")
+        return probe_grok_billing(profile_dir, binary=binary, timeout_sec=timeout_sec) if binary else None
+    if ad == "agy":
+        binary = which_fn("agy")
+        return probe_agy_usage(profile_dir, binary=binary, timeout_sec=timeout_sec) if binary else None
+    if ad == "codex":
+        if has_codex_relay_config(profile_dir):
+            return probe_codex_relay_quota(profile_dir, timeout_sec=min(5.0, float(timeout_sec)))
+        binary = which_fn("codex")
+        return probe_codex_rate_limits(profile_dir, binary=binary, timeout_sec=timeout_sec) if binary else None
+    return None
 
 
 def read_agy_quota(profile_dir=None):

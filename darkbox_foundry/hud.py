@@ -207,6 +207,9 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .device-box-actions{display:inline-flex;align-items:center;gap:6px}
 .device-code{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
 .device-code strong{font:700 20px/1.2 var(--mono);letter-spacing:2px;padding:6px 12px;border-radius:8px;background:#101113;border:1px solid #595a5c;color:#fff}
+.device-paste{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.device-paste input{flex:1 1 240px;min-width:0;min-height:32px;padding:5px 9px;font:12.5px var(--mono)}
+.git-auth-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid rgba(148,163,184,.16)}
 @media(max-width:460px){
  #accountsModal .acc-wrap{max-height:90dvh}
  #accountsModal .acc-head,#accountsModal .acc-foot,#accountsModal .acc-body{padding:8px 10px;gap:6px}
@@ -838,6 +841,11 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  <div class="git-card" id="gitStatusCard">
   <div class="spread"><b>Workspace Repository</b><button type="button" class="acc-mini" id="gitRefreshBtn">Refresh</button></div>
   <div class="git-meta" id="gitMeta">Loading…</div>
+  <div class="git-auth-row" id="gitAuthRow">
+   <span class="sub" id="gitAuthBadge">Checking host Git auth…</span>
+   <button type="button" class="acc-mini primary" id="gitHubLoginBtn" hidden>Sign in to GitHub</button>
+  </div>
+  <div id="gitDeviceBox" class="device-box" hidden></div>
   <ul class="git-commits" id="gitCommits"></ul>
  </div>
  <div class="git-card">
@@ -1615,12 +1623,37 @@ $('newBtn').onclick=()=>{
 };
 $('cancelBtn').onclick=()=>$('projectModal').close();
 $('closeBtn').onclick=()=>$('fileModal').close();
-let lastGitStatus=null;
+let lastGitStatus=null, ghLoginPollTimer=null;
+function stopGhLoginPoll(){
+  if(ghLoginPollTimer){clearInterval(ghLoginPollTimer);ghLoginPollTimer=null;}
+}
 function showGitBanner(msg,tone=''){
   const el=$('gitBanner');
   el.hidden=!msg;
   el.className='acc-banner'+(tone?' '+tone:'');
   el.textContent=msg||'';
+}
+function renderGitDeviceBox(sess){
+  const box=$('gitDeviceBox');
+  if(!box)return;
+  if(!sess){box.hidden=true;box.className='device-box';box.innerHTML='';return;}
+  box.hidden=false;
+  const done=!!sess.logged_in||sess.status==='logged_in';
+  const failed=sess.status==='failed';
+  box.className='device-box'+(done?' done':failed?' failed':'');
+  const badge=done?'<span class="acc-badge ok">Logged in</span>':failed?'<span class="acc-badge off">Failed</span>':'<span class="acc-badge off">Waiting for browser login…</span>';
+  const url=sess.verification_url||'https://github.com/login/device';
+  const code=sess.user_code||'';
+  box.innerHTML=`
+    <div class="device-box-head"><b>GitHub Device Login</b><span class="device-box-actions">${badge}<button type="button" class="slot-rm" id="closeGhBoxBtn" aria-label="Close" title="Close">×</button></span></div>
+    <p class="sub">${esc(sess.message||'')}</p>
+    ${done?'':`<div>1. Open <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)} ↗</a></div>`}
+    ${code&&!done?`<div class="device-code"><span>2. Enter one-time code:</span><strong>${esc(code)}</strong><button type="button" class="acc-mini" id="copyGhCodeBtn">Copy Code</button></div>`:''}
+  `;
+  const cp=$('copyGhCodeBtn');
+  if(cp)cp.onclick=()=>copyText(code,'Copied GitHub device code');
+  const cl=$('closeGhBoxBtn');
+  if(cl)cl.onclick=()=>{stopGhLoginPoll();renderGitDeviceBox(null);};
 }
 function renderGitStatus(st){
   lastGitStatus=st;
@@ -1635,6 +1668,27 @@ function renderGitStatus(st){
     bits.push('<span>Not a Git repository yet (will initialize on Push).</span>');
   }
   $('gitMeta').innerHTML=bits.join('');
+  const ga=st.git_auth||{};
+  const authEl=$('gitAuthBadge'), loginBtn=$('gitHubLoginBtn');
+  if(st.demo){
+    authEl.innerHTML='<span class="acc-badge">Demo · no host Git auth</span>';
+    loginBtn.hidden=true;
+  }else if(ga.connected&&ga.method==='gh'){
+    authEl.innerHTML=`<span class="acc-badge ok">✓ GitHub connected${ga.user?' ('+esc(ga.user)+')':''}</span> <span class="sub">Leave Token blank to push directly.</span>`;
+    loginBtn.hidden=true;
+  }else if(ga.connected){
+    authEl.innerHTML='<span class="acc-badge ok">✓ Host Git credentials ready</span> <span class="sub">Leave Token blank to push directly.</span>';
+    loginBtn.hidden=true;
+  }else if(ga.gh_installed){
+    authEl.innerHTML='<span class="acc-badge off">Not signed in to GitHub on host</span>';
+    loginBtn.hidden=false;
+  }else{
+    authEl.innerHTML='<span class="acc-badge off">No host Git login (paste a one-time PAT or install gh)</span>';
+    loginBtn.hidden=true;
+  }
+  if(st.github_login&&(st.github_login.status==='awaiting_auth'||st.github_login.status==='starting')){
+    renderGitDeviceBox(st.github_login);
+  }
   $('gitCommits').innerHTML=(st.recent_commits||[]).map(c=>`<li>${esc(c)}</li>`).join('');
   if(!$('gitRemoteUrl').value.trim()&&st.remote_url)$('gitRemoteUrl').value=st.remote_url;
   if(!$('gitPushBranch').value.trim())$('gitPushBranch').value=st.suggested_branch||st.branch||'darkbox/sync';
@@ -1644,17 +1698,21 @@ function renderGitStatus(st){
   if(st.demo)showGitBanner('Demo preview: Git pull and push are disabled (Download .zip still works).','');
   else if(st.running||latest.running)showGitBanner('Wait for the current run to finish before pulling or pushing.','warn');
 }
-async function loadGitStatus(){
-  $('gitMeta').textContent=tr('Loading…');
+async function loadGitStatus(sid=''){
+  if(!sid)$('gitMeta').textContent=tr('Loading…');
   try{
-    const r=await fetch('/api/git/status',{cache:'no-store'});
+    const url=sid?'/api/git/status?session_id='+encodeURIComponent(sid):'/api/git/status';
+    const r=await fetch(url,{cache:'no-store'});
     const data=await r.json();
     if(!data.ok)throw Error(data.error||r.statusText);
     renderGitStatus(data);
-  }catch(e){showGitBanner('Failed to read Git status: '+e.message,'warn');}
+    return data;
+  }catch(e){showGitBanner('Failed to read Git status: '+e.message,'warn');return null;}
 }
 $('gitBtn').onclick=async()=>{
+  stopGhLoginPoll();
   showGitBanner('');
+  renderGitDeviceBox(null);
   $('gitPrLink').hidden=true;
   $('gitRemoteUrl').value='';
   $('gitPushBranch').value='';
@@ -1662,8 +1720,33 @@ $('gitBtn').onclick=async()=>{
   $('gitModal').showModal();
   await loadGitStatus();
 };
-$('closeGitBtn').onclick=()=>$('gitModal').close();
+$('closeGitBtn').onclick=()=>{stopGhLoginPoll();$('gitModal').close();};
+$('gitModal').addEventListener('close',stopGhLoginPoll);
 $('gitRefreshBtn').onclick=()=>loadGitStatus();
+$('gitHubLoginBtn').onclick=async()=>{
+  stopGhLoginPoll();
+  $('gitHubLoginBtn').disabled=true;
+  renderGitDeviceBox({status:'starting',verification_url:'https://github.com/login/device',user_code:'',logged_in:false,message:'Starting GitHub Device Login…'});
+  try{
+    const res=await post('/api/git/login',{});
+    if(!res||!res.session){renderGitDeviceBox(null);return;}
+    renderGitDeviceBox(res.session);
+    if(!res.session.logged_in){
+      const sid=res.session.session_id;
+      ghLoginPollTimer=setInterval(async()=>{
+        if(!$('gitModal').open){stopGhLoginPoll();return;}
+        const st=await loadGitStatus(sid);
+        if(st?.github_login){
+          renderGitDeviceBox(st.github_login);
+          if(st.github_login.logged_in||st.github_login.status==='failed'){
+            stopGhLoginPoll();
+            if(st.github_login.logged_in)showGitBanner(st.github_login.message||'Signed in to GitHub.','good');
+          }
+        }
+      },2000);
+    }
+  }finally{$('gitHubLoginBtn').disabled=false;}
+};
 $('gitUsePrBranch').onclick=()=>{if(lastGitStatus)$('gitPushBranch').value=lastGitStatus.suggested_branch||'darkbox/sync';};
 $('gitUseCurBranch').onclick=()=>{if(lastGitStatus)$('gitPushBranch').value=lastGitStatus.branch||'main';};
 $('gitPullBtn').onclick=async()=>{
@@ -1784,9 +1867,28 @@ async function switchProject(mode){
 }
 $('stopSwitch').onclick=()=>switchProject('stop_and_switch');
 $('spawnSeparate').onclick=()=>switchProject('spawn_separate');
-let accountsDraft=null, devicePollTimer=null, activeDeviceSession=null;
+let accountsDraft=null, devicePollTimer=null, activeDeviceSession=null, autoQuotaTimers=[];
+function stopAutoQuotaTimers(){
+  for(const t of autoQuotaTimers)clearTimeout(t);
+  autoQuotaTimers=[];
+}
 function stopDevicePoll(){
   if(devicePollTimer){clearInterval(devicePollTimer);devicePollTimer=null;}
+}
+function scheduleAutoQuotaPoll(){
+  stopAutoQuotaTimers();
+  if(!accountsDraft||accountsDraft.demo||!$('accountsModal').open)return;
+  const needsQuota=(accountsDraft.vendors||[]).some(v=>
+    ['codex','agy','grok'].includes(v.adapter)&&(v.slots||[]).some(s=>{
+      if(!s.authenticated)return false;
+      const q=s.quota||{};
+      return !Number.isFinite(q.five_hour_pct)&&!Number.isFinite(q.weekly_pct)&&!Number.isFinite(q.remaining_tokens);
+    })
+  );
+  if(!needsQuota)return;
+  for(const ms of [3500,8500]){
+    autoQuotaTimers.push(setTimeout(()=>{if($('accountsModal').open)loadAccounts(true);},ms));
+  }
 }
 function showAccBanner(msg,tone=''){
   const el=$('accountsBanner');
@@ -1851,29 +1953,69 @@ function renderDeviceBox(sess){
   }
   activeDeviceSession=sess;
   box.hidden=false;
+  const ad=String(sess.adapter||'codex').toLowerCase();
+  const adLabel={grok:'Grok',agy:'AGY',opencode:'OpenCode',claude:'Claude',codex:'Codex'}[ad]||ad;
+  const closeBtn=`<button type="button" class="slot-rm" id="closeDeviceBoxBtn" aria-label="Close" title="Close">×</button>`;
+  if(sess.login_mode==='manual_cmd'){
+    const v=(accountsDraft?.vendors||[]).find(item=>item.adapter===ad)||{adapter:ad,login_cmd:`${ad} login`,install_hint:''};
+    const p=sess.slot_dir||'';
+    const cmd=slotLoginCommand(v,p);
+    box.className='device-box';
+    box.innerHTML=`
+      <div class="device-box-head"><b>${esc(adLabel)} Terminal Login (${esc(p)})</b><span class="device-box-actions">${closeBtn}</span></div>
+      <p class="sub">${esc(sess.message||'Run this command in your host terminal to sign in this isolated profile:')}</p>
+      <div class="device-code"><span class="acc-cmd"><code>${esc(slotLoginCommand(v,p))}</code></span><button type="button" class="acc-mini" data-copy-slot-cmd="inline" id="copyManualCmdBtn">Copy</button></div>
+    `;
+    const cp=$('copyManualCmdBtn');
+    if(cp)cp.onclick=()=>copyText(cmd,`Copied login command for ${String(p).split('/').pop()||p}`);
+    const dismissBtn=$('closeDeviceBoxBtn');
+    if(dismissBtn)dismissBtn.onclick=()=>{stopDevicePoll();renderDeviceBox(null);};
+    mountDeviceBox(sess);
+    return;
+  }
   const done=!!sess.logged_in||sess.status==='logged_in';
   const failed=sess.status==='failed';
   const starting=sess.status==='starting';
+  const pasteMode=sess.login_mode==='paste_code'||ad==='agy';
   box.className='device-box'+(done?' done':failed?' failed':'');
-  const adLabel=(sess.adapter==='grok'?'Grok':'Codex');
-  const badge=done?'<span class="acc-badge ok">Logged in</span>':failed?'<span class="acc-badge off">Failed</span>':'<span class="acc-badge off">Waiting for browser login…</span>';
-  const url=sess.verification_url||(sess.adapter==='grok'?'https://accounts.x.ai/oauth2/device':'https://auth.openai.com/codex/device');
+  const badge=done?'<span class="acc-badge ok">Logged in</span>':failed?'<span class="acc-badge off">Failed</span>':(sess.status==='completing'?'<span class="acc-badge off">Verifying…</span>':'<span class="acc-badge off">Waiting for browser login…</span>');
+  const defaultUrl=ad==='grok'?'https://accounts.x.ai/oauth2/device':(ad==='agy'?'':'https://auth.openai.com/codex/device');
+  const url=sess.verification_url||defaultUrl;
   const code=sess.user_code||'';
   const retryBtn=failed?`<button type="button" class="acc-mini" id="retryDeviceLoginBtn">Retry</button>`:'';
-  const closeBtn=`<button type="button" class="slot-rm" id="closeDeviceBoxBtn" aria-label="Close" title="Close">×</button>`;
+  const step1=!done&&!starting&&url?`<div>1. Open <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)} ↗</a></div>`:'';
+  const step2=done||starting?'':(pasteMode
+    ?`<form class="device-paste" id="pasteCodeForm"><input id="pasteCodeInput" required autocomplete="off" placeholder="Paste authorization code or callback URL"><button type="submit" class="acc-mini primary" id="submitPasteCodeBtn">Submit Code</button></form>`
+    :(code?`<div class="device-code"><span>2. Enter one-time code:</span><strong>${esc(code)}</strong><button type="button" class="acc-mini" id="copyDeviceCodeBtn">Copy Code</button></div>`:''));
   box.innerHTML=`
     <div class="device-box-head"><b>${esc(adLabel)} Device Login (${esc(sess.slot_dir)})</b><span class="device-box-actions">${badge}${retryBtn}${closeBtn}</span></div>
     <p class="sub">${esc(sess.message||'')}</p>
-    ${done||starting?'':`<div>1. Open <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)} ↗</a></div>`}
-    ${code&&!done?`<div class="device-code"><span>2. Enter one-time code:</span><strong>${esc(code)}</strong><button type="button" class="acc-mini" id="copyDeviceCodeBtn">Copy Code</button></div>`:''}
+    ${step1}${step2}
   `;
   const copyBtn=$('copyDeviceCodeBtn');
   if(copyBtn) copyBtn.onclick=()=>copyText(code,`Copied ${adLabel} device code`);
+  const pasteForm=$('pasteCodeForm');
+  if(pasteForm){
+    pasteForm.onsubmit=async e=>{
+      e.preventDefault();
+      const val=$('pasteCodeInput')?.value.trim()||'';
+      if(!val)return;
+      const btn=$('submitPasteCodeBtn');
+      if(btn)btn.disabled=true;
+      const res=await post('/api/accounts/connect',{action:'submit_device_code',session_id:sess.session_id,code:val});
+      if(btn)btn.disabled=false;
+      if(res?.session){
+        renderDeviceBox(res.session);
+        if(res.accounts){mergeAccountStatusPreservingDraft(res.accounts);renderAccountsModal();}
+        if(res.session.logged_in){stopDevicePoll();scheduleAutoQuotaPoll();}
+      }
+    };
+  }
   const dismissBtn=$('closeDeviceBoxBtn');
   if(dismissBtn) dismissBtn.onclick=()=>{stopDevicePoll();renderDeviceBox(null);};
   const retry=$('retryDeviceLoginBtn');
   if(retry) retry.onclick=()=>{
-    const v=(accountsDraft?.vendors||[]).find(item=>item.adapter===(sess.adapter||'codex'));
+    const v=(accountsDraft?.vendors||[]).find(item=>item.adapter===ad);
     if(v)startCodexDeviceLogin(v,sess.slot_dir);
   };
   mountDeviceBox(sess);
@@ -2040,10 +2182,11 @@ function renderAccountsModal(){
       const rm=v.profile_dirs.length>1?`<button type="button" class="slot-rm" title="Remove account slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
       const identity=p+(authed&&detail.email?' · '+detail.email:'');
       const pill=`<span class="${pillCls}"><span class="${markCls}">${mark}</span><span class="identity" title="${esc(identity)}">${esc(p)}${authed&&detail.email?' <span class="slot-email">· '+esc(detail.email)+'</span>':''}</span>${qBadge}</span>`;
-      const adTitle=v.adapter==='grok'?'Grok':'Codex';
-      const rowLogin=v.supports_device_login
-        ?`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-device-slot="${idx}:${si}" aria-label="Device Login for ${esc(p)}" title="Run ${esc(adTitle)} Device Login for ${esc(p)}">${authed?'Re-login':'Device Login'}</button>`
-        :`<button type="button" class="acc-mini slot-login" data-copy-slot-cmd="${idx}:${si}" aria-label="Copy login command for ${esc(p)}" title="${esc(slotLoginCommand(v,p))}">Copy login</button>`;
+      const adTitle={grok:'Grok',agy:'AGY',opencode:'OpenCode',claude:'Claude',codex:'Codex'}[v.adapter]||v.adapter;
+      const canInline=Boolean(v.supports_device_login&&(v.installed||d.demo));
+      const rowLogin=canInline
+        ?`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-device-slot="${idx}:${si}" aria-label="Device Login for ${esc(p)}" title="Run ${esc(adTitle)} Device Login for ${esc(p)}">${authed?'Re-login':'Sign in'}</button>`
+        :`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-manual-slot="${idx}:${si}" aria-label="Show login command for ${esc(p)}" title="${esc(slotLoginCommand(v,p))}">${authed?'Re-login':'Sign in'}</button>`;
       let pairTip='';
       if(curRole.endsWith('_backup')){
         const primaries=curRole==='builder_backup'?bp:curRole==='judge_backup'?jp:ap;
@@ -2062,8 +2205,7 @@ function renderAccountsModal(){
         <option value="advisor" ${curRole==='advisor'?'selected':''} ${v.supports_copilot?'':'disabled'}>Command Advisor</option>
         ${curRole==='advisor_backup'?'<option value="advisor_backup" selected>Advisor · Backup</option>':''}
       </select>`;
-      const command=v.supports_device_login?'':`<span class="acc-cmd"><code>${esc(slotLoginCommand(v,p))}</code></span>`;
-      return `<div class="slot-row" data-slot-adapter="${esc(v.adapter)}" data-slot-path="${esc(p)}">${pill}<span class="slot-actions">${rowLogin}${roleSelect}${rm}</span></div>${command}`;
+      return `<div class="slot-row" data-slot-adapter="${esc(v.adapter)}" data-slot-path="${esc(p)}">${pill}<span class="slot-actions">${rowLogin}${roleSelect}${rm}</span></div>`;
     }).join('');
     return `<div class="acc-card" data-vendor="${esc(v.adapter)}">
       <div class="acc-top" data-position="CLI ${idx+1} of ${d.vendors.length}${idx+1<d.vendors.length?' ↓':''}">
@@ -2129,11 +2271,16 @@ function renderAccountsModal(){
       }
     };
   }
-  for(const btn of $('accountsList').querySelectorAll('button[data-copy-slot-cmd]')){
+  for(const btn of $('accountsList').querySelectorAll('button[data-manual-slot]')){
     btn.onclick=()=>{
-      const [vi,si]=btn.dataset.copySlotCmd.split(':').map(Number);
+      const [vi,si]=btn.dataset.manualSlot.split(':').map(Number);
       const v=accountsDraft.vendors[vi], p=v.profile_dirs[si];
-      copyText(slotLoginCommand(v,p),`Copied login command for ${slotName(p)}`);
+      stopDevicePoll();
+      const note=(!v.installed&&!accountsDraft.demo)
+        ?`\`${v.adapter}\` CLI is not installed on PATH (${v.install_hint||'install CLI first'}). After installing, run:`
+        :'Run this command in your host terminal to sign in this isolated profile:';
+      renderDeviceBox({adapter:v.adapter,slot_dir:p,login_mode:'manual_cmd',status:'manual',message:note});
+      $('codexDeviceBox')?.scrollIntoView({behavior:'smooth',block:'nearest'});
     };
   }
   for(const btn of $('accountsList').querySelectorAll('button[data-import-one]')){
@@ -2200,10 +2347,11 @@ async function loadAccounts(preserveDraft=false){
       if(changed)warns.unshift('Shared profiles were separated in this draft. Import your home login for the main profile and sign in separately for each new slot.');
       showAccBanner(warns[0]||'',warns.length?'warn':'');
       const liveSess=(data.device_sessions||[]).slice(-1)[0];
-      if(liveSess&&liveSess.status==='awaiting_auth') renderDeviceBox(liveSess);
+      if(liveSess&&(liveSess.status==='awaiting_auth'||liveSess.status==='awaiting_code')) renderDeviceBox(liveSess);
       else renderDeviceBox(null);
     }
     renderAccountsModal();
+    if(!preserveDraft)scheduleAutoQuotaPoll();
   }catch(e){showAccBanner('Failed to load accounts: '+e.message,'warn');}
 }
 async function importHomeLogin(adapter=''){
@@ -2218,11 +2366,12 @@ async function importHomeLogin(adapter=''){
 async function startCodexDeviceLogin(vendor,targetSlot=''){
   stopDevicePoll();
   const ad=vendor.adapter||'codex';
-  const adLabel=ad==='grok'?'Grok':'Codex';
+  const adLabel={grok:'Grok',agy:'AGY',opencode:'OpenCode',codex:'Codex'}[ad]||ad;
   const unauth=(vendor.profile_dirs||[]).find(p=>!(vendor.slots||[]).find(s=>s.path===p&&s.authenticated));
   const slot=targetSlot||unauth||(vendor.profile_dirs&&vendor.profile_dirs[0])||`~/.darkbox-profiles/${ad}-main`;
   renderDeviceBox({
     adapter:ad,
+    login_mode:ad==='agy'?'paste_code':'device_code',
     slot_dir:slot,
     status:'starting',
     verification_url:'',
@@ -2238,7 +2387,11 @@ async function startCodexDeviceLogin(vendor,targetSlot=''){
   }
   renderDeviceBox(res.session);
   $('codexDeviceBox')?.scrollIntoView({behavior:'smooth',block:'nearest'});
-  if(!res.session.logged_in){
+  if(res.session.logged_in){
+    scheduleAutoQuotaPoll();
+    return;
+  }
+  if(res.session.login_mode!=='paste_code'){
     const sid=res.session.session_id;
     devicePollTimer=setInterval(async()=>{
       if(!$('accountsModal').open){stopDevicePoll();return;}
@@ -2249,6 +2402,7 @@ async function startCodexDeviceLogin(vendor,targetSlot=''){
         if(data.ok){mergeAccountStatusPreservingDraft(data);renderAccountsModal();}
         if(data.session&&(data.session.logged_in||data.session.status==='failed')){
           stopDevicePoll();
+          if(data.session.logged_in)scheduleAutoQuotaPoll();
         }
       }catch(_e){}
     },2000);
@@ -2275,8 +2429,8 @@ $('accountsBtn').onclick=async()=>{
   $('accountsList').parentElement.scrollTop=0;
   await loadAccounts(false);
 };
-$('closeAccountsBtn').onclick=$('cancelAccountsBtn').onclick=()=>{stopDevicePoll();$('accountsModal').close();};
-$('accountsModal').addEventListener('close',stopDevicePoll);
+$('closeAccountsBtn').onclick=$('cancelAccountsBtn').onclick=()=>{stopDevicePoll();stopAutoQuotaTimers();$('accountsModal').close();};
+$('accountsModal').addEventListener('close',()=>{stopDevicePoll();stopAutoQuotaTimers();});
 $('importHomeBtn').onclick=()=>importHomeLogin('');
 $('refreshQuotaBtn').onclick=()=>refreshQuota('');
 $('refreshAccountsBtn').onclick=()=>loadAccounts(true);
@@ -2458,7 +2612,7 @@ const vi={
  'HUD is up. Demo preview does not use host CLI logins.':'Bảng điều khiển đang hoạt động. Bản mô phỏng không dùng tài khoản CLI trên máy chủ.',
  'The foundry loop is idle. This is not an account login.':'Hệ thống đang nghỉ. Trạng thái này không cho biết bạn đã đăng nhập hay chưa.',
  '⚠ OpenCode lacks a native read-only CLI flag and is disabled for Host Zone 2 Judges (switch judge_backend to docker or pick another vendor).':'⚠ OpenCode không hỗ trợ chế độ chỉ đọc nên không thể làm giám khảo vùng 2 trên máy chạy Foundry. Hãy đặt judge_backend thành docker hoặc chọn nhà cung cấp khác.',
- 'Copied login command':'Đã sao chép lệnh đăng nhập','Copied Codex device code':'Đã sao chép mã thiết bị Codex','Copied Grok device code':'Đã sao chép mã thiết bị Grok',
+ 'Copied login command':'Đã sao chép lệnh đăng nhập','Copied Codex device code':'Đã sao chép mã thiết bị Codex','Copied Grok device code':'Đã sao chép mã thiết bị Grok','Copied OpenCode device code':'Đã sao chép mã thiết bị OpenCode','Copied GitHub device code':'Đã sao chép mã thiết bị GitHub',
  'Demo preview: simulated $HOME OAuth import (host files untouched).':'Mô phỏng nhập phiên OAuth từ $HOME. Không thay đổi tệp trên máy chủ.',
  'Role changes queued until the current run finishes.':'Đã xếp hàng đổi vai trò. Sẽ áp dụng khi lượt này kết thúc.',
  'Saving again replaces the queued changes.':'Lưu lại sẽ thay thế thay đổi đang chờ.',
@@ -2466,9 +2620,9 @@ const vi={
  'Demo preview: roles applied in memory (host files untouched).':'Đã áp dụng vai trò trong bộ nhớ mô phỏng. Không thay đổi tệp trên máy chủ.',
  'Demo preview: real mode spawns `codex login --device-auth` with isolated CODEX_HOME.':'Đang mô phỏng. Khi chạy thật, hệ thống dùng `codex login --device-auth` với CODEX_HOME riêng.',
  'Demo preview: simulated Codex device authentication complete.':'Đã mô phỏng xong việc xác thực thiết bị Codex.',
- 'Starting `codex login --device-auth`…':'Đang chạy `codex login --device-auth`…','Starting `grok login --device-auth`…':'Đang chạy `grok login --device-auth`…',
- 'Codex authenticated in isolated profile slot.':'Đã xác thực Codex trong hồ sơ riêng.','Grok authenticated in isolated profile slot.':'Đã xác thực Grok trong hồ sơ riêng.',
- 'Open the verification link and enter the one-time code.':'Mở liên kết xác thực và nhập mã dùng một lần.',
+ 'Starting `codex login --device-auth`…':'Đang chạy `codex login --device-auth`…','Starting `grok login --device-auth`…':'Đang chạy `grok login --device-auth`…','Starting `agy login --no-browser`…':'Đang chạy `agy login --no-browser`…','Starting `opencode auth login`…':'Đang chạy `opencode auth login`…','Starting GitHub Device Login…':'Đang mở đăng nhập thiết bị GitHub…',
+ 'Codex authenticated in isolated profile slot.':'Đã xác thực Codex trong hồ sơ riêng.','Grok authenticated in isolated profile slot.':'Đã xác thực Grok trong hồ sơ riêng.','AGY authenticated in isolated profile slot.':'Đã xác thực AGY trong hồ sơ riêng.','OpenCode authenticated in isolated profile slot.':'Đã xác thực OpenCode trong hồ sơ riêng.',
+ 'Open the verification link and enter the one-time code.':'Mở liên kết xác thực và nhập mã dùng một lần.','Open the sign-in link in your browser, then paste the authorization code or callback URL below.':'Mở liên kết đăng nhập trên trình duyệt, sau đó dán mã xác thực (hoặc URL callback) vào ô bên dưới.','Open GitHub in your browser and enter the one-time code.':'Mở GitHub trên trình duyệt và nhập mã dùng một lần.','Exchanging authorization code…':'Đang xác thực mã…','Paste authorization code or callback URL':'Dán mã xác thực hoặc URL callback','Submit Code':'Xác nhận mã','Verifying…':'Đang xác thực…','Sign in to GitHub':'Đăng nhập GitHub','GitHub Device Login':'Đăng nhập thiết bị GitHub','Checking host Git auth…':'Đang kiểm tra xác thực Git trên máy chủ…','Leave Token blank to push directly.':'Bỏ trống ô Token để đẩy thẳng lên GitHub.','Not signed in to GitHub on host':'Chưa đăng nhập GitHub trên máy chủ','No host Git login (paste a one-time PAT or install gh)':'Chưa đăng nhập Git trên máy chủ (dán PAT dùng một lần hoặc cài gh)','Demo · no host Git auth':'Mô phỏng · không dùng Git máy chủ','✓ Host Git credentials ready':'✓ Đã có xác thực Git trên máy chủ','Run this command in your host terminal to sign in this isolated profile:':'Chạy lệnh này trên terminal máy chủ để đăng nhập hồ sơ riêng này:',
  'Device login timed out before authorization completed.':'Đã hết thời gian đăng nhập thiết bị trước khi cấp quyền xong.',
  'No new $HOME OAuth sessions were copied (already imported or not logged in on $HOME).':'Không có phiên OAuth mới để sao chép. Phiên đã được nhập hoặc bạn chưa đăng nhập trong $HOME.',
  'Reloaded live roster in memory (no config file path attached).':'Đã cập nhật danh sách trong bộ nhớ. Chưa liên kết tệp cấu hình.',
@@ -2494,7 +2648,7 @@ const vi={
  'Assign another profile or turn off its role before removing this slot.':'Chọn hồ sơ khác hoặc bỏ chọn vai trò trước khi xóa hồ sơ này.',
  'Shared profiles were separated in this draft. Import your home login for the main profile and sign in separately for each new slot.':'Các hồ sơ dùng chung đã được tách trong bản nháp. Nhập phiên đăng nhập chính rồi đăng nhập riêng từng hồ sơ mới.',
  '1. Open':'1. Mở','2. Enter one-time code:':'2. Nhập mã dùng một lần:','Importing $HOME OAuth session(s)…':'Đang nhập phiên OAuth từ $HOME…',
- 'Starting Codex Device Login…':'Đang đăng nhập Codex bằng thiết bị…','Starting Grok Device Login…':'Đang đăng nhập Grok bằng thiết bị…','Grok login updated.':'Đã cập nhật đăng nhập Grok.','Complete sign-in in your browser using the verification link and one-time code below.':'Hoàn tất đăng nhập trong trình duyệt bằng liên kết và mã dùng một lần bên dưới.',
+ 'Starting Codex Device Login…':'Đang đăng nhập Codex bằng thiết bị…','Starting Grok Device Login…':'Đang đăng nhập Grok bằng thiết bị…','Starting AGY Device Login…':'Đang mở liên kết đăng nhập AGY…','Starting OpenCode Device Login…':'Đang đăng nhập OpenCode bằng thiết bị…','Grok login updated.':'Đã cập nhật đăng nhập Grok.','Complete sign-in in your browser using the verification link and one-time code below.':'Hoàn tất đăng nhập trong trình duyệt bằng liên kết và mã dùng một lần bên dưới.',
  'Applies the roster in memory. No config file is attached.':'Áp dụng danh sách trong bộ nhớ. Chưa liên kết tệp cấu hình.',
  'Changes last until shutdown. To save roles, start with foundry -c foundry.toml serve and assign them there.':'Thay đổi chỉ có hiệu lực đến khi tắt. Để lưu, chạy foundry -c foundry.toml serve rồi gán vai trò trong phiên đó.',
  'CLI not on PATH':'Không tìm thấy CLI trên PATH','Profile ready':'Hồ sơ sẵn sàng','Demo round started. No AI connected.':'Đã bắt đầu vòng mô phỏng. Chưa kết nối AI.',
@@ -2568,6 +2722,8 @@ function tr(s){
   if(document.documentElement.lang!=='vi')return s;
   return vi[s]??s.replace(/^Manage all 5 CLIs \((.+) builders · (.+) judges\) without hand-editing foundry.toml\.$/,(_,b,j)=>`Nhóm xây dựng chạy ${b==='local'?'trên máy chạy Foundry':b==='docker'?'trong Docker':'qua SSH'}. Giám khảo chạy ${j==='host'?'trên máy chạy Foundry':'trong Docker'}.`)
     .replace(/^(\d+) accounts? temporarily benched$/,'Đang tạm rút $1 tài khoản')
+    .replace(/^Refreshed Codex quota for (\d+) profile\(s\)\.$/,'Đã cập nhật hạn mức Codex cho $1 hồ sơ.')
+    .replace(/^Refreshed AGY quota for (\d+) profile\(s\)\.$/,'Đã cập nhật hạn mức AGY cho $1 hồ sơ.')
     .replace(/^Refreshed Codex relay quota for (\d+) profile\(s\)\.$/,'Đã cập nhật số dư token cho $1 hồ sơ chuyển tiếp Codex.')
     .replace(/^Refreshed quota for (\d+) profile\(s\)\.$/,'Đã cập nhật hạn mức cho $1 hồ sơ.')
     .replace(/^Refreshed Grok quota for (\d+) profile\(s\)\.$/,'Đã cập nhật hạn mức Grok cho $1 hồ sơ.')
@@ -2597,9 +2753,15 @@ function tr(s){
     .replace(/^Each profile can serve one role: moved (.+) to (.+)\.$/,'Mỗi hồ sơ một vai trò: đã chuyển $1 sang $2.')
     .replace(/^Moved (.+) to (.+) so (.+) is now unassigned\.$/,'Đã chuyển $1 sang $2; $3 hiện không gán vai trò.')
     .replace(/^Turned off (.+) because its last profile was unassigned\.$/,'Đã tắt vai trò $1 do bỏ gán hồ sơ cuối cùng.')
-    .replace(/^Run (Codex|Grok) Device Login for /,'Đăng nhập thiết bị $1 cho ')
+    .replace(/^Run (Codex|Grok|AGY|OpenCode) Device Login for /,'Đăng nhập thiết bị $1 cho ')
+    .replace(/^✓ GitHub connected \((.+)\)$/,'✓ Đã kết nối GitHub ($1)').replace(/^✓ GitHub connected$/,'✓ Đã kết nối GitHub')
+    .replace(/^Signed in to GitHub as (.+) — push\/pull works without pasting tokens\.$/,'Đã đăng nhập GitHub ($1) — đẩy/kéo không cần dán token nữa.')
+    .replace(/^Signed in to GitHub — push\/pull works without pasting tokens\.$/,'Đã đăng nhập GitHub — đẩy/kéo không cần dán token nữa.')
     .replace(/^Backup for /,'Dự bị cho ')
     .replace(/^Device Login for /,'Đăng nhập thiết bị cho ')
+    .replace(/^Show login command for /,'Hiện lệnh đăng nhập cho ')
+    .replace(/^(Codex|Grok|AGY|OpenCode|Claude) Terminal Login/,'Đăng nhập $1 qua terminal')
+    .replace(/^(Codex|Grok|AGY|OpenCode) Device Login/,'Đăng nhập $1')
     .replace(/^Copy login command for /,'Sao chép lệnh đăng nhập cho ')
     .replace(/^Copied login command for /,'Đã sao chép lệnh đăng nhập cho ')
     .replace(/^Builder for /,'Xây dựng với ').replace(/^Judge for /,'Giám khảo với ').replace(/^Advisor for /,'Cố vấn với ')

@@ -40,10 +40,12 @@ from .sandbox import run_foundry_loop
 from .separate_box import SeparateBoxManager
 from .ssh_backend import SSHConfig
 from .workspace import (
+    GitHubDeviceLoginManager,
     ensure_arsenal,
     export_workspace_zip,
     git_pull_workspace,
     git_push_workspace,
+    host_git_auth_status,
     import_project,
     import_uploaded_project,
     init_workspace,
@@ -235,8 +237,54 @@ def create_hud_server(
     # Serialize CLI turns separately. State polling and role edits need the roster lock.
     advice_lock = threading.Lock()
     demo_connected = {"codex", "claude", "grok"}
+    auto_quota_lock = threading.Lock()
+    auto_quota_last: Dict[str, float] = {}
+    auto_quota_inflight: set[str] = set()
+
+    def _schedule_quota_probe(adapter: str, profile_path: pathlib.Path, *, force: bool = False) -> None:
+        if backend == "demo" or closed:
+            return
+        ad = str(adapter or "").strip().lower()
+        if ad not in ("codex", "agy", "grok"):
+            return
+        if ad == "grok" and os.name != "posix":
+            return
+        try:
+            resolved = profile_path.expanduser().resolve()
+        except OSError:
+            return
+        if not resolved.is_dir():
+            return
+        if ad == "codex" and not quota.has_codex_relay_config(resolved) and not dev_mgr.which_fn("codex"):
+            return
+        if ad in ("agy", "grok") and not dev_mgr.which_fn(ad):
+            return
+        key = f"{ad}:{resolved}"
+        now_m = time.monotonic()
+        with auto_quota_lock:
+            if key in auto_quota_inflight:
+                return
+            if not force and (now_m - auto_quota_last.get(key, 0.0)) < 120.0:
+                return
+            auto_quota_inflight.add(key)
+            auto_quota_last[key] = now_m
+
+        def _run_probe() -> None:
+            try:
+                quota.probe_slot_quota(ad, resolved, which_fn=dev_mgr.which_fn, timeout_sec=8.0)
+            except Exception:
+                pass
+            finally:
+                with auto_quota_lock:
+                    auto_quota_inflight.discard(key)
+                    auto_quota_last[key] = time.monotonic()
+
+        threading.Thread(target=_run_probe, daemon=True).start()
+
     if device_manager is not None:
         dev_mgr = device_manager
+        if dev_mgr.on_login_success is None:
+            dev_mgr.on_login_success = lambda ad, p: _schedule_quota_probe(ad, p, force=True)
     else:
         eff_profiles_root, eff_display_root = (
             (profiles_root, profiles_root)
@@ -253,7 +301,9 @@ def create_hud_server(
             profiles_root=eff_profiles_root,
             display_profiles_root=eff_display_root,
             home_dir=home_dir,
+            on_login_success=lambda ad, p: _schedule_quota_probe(ad, p, force=True),
         )
+    gh_login_mgr = GitHubDeviceLoginManager(which_fn=dev_mgr.which_fn)
 
     def role_telemetry(builders, judges, advisor):
         demo_profiles = {}
@@ -367,6 +417,27 @@ def create_hud_server(
         data.update(role_telemetry(cur_builders, cur_judges, cur_pilot))
         data.update(status)
         data["advisor"] = data["advisor_agent"]
+        if backend != "demo" and not closed:
+            for v in data.get("vendors") or []:
+                vad = str(v.get("adapter") or "")
+                if vad not in ("codex", "agy", "grok"):
+                    continue
+                for slot in v.get("slots") or []:
+                    if not slot.get("authenticated"):
+                        continue
+                    q = slot.get("quota") or {}
+                    missing_q = (
+                        q.get("five_hour_pct") is None
+                        and q.get("weekly_pct") is None
+                        and q.get("remaining_tokens") is None
+                    )
+                    if not missing_q:
+                        continue
+                    raw_p = str(slot.get("path") or "").strip()
+                    if not raw_p:
+                        continue
+                    target_p = (dev_mgr.home_dir / raw_p[2:]) if raw_p.startswith("~/") else pathlib.Path(raw_p)
+                    _schedule_quota_probe(vad, target_p, force=False)
         return data
 
     worker_lock = threading.RLock()
@@ -422,6 +493,30 @@ def create_hud_server(
         nonlocal project_epoch
         project_epoch += 1
         advisor_brief.update({"text": "", "ts": "", "source_verdict_ts": "", "running": False, "error": ""})
+
+    def _refresh_active_roster_quotas() -> None:
+        if backend == "demo" or closed or executor is not run_agent_local:
+            return
+        with worker_lock:
+            specs = [*builders_list, *judges_list]
+            cp = dict(copilot_cfg) if copilot_cfg else None
+        seen: set[str] = set()
+        for spec in specs:
+            ad = str(spec.adapter or "").strip().lower()
+            if ad not in ("codex", "agy", "grok"):
+                continue
+            for raw_p in spec.profile_dirs:
+                key = f"{ad}:{raw_p}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                p = (dev_mgr.home_dir / raw_p[2:]) if str(raw_p).startswith("~/") else pathlib.Path(str(raw_p))
+                _schedule_quota_probe(ad, p, force=True)
+        if cp and str(cp.get("adapter") or "").strip().lower() in ("codex", "agy", "grok"):
+            ad = str(cp["adapter"]).strip().lower()
+            for raw_p in (cp.get("profile_dirs") or ([cp["profile_dir"]] if cp.get("profile_dir") else [])):
+                p = (dev_mgr.home_dir / raw_p[2:]) if str(raw_p).startswith("~/") else pathlib.Path(str(raw_p))
+                _schedule_quota_probe(ad, p, force=True)
 
     def _trigger_auto_brief() -> None:
         """Synthesize a post-run executive brief automatically via Command Advisor in the background."""
@@ -560,6 +655,7 @@ def create_hud_server(
                         should_brief = True
                 if should_brief:
                     _trigger_auto_brief()
+                    _refresh_active_roster_quotas()
 
         bg_thread = threading.Thread(target=_bg, daemon=True)
         with worker_lock:
@@ -629,6 +725,7 @@ def create_hud_server(
                         should_brief = not closed and not worker_state["error"]
                 if should_brief:
                     _trigger_auto_brief()
+                    _refresh_active_roster_quotas()
 
         bg_thread = threading.Thread(target=_bg_judge, daemon=True)
         with worker_lock:
@@ -800,6 +897,8 @@ def create_hud_server(
                 self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if parsed.path == "/api/git/status":
+                qs = urllib.parse.parse_qs(parsed.query)
+                gh_sid = (qs.get("session_id") or [""])[0].strip()
                 if backend == "demo":
                     payload = {
                         "ok": True,
@@ -818,11 +917,17 @@ def create_hud_server(
                         "dirty_runtime_files": [],
                         "recent_commits": ["demo000 Demo preview workspace"],
                         "suggested_branch": "darkbox/demo-sync",
+                        "git_auth": {"connected": False, "method": "none", "user": "", "gh_installed": False},
+                        "github_login": None,
                         "running": _running(),
                     }
                 else:
                     payload = workspace_git_status(workspace_dir)
                     payload["demo"] = False
+                    payload["git_auth"] = host_git_auth_status(which_fn=dev_mgr.which_fn)
+                    payload["github_login"] = (
+                        gh_login_mgr.get_session(gh_sid) if gh_sid else gh_login_mgr.latest()
+                    )
                     payload["running"] = _running()
                 self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
@@ -1033,6 +1138,20 @@ def create_hud_server(
             if parsed.path == "/api/accounts/save":
                 self._handle_accounts_save(body)
                 return
+            if parsed.path == "/api/git/login":
+                if backend == "demo":
+                    self._send(400, b'{"ok":false,"error":"GitHub login is disabled in demo mode."}', "application/json")
+                    return
+                try:
+                    sess = gh_login_mgr.start()
+                except FileNotFoundError as exc:
+                    self._send(400, json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False).encode("utf-8"), "application/json")
+                    return
+                except OSError as exc:
+                    self._send(502, json.dumps({"ok": False, "error": f"Failed to start GitHub login ({type(exc).__name__})."}).encode("utf-8"), "application/json")
+                    return
+                self._send(200, json.dumps({"ok": True, "session": sess}, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if parsed.path in ("/api/git/pull", "/api/git/push"):
                 if backend == "demo":
                     self._send(400, b'{"ok":false,"error":"Git pull/push is disabled in demo mode."}', "application/json")
@@ -1170,7 +1289,7 @@ def create_hud_server(
                         400,
                         json.dumps({
                             "ok": False,
-                            "error": f"Browser Device Login is supported for Codex and Grok. For {target_ad}, run `{cmd}` in your terminal.",
+                            "error": f"Browser Device Login is supported for Codex, Grok, AGY, and OpenCode. For {target_ad}, run `{cmd}` in your terminal.",
                             "login_cmd": cmd,
                         }).encode("utf-8"),
                         "application/json",
@@ -1203,6 +1322,32 @@ def create_hud_server(
                     "ok": True,
                     "demo": False,
                     "action": "device_login",
+                    "session": sess,
+                    "accounts": _accounts_state(),
+                }
+                self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+                return
+
+            if action == "submit_device_code":
+                sid = str(body.get("session_id") or "").strip()
+                code_val = str(body.get("code") or "").strip()
+                if not sid:
+                    self._send(400, b'{"ok":false,"error":"Missing login session_id."}', "application/json")
+                    return
+                try:
+                    sess = dev_mgr.submit_device_code(sid, code_val)
+                except KeyError:
+                    self._send(404, b'{"ok":false,"error":"Device login session not found."}', "application/json")
+                    return
+                except ValueError as exc:
+                    self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
+                    return
+                if backend == "demo" and sess.get("logged_in"):
+                    demo_connected.add(sess.get("adapter") or "agy")
+                payload = {
+                    "ok": True,
+                    "demo": backend == "demo",
+                    "action": "submit_device_code",
                     "session": sess,
                     "accounts": _accounts_state(),
                 }
@@ -1317,12 +1462,13 @@ def create_hud_server(
                                     })
                                 else:
                                     skipped.append({"adapter": "grok", "slot_dir": disp, "reason": "unavailable"})
-                if adapter in ("", "codex"):
+                if adapter in ("", "agy"):
+                    agy_targets: List[pathlib.Path] = []
                     if slot_dir:
                         try:
-                            relay_targets = [accounts.resolve_isolated_slot_dir(
+                            agy_targets = [accounts.resolve_isolated_slot_dir(
                                 slot_dir,
-                                adapter="codex",
+                                adapter="agy",
                                 profiles_root=dev_mgr.profiles_root,
                                 home_dir=dev_mgr.home_dir,
                             )]
@@ -1332,8 +1478,64 @@ def create_hud_server(
                     else:
                         if acc_before is None:
                             acc_before = _accounts_state()
+                        agy_vendor = next((v for v in acc_before.get("vendors") or [] if v.get("adapter") == "agy"), None)
+                        seen_agy: set[pathlib.Path] = set()
+                        for item in (agy_vendor or {}).get("slots") or []:
+                            if not item.get("authenticated"):
+                                continue
+                            raw_slot = str(item.get("path") or "").strip()
+                            if not raw_slot:
+                                continue
+                            try:
+                                resolved = (
+                                    (dev_mgr.home_dir / raw_slot[2:]).resolve()
+                                    if raw_slot.startswith("~/")
+                                    else pathlib.Path(raw_slot).expanduser().resolve()
+                                )
+                            except OSError:
+                                continue
+                            if resolved not in seen_agy and resolved.is_dir():
+                                seen_agy.add(resolved)
+                                agy_targets.append(resolved)
+                    agy_bin = dev_mgr.which_fn("agy")
+                    if not agy_bin:
+                        if agy_targets or adapter == "agy":
+                            skipped.append({"adapter": "agy", "reason": "binary_missing"})
+                    else:
+                        for target_path in agy_targets[:16]:
+                            disp = accounts._display_path(target_path, dev_mgr.home_dir)
+                            snap = quota.probe_agy_usage(target_path, binary=agy_bin, timeout_sec=8.0)
+                            if isinstance(snap, dict):
+                                refreshed.append({
+                                    "adapter": "agy",
+                                    "slot_dir": disp,
+                                    "five_hour_pct": snap.get("h5_pct"),
+                                    "weekly_pct": snap.get("week_pct"),
+                                })
+                            else:
+                                skipped.append({"adapter": "agy", "slot_dir": disp, "reason": "unavailable"})
+                if adapter in ("", "codex"):
+                    codex_official_targets: List[pathlib.Path] = []
+                    if slot_dir:
+                        try:
+                            one = accounts.resolve_isolated_slot_dir(
+                                slot_dir,
+                                adapter="codex",
+                                profiles_root=dev_mgr.profiles_root,
+                                home_dir=dev_mgr.home_dir,
+                            )
+                            if quota.has_codex_relay_config(one):
+                                relay_targets = [one]
+                            else:
+                                codex_official_targets = [one]
+                        except ValueError as exc:
+                            self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
+                            return
+                    else:
+                        if acc_before is None:
+                            acc_before = _accounts_state()
                         codex_vendor = next((v for v in acc_before.get("vendors") or [] if v.get("adapter") == "codex"), None)
-                        seen_relay: set[pathlib.Path] = set()
+                        seen_cx: set[pathlib.Path] = set()
                         for item in (codex_vendor or {}).get("slots") or []:
                             if not item.get("authenticated"):
                                 continue
@@ -1348,9 +1550,13 @@ def create_hud_server(
                                 )
                             except OSError:
                                 continue
-                            if resolved not in seen_relay and resolved.is_dir() and quota.has_codex_relay_config(resolved):
-                                seen_relay.add(resolved)
+                            if resolved in seen_cx or not resolved.is_dir():
+                                continue
+                            seen_cx.add(resolved)
+                            if quota.has_codex_relay_config(resolved):
                                 relay_targets.append(resolved)
+                            else:
+                                codex_official_targets.append(resolved)
                     for target_path in relay_targets[:16]:
                         disp = accounts._display_path(target_path, dev_mgr.home_dir)
                         snap = quota.probe_codex_relay_quota(target_path, timeout_sec=4.0)
@@ -1366,17 +1572,38 @@ def create_hud_server(
                             })
                         else:
                             skipped.append({"adapter": "codex", "slot_dir": disp, "reason": "unavailable"})
+                    codex_bin = dev_mgr.which_fn("codex")
+                    if codex_bin and codex_official_targets:
+                        for target_path in codex_official_targets[:16]:
+                            disp = accounts._display_path(target_path, dev_mgr.home_dir)
+                            snap = quota.probe_codex_rate_limits(target_path, binary=codex_bin, timeout_sec=6.0)
+                            if isinstance(snap, dict):
+                                refreshed.append({
+                                    "adapter": "codex",
+                                    "slot_dir": disp,
+                                    "five_hour_pct": snap.get("h5_pct"),
+                                    "weekly_pct": snap.get("week_pct"),
+                                })
+                            else:
+                                skipped.append({"adapter": "codex", "slot_dir": disp, "reason": "unavailable"})
                 grok_count = sum(1 for item in refreshed if item.get("adapter") == "grok")
-                relay_count = sum(1 for item in refreshed if item.get("adapter") == "codex")
-                if grok_count and not relay_count:
+                agy_count = sum(1 for item in refreshed if item.get("adapter") == "agy")
+                codex_count = sum(1 for item in refreshed if item.get("adapter") == "codex")
+                if grok_count and not codex_count and not agy_count:
                     msg = f"Refreshed Grok quota for {grok_count} profile(s)."
-                elif relay_count and not grok_count:
-                    msg = f"Refreshed Codex relay quota for {relay_count} profile(s)."
+                elif codex_count and not grok_count and not agy_count:
+                    msg = (
+                        f"Refreshed Codex relay quota for {codex_count} profile(s)."
+                        if relay_targets and not codex_official_targets
+                        else f"Refreshed Codex quota for {codex_count} profile(s)."
+                    )
+                elif agy_count and not grok_count and not codex_count:
+                    msg = f"Refreshed AGY quota for {agy_count} profile(s)."
                 elif refreshed:
                     msg = f"Refreshed quota for {len(refreshed)} profile(s)."
                 elif adapter == "grok" and not targets:
                     msg = "No logged-in Grok profiles found to probe."
-                elif adapter == "codex" and not relay_targets:
+                elif adapter == "codex" and not relay_targets and not codex_official_targets:
                     msg = "No Codex relay profiles found to probe."
                 elif any(s.get("reason") == "posix_only" for s in skipped):
                     msg = "Refreshed local quota files (automatic Grok billing probe requires POSIX)."
@@ -1816,6 +2043,7 @@ def create_hud_server(
                 preview.stop()
             box_manager.shutdown_all()
             dev_mgr.close_all()
+            gh_login_mgr.close_all()
 
         def shutdown(self):
             super().shutdown()

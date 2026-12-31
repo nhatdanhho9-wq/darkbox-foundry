@@ -15,6 +15,8 @@ from urllib.request import Request, urlopen
 from darkbox_foundry.demo import prepare_demo
 from darkbox_foundry.web import create_hud_server
 from darkbox_foundry.workspace import (
+    GitHubDeviceLoginManager,
+    _gh_credential_git_args,
     _github_compare_url,
     _validate_git_branch,
     export_workspace_zip,
@@ -175,11 +177,50 @@ class GitSyncTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
             self.assertIn("pulse.py", zf.namelist())
 
-        for endpoint in ("/api/git/pull", "/api/git/push"):
+        for endpoint in ("/api/git/pull", "/api/git/push", "/api/git/login"):
             req = Request(base + endpoint, data=b"{}", headers={"Content-Type": "application/json"})
             with self.assertRaises(HTTPError) as exc:
                 urlopen(req, timeout=10)
             self.assertEqual(exc.exception.code, 400)
+
+    def test_gh_auto_bridge_and_github_device_login_manager(self) -> None:
+        import sys
+        import time
+        from unittest.mock import patch
+
+        with patch("darkbox_foundry.workspace.host_git_auth_status", return_value={"connected": True, "method": "gh", "user": "octocat", "gh_installed": True}):
+            args = _gh_credential_git_args("https://github.com/org/repo.git", "", which_fn=lambda n: "/usr/bin/gh")
+            self.assertTrue(any("auth git-credential" in a for a in args), args)
+            # Manual PAT overrides gh auto-bridge
+            self.assertEqual(_gh_credential_git_args("https://github.com/org/repo.git", "manual-pat", which_fn=lambda n: "/usr/bin/gh"), [])
+
+        fake_gh = self.root / "fake_gh.py"
+        fake_gh.write_text(
+            "import sys, time\n"
+            "print('! First copy your one-time code: 4A38-3338', flush=True)\n"
+            "print('Open this URL to continue in your web browser: https://github.com/login/device', flush=True)\n"
+            "time.sleep(0.15)\n"
+            "print('Authentication complete.', flush=True)\n",
+            encoding="utf-8",
+        )
+        orig_popen = subprocess.Popen
+
+        def fake_popen(argv, **kwargs):
+            return orig_popen([sys.executable, str(fake_gh), *argv[1:]], **kwargs)
+
+        mgr = GitHubDeviceLoginManager(which_fn=lambda n: "/usr/bin/gh" if n == "gh" else None, popen_fn=fake_popen)
+        with patch("darkbox_foundry.workspace.host_git_auth_status", return_value={"connected": True, "method": "gh", "user": "octocat", "gh_installed": True}):
+            sess = mgr.start(initial_wait_sec=2.0)
+            self.assertEqual(sess["verification_url"], "https://github.com/login/device")
+            self.assertEqual(sess["user_code"], "4A38-3338")
+            for _ in range(30):
+                cur = mgr.get_session(sess["session_id"])
+                if cur and cur["logged_in"]:
+                    sess = cur
+                    break
+                time.sleep(0.05)
+            self.assertTrue(sess["logged_in"], sess)
+            self.assertEqual(sess["user"], "octocat")
 
 
 if __name__ == "__main__":

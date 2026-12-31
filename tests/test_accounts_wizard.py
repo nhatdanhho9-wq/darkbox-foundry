@@ -891,6 +891,169 @@ class AccountsWizard(unittest.TestCase):
         self.assertIn("retryDeviceLoginBtn", html)
         self.assertIn("closeDeviceBoxBtn", html)
         self.assertIn("Đăng nhập thiết bị thất bại (mã $1): $2", html)
+        self.assertIn("pasteCodeForm", html)
+        self.assertIn("scheduleAutoQuotaPoll", html)
+        self.assertIn("data-manual-slot=", html)
+
+    def test_agy_paste_code_and_opencode_device_login_trigger_auto_quota_callback(self):
+        import subprocess
+        import sys
+        import time
+        from darkbox_foundry import accounts
+
+        fake_agy = self.root / "fake_agy.py"
+        fake_agy.write_text(
+            "import json, os, pathlib, sys\n"
+            "assert sys.argv[1:3] == ['login', '--no-browser']\n"
+            "print('Open this URL in a browser to sign in with Google:', flush=True)\n"
+            "print('  https://accounts.google.com/o/oauth2/auth?client_id=test&state=abc123', flush=True)\n"
+            "print('Paste the authorization code (or full callback URL) and press enter:', flush=True)\n"
+            "code = sys.stdin.readline().strip()\n"
+            "assert code == '4/0AGY-VALID-CODE'\n"
+            "gdir = pathlib.Path(os.environ['HOME']) / '.gemini'\n"
+            "gdir.mkdir(parents=True, exist_ok=True)\n"
+            "(gdir / 'oauth_creds.json').write_text(json.dumps({'access_token': 'agy-tok'}), encoding='utf-8')\n"
+            "print('Signed in', flush=True)\n",
+            encoding="utf-8",
+        )
+        fake_oc = self.root / "fake_oc.py"
+        fake_oc.write_text(
+            "import json, os, pathlib, sys, time\n"
+            "assert sys.argv[1:5] == ['auth', 'login', '-p', 'openai']\n"
+            "print('Go to: https://auth.openai.com/codex/device', flush=True)\n"
+            "print('Enter code: OC42-99ZZ', flush=True)\n"
+            "time.sleep(0.1)\n"
+            "odir = pathlib.Path(os.environ['HOME']) / '.local' / 'share' / 'opencode'\n"
+            "odir.mkdir(parents=True, exist_ok=True)\n"
+            "(odir / 'auth.json').write_text(json.dumps({'openai': {'access': 'oc-tok'}}), encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+
+        callbacks = []
+        cb_evt = threading.Event()
+
+        def on_ok(ad, path):
+            callbacks.append((ad, path.name))
+            cb_evt.set()
+
+        def fake_popen(cmd, **kwargs):
+            script = fake_agy if cmd[0].endswith("agy") else fake_oc
+            return subprocess.Popen([sys.executable, str(script), *cmd[1:]], **kwargs)
+
+        dev_mgr = accounts.DeviceLoginManager(
+            profiles_root=self.profiles,
+            home_dir=self.home,
+            which_fn=lambda name: f"/usr/bin/{name}" if name in ("agy", "opencode") else None,
+            popen_fn=fake_popen,
+            on_login_success=on_ok,
+        )
+        base = self.serve(backend="local", config_path=self.cfg, device_manager=dev_mgr)
+
+        # 1. AGY paste-code flow
+        agy_slot = str(self.profiles / "agy-slot-2")
+        code, dev = self.call(
+            base,
+            "/api/accounts/connect",
+            {"action": "device_login", "adapter": "agy", "slot_dir": agy_slot},
+        )
+        self.assertEqual(code, 200, dev)
+        sess = dev["session"]
+        self.assertEqual(sess["login_mode"], "paste_code")
+        self.assertIn("accounts.google.com/o/oauth2/auth", sess["verification_url"])
+        self.assertEqual(sess["status"], "awaiting_code")
+
+        code2, done = self.call(
+            base,
+            "/api/accounts/connect",
+            {"action": "submit_device_code", "session_id": sess["session_id"], "code": "4/0AGY-VALID-CODE"},
+        )
+        self.assertEqual(code2, 200, done)
+        self.assertTrue(done["session"]["logged_in"], done)
+        self.assertTrue((self.profiles / "agy-slot-2" / ".gemini" / "oauth_creds.json").is_file())
+        self.assertTrue(cb_evt.wait(2.0))
+        self.assertIn(("agy", "agy-slot-2"), callbacks)
+
+        # 2. OpenCode headless device-code flow
+        oc_slot = str(self.profiles / "opencode-slot-2")
+        code3, dev_oc = self.call(
+            base,
+            "/api/accounts/connect",
+            {"action": "device_login", "adapter": "opencode", "slot_dir": oc_slot},
+        )
+        self.assertEqual(code3, 200, dev_oc)
+        oc_sess = dev_oc["session"]
+        self.assertEqual(oc_sess["user_code"], "OC42-99ZZ")
+        for _ in range(30):
+            if oc_sess["logged_in"]:
+                break
+            time.sleep(0.05)
+            _, polled = self.call(base, f"/api/accounts?session_id={oc_sess['session_id']}")
+            oc_sess = polled.get("session") or oc_sess
+        self.assertTrue(oc_sess["logged_in"], oc_sess)
+
+    def test_native_agy_and_codex_zero_token_quota_probes(self):
+        import sys
+        from darkbox_foundry import quota
+
+        agy_prof = self.profiles / "agy-probe"
+        agy_prof.mkdir(parents=True)
+        fake_agy_cli = self.root / "fake_agy_usage.py"
+        fake_agy_cli.write_text(
+            "import json, sys\n"
+            "assert sys.argv[1:3] == ['usage', '--json']\n"
+            "print(json.dumps({'status': 'SUCCESS', 'command': {'name': 'usage', 'data': {'groups': [{'name': 'Gemini Models', 'buckets': [{'window': 'weekly', 'remaining_fraction': 0.94, 'reset_time': '2027-01-07T15:49:40Z'}, {'window': '5h', 'remaining_fraction': 0.86, 'reset_time': '2026-12-31T20:56:00Z'}]}]}}}))\n",
+            encoding="utf-8",
+        )
+        # Wrap via small shim script executable or monkeypatch subprocess.run/Popen
+        from unittest.mock import patch
+        import subprocess
+        orig_run = subprocess.run
+
+        def run_shim(argv, **kwargs):
+            if argv and argv[0] == "fake-agy":
+                return orig_run([sys.executable, str(fake_agy_cli), *argv[1:]], **kwargs)
+            return orig_run(argv, **kwargs)
+
+        with patch.object(quota.subprocess, "run", side_effect=run_shim):
+            snap = quota.probe_agy_usage(agy_prof, binary="fake-agy", timeout_sec=5.0)
+        self.assertIsNotNone(snap)
+        self.assertEqual(snap["h5_pct"], 86.0)
+        self.assertEqual(snap["week_pct"], 94.0)
+        read_back = quota.read_agy_quota(agy_prof)
+        self.assertEqual(read_back["five_hour_remaining_pct"], 86.0)
+        self.assertEqual(read_back["weekly_remaining_pct"], 94.0)
+
+        # Codex zero-token app-server probe on a brand-new profile with 0 sessions
+        cx_prof = self.profiles / "codex-probe"
+        cx_prof.mkdir(parents=True)
+        fake_cx_cli = self.root / "fake_cx_app.py"
+        fake_cx_cli.write_text(
+            "import json, sys\n"
+            "assert sys.argv[1] == 'app-server'\n"
+            "for line in sys.stdin:\n"
+            "    msg = json.loads(line)\n"
+            "    if msg.get('id') == 1:\n"
+            "        print(json.dumps({'id': 1, 'result': {}}), flush=True)\n"
+            "    elif msg.get('id') == 2:\n"
+            "        print(json.dumps({'id': 2, 'result': {'rateLimits': {'primary': {'usedPercent': 18, 'windowDurationMins': 300, 'resetsAt': 1900000000}, 'secondary': {'usedPercent': 35, 'windowDurationMins': 10080, 'resetsAt': 1900100000}, 'planType': 'plus'}}}), flush=True)\n"
+            "        break\n",
+            encoding="utf-8",
+        )
+        orig_popen = subprocess.Popen
+
+        def popen_shim(argv, **kwargs):
+            if argv and argv[0] == "fake-codex":
+                return orig_popen([sys.executable, str(fake_cx_cli), *argv[1:]], **kwargs)
+            return orig_popen(argv, **kwargs)
+
+        with patch.object(quota.subprocess, "Popen", side_effect=popen_shim):
+            cx_snap = quota.probe_codex_rate_limits(cx_prof, binary="fake-codex", timeout_sec=5.0)
+        self.assertIsNotNone(cx_snap)
+        self.assertEqual(cx_snap["h5_pct"], 82.0)
+        self.assertEqual(cx_snap["week_pct"], 65.0)
+        cx_read = quota.read_codex_quota(cx_prof)
+        self.assertEqual(cx_read["five_hour_remaining_pct"], 82.0)
+        self.assertEqual(cx_read["weekly_remaining_pct"], 65.0)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,10 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
+import time
 import urllib.parse
+import uuid
 import zipfile
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
@@ -780,6 +783,245 @@ def _validate_existing_remote_url(raw: str, *, allow_local_remote: bool = False)
     raise ValueError("Only public https:// or host SSH Git remotes are supported.")
 
 
+def _is_github_https_remote(remote_url: str) -> bool:
+    clean = _sanitize_remote_url(remote_url).lower()
+    try:
+        parsed = urllib.parse.urlsplit(clean)
+        return parsed.scheme == "https" and (parsed.hostname or "").rstrip(".") == "github.com"
+    except ValueError:
+        return False
+
+
+def host_git_auth_status(*, which_fn=shutil.which) -> Dict[str, Any]:
+    """Check whether the host already has GitHub CLI (`gh`) or Git credential helper auth."""
+    gh_bin = which_fn("gh")
+    if gh_bin:
+        try:
+            r = subprocess.run(
+                [gh_bin, "auth", "status", "--hostname", "github.com"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=4,
+                env=dict(os.environ, NO_COLOR="1"),
+            )
+            combined = (r.stdout or "") + "\n" + (r.stderr or "")
+            if r.returncode == 0:
+                m = re.search(r"Logged in to github\.com account\s+([A-Za-z0-9._-]+)", combined)
+                user = m.group(1) if m else ""
+                return {"connected": True, "method": "gh", "user": user, "gh_installed": True}
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        r2 = subprocess.run(
+            ["git", "config", "--get-all", "credential.helper"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        helpers = [ln.strip() for ln in (r2.stdout or "").splitlines() if ln.strip()]
+        if r2.returncode == 0 and helpers:
+            return {"connected": True, "method": "credential_helper", "user": "", "gh_installed": bool(gh_bin)}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {"connected": False, "method": "none", "user": "", "gh_installed": bool(gh_bin)}
+
+
+def _gh_credential_git_args(remote_url: str, token: str, *, which_fn=shutil.which) -> List[str]:
+    """Auto-bridge signed-in `gh` CLI credentials into Git for github.com HTTPS remotes."""
+    if str(token or "").strip() or not _is_github_https_remote(remote_url):
+        return []
+    gh_bin = which_fn("gh")
+    if not gh_bin:
+        return []
+    st = host_git_auth_status(which_fn=which_fn)
+    if not (st.get("connected") and st.get("method") == "gh"):
+        return []
+    helper = f"!{gh_bin} auth git-credential" if " " not in gh_bin else f'!"{gh_bin}" auth git-credential'
+    return ["-c", "credential.https://github.com.helper=", "-c", f"credential.https://github.com.helper={helper}"]
+
+
+_GH_DEVICE_URL_RE = re.compile(r"https://github\.com/login/device[^\s\)\"']*", re.IGNORECASE)
+_GH_DEVICE_CODE_RE = re.compile(r"\b([A-Z0-9]{4}-[A-Z0-9]{4})\b")
+
+
+class GitHubDeviceLoginManager:
+    """Manage 1-click host GitHub Device Login via `gh auth login --web` inside the Git Sync modal."""
+
+    def __init__(
+        self,
+        *,
+        which_fn=shutil.which,
+        popen_fn=subprocess.Popen,
+        timeout_sec: int = 600,
+    ) -> None:
+        self.which_fn = which_fn
+        self.popen_fn = popen_fn
+        self.timeout_sec = max(30, int(timeout_sec))
+        self._lock = threading.Lock()
+        self._sessions: Dict[str, Dict[str, Any]] = {}
+        self._latest_id: str = ""
+
+    def _public(self, rec: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "session_id": rec["session_id"],
+            "status": rec["status"],
+            "verification_url": rec["verification_url"],
+            "user_code": rec["user_code"],
+            "logged_in": bool(rec["logged_in"]),
+            "user": str(rec.get("user") or ""),
+            "message": rec["message"],
+            "elapsed_sec": round(max(0.0, time.monotonic() - rec["_started"]), 1),
+        }
+
+    def start(self, *, initial_wait_sec: float = 3.0) -> Dict[str, Any]:
+        gh_bin = self.which_fn("gh")
+        if not gh_bin:
+            raise FileNotFoundError("GitHub CLI (`gh`) is not installed on the host. Install `gh` or paste a one-time GitHub PAT below.")
+        with self._lock:
+            for existing in self._sessions.values():
+                proc = existing.get("_proc")
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+
+        env = dict(os.environ, BROWSER="true", NO_COLOR="1", GH_PROMPT_DISABLED="0")
+        proc = self.popen_fn(
+            [gh_bin, "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            env=env,
+        )
+        sid = "gh-" + uuid.uuid4().hex[:10]
+        ready = threading.Event()
+        rec: Dict[str, Any] = {
+            "session_id": sid,
+            "status": "starting",
+            "verification_url": "https://github.com/login/device",
+            "user_code": "",
+            "logged_in": False,
+            "user": "",
+            "message": "Starting GitHub Device Login…",
+            "_started": time.monotonic(),
+            "_proc": proc,
+        }
+        with self._lock:
+            self._sessions[sid] = rec
+            self._latest_id = sid
+
+        def _nudge_enter() -> None:
+            time.sleep(0.8)
+            if proc.poll() is None and proc.stdin is not None:
+                try:
+                    proc.stdin.write("\n")
+                    proc.stdin.flush()
+                except OSError:
+                    pass
+
+        def _reader() -> None:
+            chunks: List[str] = []
+            try:
+                stream = proc.stdout
+                if stream is not None:
+                    for line in stream:
+                        chunks.append(line)
+                        joined = "".join(chunks[-30:])
+                        um = _GH_DEVICE_URL_RE.search(joined)
+                        cm = _GH_DEVICE_CODE_RE.search(re.sub(r"https?://\S+", " ", joined))
+                        with self._lock:
+                            if um:
+                                rec["verification_url"] = um.group(0).rstrip(".,;:")
+                            if cm:
+                                rec["user_code"] = cm.group(1)
+                                if rec["status"] == "starting":
+                                    rec["status"] = "awaiting_auth"
+                                    rec["message"] = "Open GitHub in your browser and enter the one-time code."
+                                ready.set()
+                rc = proc.wait(timeout=max(5, self.timeout_sec))
+                if rc == 0:
+                    try:
+                        subprocess.run(
+                            [gh_bin, "auth", "setup-git", "--hostname", "github.com"],
+                            stdin=subprocess.DEVNULL,
+                            capture_output=True,
+                            timeout=5,
+                        )
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+                    auth_st = host_git_auth_status(which_fn=self.which_fn)
+                    with self._lock:
+                        rec["status"] = "logged_in"
+                        rec["logged_in"] = True
+                        rec["user"] = str(auth_st.get("user") or "")
+                        rec["message"] = (
+                            f"Signed in to GitHub as {rec['user']} — push/pull works without pasting tokens."
+                            if rec["user"]
+                            else "Signed in to GitHub — push/pull works without pasting tokens."
+                        )
+                else:
+                    lines = [ln.strip() for ln in "".join(chunks).splitlines() if ln.strip()]
+                    tail = lines[-1][:180] if lines else f"exited with status {rc}"
+                    with self._lock:
+                        rec["status"] = "failed"
+                        rec["message"] = f"GitHub login failed: {tail}"
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                with self._lock:
+                    rec["status"] = "failed"
+                    rec["message"] = "GitHub login timed out before authorization completed."
+            except OSError as exc:
+                with self._lock:
+                    rec["status"] = "failed"
+                    rec["message"] = f"GitHub login error ({type(exc).__name__})."
+            finally:
+                ready.set()
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if proc.stdin is not None:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+
+        threading.Thread(target=_nudge_enter, daemon=True).start()
+        threading.Thread(target=_reader, daemon=True).start()
+        ready.wait(timeout=max(0.05, float(initial_wait_sec)))
+        with self._lock:
+            return self._public(rec)
+
+    def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            rec = self._sessions.get(session_id)
+            return self._public(rec) if rec is not None else None
+
+    def latest(self) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            if not self._latest_id or self._latest_id not in self._sessions:
+                return None
+            return self._public(self._sessions[self._latest_id])
+
+    def close_all(self) -> None:
+        with self._lock:
+            for rec in self._sessions.values():
+                proc = rec.get("_proc")
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+
+
 def _github_compare_url(remote_url: str, branch: str, default_branch: str = "main") -> str:
     clean = _sanitize_remote_url(remote_url)
     if not clean or not branch or branch == default_branch:
@@ -956,9 +1198,10 @@ def git_pull_workspace(
     old_head_res = _git(workspace_dir, "rev-parse", "--short", "HEAD", capture_output=True, text=True, check=False)
     old_head = old_head_res.stdout.strip() if old_head_res.returncode == 0 else ""
 
+    gh_args = _gh_credential_git_args(remote_raw, token)
     with _ephemeral_git_env(token) as (env, scrub):
         fetch = _git(
-            workspace_dir, "fetch", "--prune", "origin",
+            workspace_dir, *gh_args, "fetch", "--prune", "origin",
             capture_output=True, text=True, timeout=60, env=env, check=False,
         )
         if fetch.returncode != 0:
@@ -1091,9 +1334,10 @@ def git_push_workspace(
         elif not has_head:
             raise ValueError("Nothing to commit in workspace before pushing.")
 
+    gh_args = _gh_credential_git_args(remote_raw, token)
     with _ephemeral_git_env(token) as (env, scrub):
         push = _git(
-            workspace_dir, "push", "origin", f"HEAD:refs/heads/{eff_branch}",
+            workspace_dir, *gh_args, "push", "origin", f"HEAD:refs/heads/{eff_branch}",
             capture_output=True, text=True, timeout=90, env=env, check=False,
         )
         if push.returncode != 0:
