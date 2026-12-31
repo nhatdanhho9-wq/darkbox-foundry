@@ -73,7 +73,7 @@ sudo ./contrib/kvm-cloudinit/create_kvm_vm.sh \
   --install-toolchains "rust go ffmpeg adb db"
 ```
 
-`create_kvm_vm.sh` automatically prints the matching `[foundry]` + `[ssh]` block ready to paste into `foundry.toml`. For standalone vendor CLIs such as `agy` or `grok`, copy their binaries into `/opt/evo-arsenal/bin` on the guest (already on `$PATH` via `/etc/profile.d/darkbox-foundry.sh`).
+`create_kvm_vm.sh` automatically prints the matching `[foundry]` + `[ssh]` block ready to paste into `foundry.toml` (pass `--install-chrome` instead of `--install-browser` if your network reaches `dl.google.com` faster than Playwright's CDN). For standalone vendor CLIs such as `agy` or `grok`, copy their binaries into `/opt/evo-arsenal/bin` on the guest (already on `$PATH` via `/etc/profile.d/darkbox-foundry.sh`).
 
 ---
 

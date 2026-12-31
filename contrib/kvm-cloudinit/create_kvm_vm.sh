@@ -27,6 +27,7 @@ RUNTIME="auto"
 WORK_DIR=""
 INSTALL_CLIS=""
 INSTALL_BROWSER=0
+INSTALL_CHROME=0
 INSTALL_TOOLCHAINS=""
 DRY_RUN=0
 OFFLINE=0
@@ -58,6 +59,7 @@ Options:
   --work-dir <dir>            Directory for overlay disk & seed.iso (default: /var/lib/darkbox-kvm/<name>)
   --install-clis <list>       Optional Node 22 + vendor CLIs via cloud-init (codex, claude, opencode, all, none)
   --install-browser           Install Playwright + headless Chromium into /opt/pw-browsers during cloud-init
+  --install-chrome            Install Playwright + official Google Chrome (dl.google.com) during cloud-init
   --install-toolchains <list> Optional guest toolchains (rust, go, ffmpeg, adb, db, all)
   --offline                   Skip guest package downloads on isolated networks
   --dry-run                   Render templates and print commands without launching a VM
@@ -88,6 +90,7 @@ while [[ $# -gt 0 ]]; do
     --out-dir|--work-dir) WORK_DIR="$2"; shift 2 ;;
     --install-clis) INSTALL_CLIS="$2"; shift 2 ;;
     --install-browser) INSTALL_BROWSER=1; shift ;;
+    --install-chrome) INSTALL_CHROME=1; shift ;;
     --install-toolchains) INSTALL_TOOLCHAINS="$2"; shift 2 ;;
     --offline) OFFLINE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -120,8 +123,8 @@ if [[ "$RUNTIME" != "auto" && "$RUNTIME" != "libvirt" && "$RUNTIME" != "qemu" ]]
   echo "Unsupported --runtime: $RUNTIME (expected auto, libvirt, or qemu)" >&2
   exit 2
 fi
-if [[ "$OFFLINE" -eq 1 && ( -n "$INSTALL_CLIS" || "$INSTALL_BROWSER" -eq 1 || -n "$INSTALL_TOOLCHAINS" ) ]]; then
-  echo "Cannot combine --offline with --install-clis, --install-browser, or --install-toolchains." >&2
+if [[ "$OFFLINE" -eq 1 && ( -n "$INSTALL_CLIS" || "$INSTALL_BROWSER" -eq 1 || "$INSTALL_CHROME" -eq 1 || -n "$INSTALL_TOOLCHAINS" ) ]]; then
+  echo "Cannot combine --offline with --install-clis, --install-browser, --install-chrome, or --install-toolchains." >&2
   exit 2
 fi
 if [[ "$DRY_RUN" -eq 0 && ( -z "$SSH_PUBKEY" || ! -f "$SSH_PUBKEY" ) ]]; then
@@ -174,12 +177,12 @@ render_template() {
   python3 - "$src" "$dst" \
     "$VM_NAME" "$FOUNDRY_USER" "$PUBKEY_CONTENT" "$REMOTE_WORKSPACE" "$REMOTE_ARSENAL" \
     "$VM_IFACE" "$IP_CIDR" "$GATEWAY" "$DNS_1" "$DNS_2" "$OFFLINE" \
-    "$INSTALL_CLIS" "$INSTALL_BROWSER" "$INSTALL_TOOLCHAINS" <<'PY'
+    "$INSTALL_CLIS" "$INSTALL_BROWSER" "$INSTALL_CHROME" "$INSTALL_TOOLCHAINS" <<'PY'
 import pathlib, sys
 (
     src, dst, vm_name, user, pubkey, ws, ars,
     iface, ip_cidr, gw, dns1, dns2, offline,
-    install_clis, install_browser, install_toolchains,
+    install_clis, install_browser, install_chrome, install_toolchains,
 ) = sys.argv[1:]
 
 extra_cmds = []
@@ -248,6 +251,12 @@ if offline != "1":
             "(PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=180000 playwright install chromium "
             "|| PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=180000 playwright install chromium) && "
             "chmod -R a+rX /opt/pw-browsers"
+        )
+    if install_chrome == "1":
+        extra_cmds.append(
+            "pip3 install --break-system-packages --no-cache-dir playwright && "
+            "playwright install-deps chrome && "
+            "playwright install chrome"
         )
 
 extra_block = "".join(f'  - "{cmd}"\n' for cmd in extra_cmds)
