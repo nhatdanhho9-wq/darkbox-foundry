@@ -61,14 +61,14 @@ python -m pip install -e . && foundry up --host 127.0.0.1 --port 8787
 
 Mở [http://127.0.0.1:8080/](http://127.0.0.1:8080/) (hoặc `:8787` khi dùng `foundry up`). Web HUD mặc định chỉ lắng nghe trên loopback (`127.0.0.1`) và không có màn hình đăng nhập người dùng tích hợp; chỉ dùng `--host 0.0.0.0` trong mạng LAN tin cậy hoặc sau reverse proxy có xác thực (xem [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)).
 
-### Cách 3 — Nhờ trợ lý AI hỗ trợ cài đặt
-Sau khi tải mã nguồn, hãy gửi hướng dẫn dưới đây cho trợ lý trên máy. Kiểm tra các lệnh và quyền truy cập trước khi cho phép trợ lý cài phần mềm hay kết nối thiết bị. Xem thêm [hướng dẫn thiết lập](AI_BOOTSTRAP_PLAYBOOK.md).
+### Cách 3 — Không cần học DarkBox, dán 1 câu lệnh để trợ lý AI tự cài giúp bạn
+Sau khi tải mã nguồn, chỉ cần dán khối dưới đây cho **Antigravity, Claude Code, Codex, Cursor hoặc Grok** (xem thêm [`AI_BOOTSTRAP_PLAYBOOK.md`](AI_BOOTSTRAP_PLAYBOOK.md)):
 
 ```text
-Mở kho mã nguồn darkbox-foundry và đọc toàn bộ AI_BOOTSTRAP_PLAYBOOK.md.
-1. Chạy `python3 -m darkbox_foundry.cli doctor` để kiểm tra phiên bản Python, Git, Docker daemon/image, các phiên đăng nhập OAuth hiện có trong $HOME, và xác nhận máy đã đủ >= 2 CLI slot hay chưa.
-2. Nếu chưa đủ 2 slot đã đăng nhập, giải thích rõ các lựa chọn (`2x agy`, `agy + codex`, `claude + codex`, hoặc `codex + grok`) và khởi chạy `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` để tôi xem Live Web HUD tại `http://127.0.0.1:8080/`.
-3. Tạo `foundry.toml` bằng `python3 -m darkbox_foundry.cli doctor --write-config foundry.toml`, hỗ trợ tôi gắn gói môi trường phù hợp trong `packs/` (`web-fullstack.toml`, `rust-web3.toml`, `gpu-ml.toml`, `mobile-adb.toml`, hoặc `mcp-and-bridge.toml`) cùng các công cụ tùy chỉnh, dựng `Dockerfile.sandbox` nếu máy có Docker, chạy `init` + `sync-skills`, và kiểm tra bộ test trước khi báo cáo kết quả thật.
+Mở kho mã nguồn darkbox-foundry, chạy `python3 -m darkbox_foundry.cli spec` để đọc bản tóm tắt chuẩn ~750 token, rồi đọc AI_BOOTSTRAP_PLAYBOOK.md.
+1. Chạy `python3 -m darkbox_foundry.cli doctor` để kiểm tra Python, Git, Docker, phiên đăng nhập $HOME và xác nhận đã đủ >= 2 CLI slot chưa.
+2. Nếu chưa đủ 2 slot, mở ngay `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` để xem thử HUD tại `http://127.0.0.1:8080/` và gợi ý cách đăng nhập (`2x agy`, `agy + codex`, `claude + codex`, `codex + grok`).
+3. Tạo `foundry.toml` (`doctor --write-config foundry.toml`), gắn gói phù hợp trong `packs/`, dựng `Dockerfile.sandbox` nếu có Docker, chạy `init` + `sync-skills` và kiểm thử toàn bộ trước khi báo kết quả thật.
 ```
 
 ---
@@ -200,23 +200,26 @@ Người dùng mới **không cần tự viết tay file `.md` hay skill nào** 
 | `evo-arsenal/CATALOG.md` | Tự tạo trong `arsenal_dir` (`$EVO_ARSENAL`) | **Sổ tay kho tích lũy xuyên dự án:** sống sót qua mọi lần tạo dự án mới (`init --new-run`), liệt kê các công cụ `bin/`, thư viện `lib/` và `skills/` tái sử dụng mà AI Team đã xây ở các dự án trước. |
 | `workspace/MISSION.md` | Tùy chọn (`--mission-file` / MCP) | **Đề bài nhiệm vụ hiện tại:** ghi rõ yêu cầu mục tiêu và tiêu chí ĐẠT/KHÔNG ĐẠT cho dự án đang chạy. |
 
-### 2. 8 bộ Skill Apache-2.0 tích hợp sẵn (`skills/*/SKILL.md`)
+### 2. Lệnh `foundry spec` & 9 bộ Skill Apache-2.0 tích hợp sẵn (`skills/*/SKILL.md`)
+
+Chạy `python3 -m darkbox_foundry.cli spec [topic]` (`toml|mcp|import|skills|judge|ssh|docker|bob`) để xuất bản tóm tắt ~750 token cho AI Agent đọc hiểu DarkBox trong 1 lần gọi:
 
 | Tên Skill | Giai đoạn | Hỗ trợ cụ thể cho AI Team |
 |---|---|---|
-| [`darkbox-plan-and-scope`](skills/darkbox-plan-and-scope/SKILL.md) | Lập kế hoạch & Phạm vi | Đọc `PROJECT_BRAIN.md` và code trước khi sửa, chia việc rõ ràng, sửa gọn đúng chỗ (không vẽ vời lan man), cập nhật `PROJECT_BRAIN.md` sau khi xong. |
+| [`darkbox-plan-and-scope`](skills/darkbox-plan-and-scope/SKILL.md) | Lập kế hoạch & Dọn rác | Rà soát code cũ trước khi sửa, chốt **Canonical Patterns** vào `PROJECT_BRAIN.md` để không nhân bản workaround/dead code, chia việc rõ ràng và sửa gọn đúng chỗ. |
 | [`darkbox-peer-coordination`](skills/darkbox-peer-coordination/SKILL.md) | Phối hợp ngang quyền | Tự nhận phần việc không giẫm chân nhau, **cấm `pkill -f`** giết nhầm tiến trình đồng đội (dùng cổng tạm `port=0`), `git add` đúng file mình sửa, gọi `Re-run Judge` sau vá nhỏ. |
 | [`darkbox-systematic-debugging`](skills/darkbox-systematic-debugging/SKILL.md) | Gỡ lỗi tận gốc | Tái hiện lỗi trước khi sửa, truy đúng nguyên nhân gốc (kể cả khác biệt Windows/Linux), cấm vá mò, bắt buộc thêm bài test chống tái phát. |
 | [`darkbox-ui-craft`](skills/darkbox-ui-craft/SKILL.md) | Thiết kế & Giao diện | Chống giao diện rập khuôn AI, đảm bảo độ tương phản WCAG AA, đặt nút hành động rõ trên từng hàng, chuyển động có chủ đích (`prefers-reduced-motion`), 0px tràn ngang EN/VI. |
 | [`darkbox-self-trial`](skills/darkbox-self-trial/SKILL.md) | Tự dùng thử khó tính | Tự bấm thử sản phẩm như người mới (đổi vai trò tìm kẹt UX, bấm nút theo từng hàng, thử HTTP chunked/OAuth, kiểm tra thiết bị/ADB thật). |
 | [`darkbox-security-hygiene`](skills/darkbox-security-hygiene/SKILL.md) | Bảo mật & Vệ sinh | Chặn lộ secret/email/IP nội bộ/đường dẫn host, cô lập hồ sơ từng vai (`USERPROFILE`/`CODEX_HOME`/`--no-server`), khóa chặt MCP `HTTP 401` từ bên ngoài. |
 | [`verification-first`](skills/verification-first/SKILL.md) | Kiểm chứng trước chốt | Bắt chạy toàn bộ bộ test (`rc=0`), soi ảnh chụp màn hình thật và chạy bộ quét rò rỉ trước khi báo `STATUS: MISSION_COMPLETE`. |
-| [`darkbox-self-evolving-memory`](skills/darkbox-self-evolving-memory/SKILL.md) | Tự tích lũy tri thức | Hướng dẫn AI Team lưu công cụ/thư viện/kinh nghiệm tái sử dụng vào `$EVO_ARSENAL` và đóng gói lỗi lặp lại thành `SKILL.md` để càng chạy nhiều dự án càng khôn hơn. |
+| [`darkbox-self-evolving-memory`](skills/darkbox-self-evolving-memory/SKILL.md) | Rào chắn cứng & Tích lũy | **Hard-Gate-First (`Lỗi → Gate`)**: lỗi lặp lại lần thứ 2 bắt buộc biến thành test/lint chạy trong `verify_cmd` trước, rồi mới ghi công cụ/skill tái sử dụng vào `$EVO_ARSENAL`. |
+| [`darkbox-3d-bob`](skills/darkbox-3d-bob/SKILL.md) | Dựng 3D / GLB tùy chọn | Điều khiển engine 3D 1 file tĩnh MIT `bndrwe/bob` (`bob spec`, kiểm tra hình học tự động, `--preview`) để xuất GLB/STL/OBJ/STEP/FBX, ảnh render và tài nguyên 3D cho Three.js/Remotion. |
 
 ### 3. Lời khuyên thực tế khi sử dụng & mở rộng `.md` / Skill
 
-1. **Ít nhưng sắc — đừng nhồi 50+ skill một lúc:** Repo cố ý đóng gói đúng **8 skill bao trọn vòng đời** để giữ ngữ cảnh sạch, không làm loãng token hay sinh luật đá nhau. Chỉ nạp thêm skill chuyên ngành (Mobile, Web3, Video, Kế toán/ERP...) khi dự án thật sự cần.
-2. **Biến mọi lỗi thật thành 1 dòng luật hoặc 1 `SKILL.md`:** Hễ bạn bắt được AI lặp lại một lỗi (chuẩn API công ty, phong cách thiết kế, kịch bản kiểm thử riêng), hãy viết 1 file `SKILL.md` ngắn (10–25 dòng) vào `./skills/` (dùng cho dự án hiện tại) hoặc `./evo-arsenal/skills/` (dùng chung mãi mãi cho mọi dự án sau) rồi chạy `foundry sync-skills`.
+1. **Ít nhưng sắc & Ưu tiên Rào chắn cứng (Hard-Gate-First):** Repo đóng gói **9 skill tập trung** để giữ ngữ cảnh sạch. Đừng chỉ nhắc lỗi lặp lại bằng lời trong `.md` — hễ AI lặp lỗi lần thứ 2, hãy viết ngay 1 bài test hoặc lint chạy trong `verify_cmd` để Layer 1 tự chặn vĩnh viễn.
+2. **Đóng gói bài học riêng vào `SKILL.md`:** Những quy tắc phán đoán (phong cách thiết kế, kịch bản kiểm thử riêng) viết thành `SKILL.md` ngắn trong `./skills/` (dự án hiện tại) hoặc `./evo-arsenal/skills/` (dùng chung mãi mãi) rồi chạy `foundry sync-skills`.
 3. **Tách biệt luật nội bộ công ty khỏi Git công khai:** Trỏ `[foundry].rules_file` và `[environment].extra_skill_dirs` trong `foundry.toml` sang thư mục riêng trên máy bạn (nằm ngoài repo Git) — DarkBox tự đồng bộ toàn bộ quy chuẩn riêng đó sang đủ 5 hãng CLI mà không bao giờ sợ đẩy nhầm thông tin nội bộ ra ngoài. Bạn cũng có thể cài thêm skill cộng đồng (ví dụ `npx skills add vercel-labs/agent-browser`) vào `./skills/` và chạy `sync-skills`. Để nối thêm thiết bị/dịch vụ (ADB, USB, cầu nối MCP ngoài, Direct/Tailscale SSH), xem chi tiết tại [`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md).
 
 ---

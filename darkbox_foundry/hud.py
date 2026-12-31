@@ -106,7 +106,7 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 #fileModal{width:min(920px,94vw)}
 #accountsBtn{min-height:32px;border-color:#727375;background:#222325;color:#eaebed}
 #accountsBtn:hover{background:#2f3032;border-color:var(--accent)}
-#accountsModal{width:min(880px,96vw);padding:0;overflow:hidden}
+#accountsModal{width:min(980px,96vw);padding:0;overflow:hidden}
 #accountsModal .acc-wrap{display:flex;flex-direction:column;max-height:min(88vh,90dvh);overflow:hidden}
 #accountsModal .acc-head,#accountsModal .acc-foot{flex:none;padding:16px 20px;border-bottom:1px solid var(--line);background:#151618}
 #accountsModal .acc-foot{border-bottom:none;border-top:1px solid var(--line);position:relative;z-index:3}
@@ -146,10 +146,12 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .peer-step strong{min-width:22px;text-align:center;font-weight:700;color:#ffc06a}
 .acc-warn{font-size:12px;color:var(--gold)}
 .acc-slots{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.slot-pill{display:inline-flex;align-items:center;gap:6px;border-radius:6px;border:1px solid #393a3c;background:#1b1c1e;font:12px/1.4 var(--mono);padding:4px 8px;color:#d8d9db;max-width:100%}
-.slot-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%;min-width:0}
-.slot-row .slot-pill{overflow-wrap:anywhere}
-.slot-pill button{min-height:0;padding:0 5px;border:none;background:transparent;color:var(--muted);font-size:14px}
+.slot-pill{display:inline-flex;align-items:center;gap:6px;border-radius:6px;border:1px solid #393a3c;background:#1b1c1e;font:12px/1.4 var(--mono);padding:5px 9px;color:#d8d9db;max-width:100%;min-width:0}
+.slot-row{display:flex;align-items:center;gap:10px;flex-wrap:nowrap;width:100%;min-width:0}
+.slot-row .slot-pill{flex:1 1 0;min-width:0}
+.slot-actions{display:inline-flex;align-items:center;gap:10px;flex:none;white-space:nowrap}
+.slot-actions .slot-login{min-width:92px;text-align:center}
+.slot-pill button{min-height:0;padding:0 5px;border:none;background:transparent;color:var(--muted);font-size:14px;flex:none}
 .slot-pill button:hover{color:var(--red);background:transparent}
 .acc-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .acc-cmd{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;color:#edeef0}
@@ -184,9 +186,10 @@ dialog form>.flex{justify-content:end;margin-top:18px}
  #accountsModal .acc-head button,#accountsModal .acc-foot button{min-height:32px;padding:0 8px;font-size:12px}
  #accountsModal label{font-size:12px;gap:5px;min-height:26px}
  .acc-card{padding:10px;gap:8px}
- .acc-roles,.slot-row{gap:4px 10px}
+ .acc-roles,.slot-row{gap:6px 10px;flex-wrap:wrap}
  .acc-roles{padding:5px 8px}
- .slot-row .slot-pill{flex-basis:100%;width:100%}
+ .slot-row .slot-pill{flex:1 1 100%;width:100%}
+ .slot-actions{flex-wrap:wrap;width:100%;gap:6px 10px}
 }
 @media(max-width:375px){
  #accountsModal .acc-foot .spread{grid-template-columns:1fr}
@@ -457,9 +460,15 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #agents .identity{display:block;font:11.5px/1.45 Arial,sans-serif;white-space:normal;overflow-wrap:anywhere;color:#bfc6d4}
 #agents .identity .slot-sep{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #agents .identity .slot-email{display:block;font:11px/1.35 var(--mono);color:#dce4f2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px}
-.slot-pill .identity{flex:0 1 auto;white-space:normal;overflow-wrap:anywhere}
-.slot-pill .slot-email{display:inline-block;max-width:100%}
+.slot-pill .identity{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slot-pill .slot-email{display:inline;color:#f1f5f9}
 .slot-pill button{flex:none}
+@media(max-width:680px){
+ .slot-row{flex-wrap:wrap;gap:6px 10px}
+ .slot-row .slot-pill{flex:1 1 100%;width:100%}
+ .slot-pill .identity{white-space:normal;overflow-wrap:anywhere}
+ .slot-actions{flex-wrap:wrap;width:100%;gap:6px 10px}
+}
 #agents .role-state{display:flex;align-items:center;gap:6px;margin:auto 0 8px;padding-top:6px;font:700 10.5px/16px var(--mono);letter-spacing:.35px;color:#9aa3b4}
 .role-state .state-pill{padding:1px 5px;border-radius:4px;border:1px solid #2e3444;background:#161922;white-space:nowrap}
 .role-state time{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums;color:#cbd5e1}
@@ -1316,7 +1325,8 @@ function renderAccountsModal(){
           .map(([role,label])=>`<label><input type="checkbox" data-slot-role="${role}" data-slot="${idx}:${si}"
             aria-label="${label} for ${esc(p)}" ${v.role_profiles[role].includes(p)?'checked':''}> ${label}</label>`).join('')
         :'';
-      return `<div class="slot-row">${pill}${rowLogin}${choices}</div>`;
+      const actions=(rowLogin||choices)?`<span class="slot-actions">${rowLogin}${choices}</span>`:'';
+      return `<div class="slot-row">${pill}${actions}</div>`;
     }).join('');
     const connectControl=v.supports_device_login
       ?`<span class="acc-cmd"><code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`

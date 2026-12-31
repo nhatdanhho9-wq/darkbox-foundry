@@ -1,4 +1,4 @@
-"""DarkBox Foundry CLI (`foundry up | doctor | demo | init | sync-skills | capabilities | run | serve | judge | mcp | list-runs | switch-run`)."""
+"""DarkBox Foundry CLI (`foundry spec | up | doctor | demo | init | sync-skills | capabilities | run | serve | judge | mcp | list-runs | switch-run`)."""
 from __future__ import annotations
 
 import argparse
@@ -43,6 +43,7 @@ from .doctor import (
 from .judge import run_hybrid_judge
 from .sandbox import run_foundry_loop
 from .skill_sync import sync_all_profiles
+from .spec import SPEC_TOPICS, render_spec
 from .ssh_backend import SSHConfig, parse_ssh_config
 from .web import create_hud_server
 from .hud_address import hud_url as format_hud_url
@@ -246,6 +247,9 @@ def main(argv: List[str] | None = None) -> int:
     ap.add_argument("-c", "--config", default=None, help="Path to foundry TOML config (default: foundry.toml)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    p_spec = sub.add_parser("spec", help="Print a compact AI-agent specification (~750 tokens) or a focused topic")
+    p_spec.add_argument("topic", nargs="?", default="", help=f"Optional topic: {', '.join(SPEC_TOPICS)}")
+
     p_up = sub.add_parser("up", help="Prepare Foundry and launch the HUD or credential-free demo")
     p_up.add_argument("--no-docker-build", action="store_true", help="Skip the optional sandbox build")
     p_up.add_argument("--no-serve", action="store_true", help="Prepare the project and exit")
@@ -319,6 +323,13 @@ def main(argv: List[str] | None = None) -> int:
         subparser.add_argument("--mcp-token", help="Bearer token for POST /mcp (prefer FOUNDRY_MCP_TOKEN)")
 
     args = ap.parse_args(argv)
+    if args.cmd == "spec":
+        try:
+            print(render_spec(args.topic), end="")
+            return 0
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     config_explicit = args.config is not None
     args.config = args.config or "foundry.toml"
     if args.cmd == "mcp":

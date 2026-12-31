@@ -761,6 +761,13 @@ def collect_accounts_state(
                     src = "none"
                 slot_details.append({"path": s, "authenticated": auth_ok, "source": src,
                                      "email": profile_email(ad, resolved, home_dir=eff_home) if auth_ok else ""})
+            authed_isolated = sum(1 for item in slot_details if item["authenticated"] and item["source"] == "profile")
+            if authed_isolated > isolated_count:
+                isolated_count = authed_isolated
+            if any(item["authenticated"] for item in slot_details):
+                connected = True
+                if auth_source == "none":
+                    auth_source = "profile"
 
         supports_judge = not (judge_backend == "host" and ad in UNSAFE_ZONE2_ADAPTERS)
         judge_warning = (

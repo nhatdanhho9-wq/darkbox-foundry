@@ -4,12 +4,15 @@ import tempfile
 import unittest
 
 from darkbox_foundry.adapters import AgentSpec
+from darkbox_foundry.cli import main as cli_main
 from darkbox_foundry.judge import scan_secret_hygiene
 from darkbox_foundry.skill_sync import sync_all_profiles
+from darkbox_foundry.spec import SPEC_TOPICS, render_spec
 from darkbox_foundry.workspace import init_workspace
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 EXPECTED_SKILLS = (
+    "darkbox-3d-bob",
     "darkbox-peer-coordination",
     "darkbox-plan-and-scope",
     "darkbox-security-hygiene",
@@ -43,6 +46,7 @@ class HarnessSkillsAndProjectBrainTests(unittest.TestCase):
             self.assertTrue(brain.is_file())
             self.assertIn("Brain Memory Test", brain.read_text(encoding="utf-8"))
             self.assertIn("Verified Implemented Features", brain.read_text(encoding="utf-8"))
+            self.assertIn("Canonical Patterns & Do-Not-Copy Legacy", brain.read_text(encoding="utf-8"))
 
             # Re-initializing without new_run must never overwrite existing PROJECT_BRAIN.md
             brain.write_text("# Custom Brain\nDo not overwrite.\n", encoding="utf-8")
@@ -62,6 +66,21 @@ class HarnessSkillsAndProjectBrainTests(unittest.TestCase):
             self.assertIn("Systematic Root-Cause Debugging", agents_md)
             for name in EXPECTED_SKILLS:
                 self.assertTrue((prof / "skills" / name / "SKILL.md").is_file(), f"Missing synced skill {name}")
+
+    def test_foundry_spec_compact_and_topics(self) -> None:
+        core = render_spec()
+        self.assertIn("DarkBox Foundry", core)
+        self.assertIn("darkbox_projects", core)
+        self.assertIn("Canonical Patterns", core)
+        self.assertLess(len(core), 4500)
+        for topic in SPEC_TOPICS:
+            out = render_spec(topic)
+            self.assertIn(f"foundry spec {topic}", out)
+        with self.assertRaises(ValueError):
+            render_spec("nonexistent-topic")
+        self.assertEqual(cli_main(["spec"]), 0)
+        self.assertEqual(cli_main(["spec", "bob"]), 0)
+        self.assertEqual(cli_main(["spec", "nonexistent-topic"]), 2)
 
 
 if __name__ == "__main__":

@@ -53,15 +53,15 @@ python -m pip install -e . && foundry up --host 127.0.0.1 --port 8787
 
 Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) (or `:8787` with `foundry up`). The Web HUD has no built-in login and binds loopback (`127.0.0.1`) by default; pass `--host 0.0.0.0` only on a trusted LAN or behind an authenticated reverse proxy ([`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)).
 
-## 1-Prompt AI Install (Path 3 — Hand to Antigravity, Claude Code, Codex, or Grok)
+## 1-Prompt AI Install (Path 3 — You Don't Need to Learn DarkBox; Your Agent Does)
 
-Clone this repository and paste this prompt into your AI assistant (full guide: [`AI_BOOTSTRAP_PLAYBOOK.md`](AI_BOOTSTRAP_PLAYBOOK.md)):
+Paste this prompt into **Antigravity, Claude Code, Codex, Cursor, or Grok** inside a fresh clone (full guide: [`AI_BOOTSTRAP_PLAYBOOK.md`](AI_BOOTSTRAP_PLAYBOOK.md)):
 
 ```text
-Open this repository (darkbox-foundry) and read AI_BOOTSTRAP_PLAYBOOK.md from start to finish.
-1. Run `python3 -m darkbox_foundry.cli doctor` to audit my Python version, Git, Docker daemon/image, existing $HOME OAuth login sessions, and whether I have >= 2 CLI slots ready.
-2. If I have < 2 authenticated CLI slots, explain my exact options (`2x agy`, `agy + codex`, `claude + codex`, or `codex + grok`) and start `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` so I can preview the Live Web HUD locally at `http://127.0.0.1:8080/` immediately (use `--host 0.0.0.0` only on a trusted LAN).
-3. Generate `foundry.toml` via `python3 -m darkbox_foundry.cli doctor --write-config foundry.toml`, help me attach an environment pack from `packs/` (`web-fullstack.toml`, `rust-web3.toml`, `gpu-ml.toml`, `mobile-adb.toml`, or `mcp-and-bridge.toml`) plus any custom `[[tools]]` I need, build `Dockerfile.sandbox` with `--build-arg INSTALL_CLIS="codex claude"` if Docker is available, run `init` + `sync-skills`, and verify the full test suite before reporting exact observed output.
+Open darkbox-foundry, run `python3 -m darkbox_foundry.cli spec` to load the compact agent cheat-sheet, then read AI_BOOTSTRAP_PLAYBOOK.md.
+1. Run `python3 -m darkbox_foundry.cli doctor` to audit Python, Git, Docker, $HOME OAuth sessions, and >= 2 CLI slots.
+2. If < 2 slots are logged in, start `python3 -m darkbox_foundry.cli demo --host 127.0.0.1 --port 8080` for an instant preview and show my sign-in options (`2x agy`, `agy + codex`, `claude + codex`, `codex + grok`).
+3. Generate `foundry.toml` (`doctor --write-config foundry.toml`), attach any pack from `packs/`, build `Dockerfile.sandbox` if Docker is available, run `init` + `sync-skills`, and verify the test suite.
 ```
 
 ---
@@ -276,9 +276,8 @@ Plug in the device or start the local service. Ask **Command Advisor** or an ext
 
 An online host probe alone cannot prove Docker access. On Linux, a trusted `[environment]` setting such as `extra_devices = ["/dev/video0"]` maps a device into Docker Zone 1 via `--device`. Check permissions first. On Windows, install the right driver and verify a private bridge from the container. For ADB (physical USB phones or PC emulators such as LDPlayer / BlueStacks / Android Studio Emulator), enable ADB/USB debugging and verify `adb devices` before attaching. For remote Linux hosts over Direct SSH or Tailscale SSH, configure `[ssh]` (`backend = "ssh"`) or attach a `[[tools]]` entry; full client & plug-in recipes live in **[`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md)**. Never expose the ADB port publicly. Review trusted TOML probes carefully because compound commands execute on the host.
 
-### Built-in `.md` Harness & 8 Renovated Skills
-
-You do **not** need to hand-write Markdown rules or skills to get started. `foundry init` + `foundry sync-skills` automatically provisions the entire shared `.md` memory harness and syncs **8 renovated, zero-bloat Apache-2.0 skills** across all 5 vendor CLIs:
+### Built-in `.md` Harness, `foundry spec` & 9 Renovated Skills
+Run `python3 -m darkbox_foundry.cli spec [topic]` for a ~750-token agent cheat-sheet (`toml|mcp|import|skills|judge|ssh|docker|bob`). `foundry init` + `foundry sync-skills` auto-provisions the shared `.md` harness and syncs **9 Apache-2.0 skills** across all 5 vendor CLIs:
 
 | Markdown File | Created / Synced By | What It Holds & How It Helps the AI Team |
 |---|---|---|
@@ -289,23 +288,23 @@ You do **not** need to hand-write Markdown rules or skills to get started. `foun
 | `evo-arsenal/CATALOG.md` | Auto-created in `arsenal_dir` (`$EVO_ARSENAL`) | **Cross-project reusable asset index:** survives across ALL projects (`init --new-run`), indexing compiled `bin/` tools, `lib/` helpers, and custom `skills/` so later projects inherit earlier wins automatically. |
 | `workspace/MISSION.md` | Optional (`--mission-file` / MCP) | **Active project brief:** defines goals, constraints, and hard PASS/FAIL acceptance criteria for the current run. |
 
-**8 Renovated Apache-2.0 Starter Skills (`skills/*/SKILL.md` — full lifecycle coverage):**
+**9 Renovated Apache-2.0 Starter Skills (`skills/*/SKILL.md` — full lifecycle + optional 3D):**
 
 | Skill | Lifecycle Stage | What It Prevents / Improves |
 |---|---|---|
-| [`darkbox-plan-and-scope`](skills/darkbox-plan-and-scope/SKILL.md) | Plan & Scope | Reads context first, slices multi-file work cleanly, prevents over-engineering and unrelated diffs, updates `PROJECT_BRAIN.md`. |
+| [`darkbox-plan-and-scope`](skills/darkbox-plan-and-scope/SKILL.md) | Plan & Hygiene | Pre-flight legacy audit, locks **Canonical Patterns** in `PROJECT_BRAIN.md`, slices multi-file work cleanly, prevents over-engineering. |
 | [`darkbox-peer-coordination`](skills/darkbox-peer-coordination/SKILL.md) | Parallel Build | Non-overlapping slice ownership, **bans broad `pkill -f`** (ephemeral `port=0` tests), surgical `git add`, `Re-run Judge` after manual fixes. |
 | [`darkbox-systematic-debugging`](skills/darkbox-systematic-debugging/SKILL.md) | Debug & Fix | Reproduces failures first, traces true root cause (incl. OS quirks), bans blind retries, locks every fix with a regression test. |
 | [`darkbox-ui-craft`](skills/darkbox-ui-craft/SKILL.md) | Frontend & UX | Intentional anti-slop visuals, WCAG AA contrast, row-level controls, purposeful motion (`prefers-reduced-motion`), 0px overflow EN/VI. |
 | [`darkbox-self-trial`](skills/darkbox-self-trial/SKILL.md) | Adversarial Trial | Tests the built app as an impatient first-time user (role-swap deadlocks, per-row clicks, chunked HTTP/OAuth, real device/ADB probes). |
 | [`darkbox-security-hygiene`](skills/darkbox-security-hygiene/SKILL.md) | Security Gate | Blocks secret/email/private-IP/host-path leaks, enforces per-role profile isolation (`USERPROFILE`/`CODEX_HOME`/`--no-server`), fail-closed MCP 401. |
 | [`verification-first`](skills/verification-first/SKILL.md) | Pre-Signoff | Requires full test suite discovery (`rc=0`), real rendered screenshot inspection, and hygiene scan before emitting `STATUS: MISSION_COMPLETE`. |
-| [`darkbox-self-evolving-memory`](skills/darkbox-self-evolving-memory/SKILL.md) | Compound Learning | Captures verified tools/playbooks into `$EVO_ARSENAL` and turns recurring human/judge catches into permanent skills for future runs. |
+| [`darkbox-self-evolving-memory`](skills/darkbox-self-evolving-memory/SKILL.md) | Hard-Gate Memory | **Hard-Gate-First (`Error → Gate`)**: turns recurring mistakes into automated `verify_cmd`/lint checks first, then captures `$EVO_ARSENAL` tools & skills. |
+| [`darkbox-3d-bob`](skills/darkbox-3d-bob/SKILL.md) | Optional 3D/GLB | Drives optional single-binary MIT `bndrwe/bob` (`bob spec` + geometry self-checks + `--preview`) for GLB/STL/OBJ/STEP/FBX, Three.js & Remotion 3D assets. |
 
 **Practical Advice on Using & Growing Your `.md` Files and Skills:**
-1. **Stay lean — quality beats dumping 50+ skills:** We ship **8 curated lifecycle skills** on purpose so prompts stay sharp and conflict-free. Add domain skills only when needed.
-2. **Turn every real mistake into a 1-line rule or `SKILL.md`:** Add short playbooks to `./skills/` (per-project) or `$EVO_ARSENAL/skills/` (reused across all future runs) and run `foundry sync-skills`.
-3. **Keep private company/infra rules outside public Git:** Point `[foundry].rules_file` and `[environment].extra_skill_dirs` to local private folders — `sync-skills` maps them cleanly into every vendor (`codex`: `AGENTS.md` + `skills/`, `claude`: `.claude/CLAUDE.md` + `.claude/skills/`, `grok`: `.grok/AGENTS.md|GROK.md` + `.grok/skills/`, `agy`: `.gemini/GEMINI.md` + `.gemini/config/skills/`, `opencode`: `.config/opencode/AGENTS.md` + `skills/`). You can also drop community skills (`npx skills add ...`) into `./skills/` and re-sync.
+1. **Stay lean & Hard-Gate-First:** We ship **9 focused skills** so prompts stay crisp. Never patch repeated AI mistakes with prose alone — turn recurring errors into a deterministic test/lint rule in `verify_cmd` first, and add short `SKILL.md` playbooks to `./skills/` or `$EVO_ARSENAL/skills/` only for judgment calls.
+2. **Keep private company/infra rules outside public Git:** Point `[foundry].rules_file` and `[environment].extra_skill_dirs` to local private folders — `sync-skills` maps them cleanly into every vendor (`codex`: `AGENTS.md` + `skills/`, `claude`: `.claude/CLAUDE.md` + `.claude/skills/`, `grok`: `.grok/AGENTS.md|GROK.md` + `.grok/skills/`, `agy`: `.gemini/GEMINI.md` + `.gemini/config/skills/`, `opencode`: `.config/opencode/AGENTS.md` + `skills/`). You can also drop community skills (`npx skills add ...`) into `./skills/` and re-sync.
 
 ### Archive-First (Zero `rm -rf`) & Importing an Existing Project
 New projects (`init --new-run` or HUD **+ New Project**) archive the active workspace into `darkbox-runs/<YYYYMMDD_HHMMSS>_<label>/` while keeping `$EVO_ARSENAL` intact. Load an existing codebase in **3 ways** (preserves `.git` and `PROJECT_BRAIN.md`):

@@ -12,7 +12,7 @@ import threading
 import unittest
 from unittest import mock
 
-from darkbox_foundry.accounts import profile_email
+from darkbox_foundry.accounts import collect_accounts_state, profile_email
 from darkbox_foundry.adapters import AgentSpec
 from darkbox_foundry.quota import agent_quota, read_grok_quota
 from darkbox_foundry.remote_workspace import download_round, upload_round
@@ -37,6 +37,29 @@ class GrokEmailAndQuotaTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(profile_email("grok", prof), "grok-builder@example.com")
+
+    def test_custom_isolated_profile_marks_vendor_connected_and_counts_slots(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            empty_home = root / "empty-home"
+            empty_home.mkdir()
+            custom_root = root / "custom-profiles"
+            p1 = custom_root / "codex-slot-a"
+            p2 = custom_root / "codex-slot-b"
+            p1.mkdir(parents=True)
+            p2.mkdir(parents=True)
+            (p1 / "auth.json").write_text(json.dumps({"email": "slot-a@example.com"}), encoding="utf-8")
+            (p2 / "auth.json").write_text(json.dumps({"email": "slot-b@example.com"}), encoding="utf-8")
+            b1 = AgentSpec("A1", "codex", profile_dirs=[str(p1), str(p2)], model="gpt-6.3-astra")
+            state = collect_accounts_state(
+                builders=[b1], judges=[], copilot=None,
+                backend="ssh", judge_backend="host",
+                home_dir=empty_home, profiles_root=empty_home / ".darkbox-profiles",
+            )
+            codex = next(v for v in state["vendors"] if v["adapter"] == "codex")
+            self.assertTrue(codex["connected"])
+            self.assertEqual(codex["status"], "connected")
+            self.assertEqual(codex["isolated_profile_count"], 2)
 
     def test_read_grok_quota_and_agent_quota_routing(self):
         with tempfile.TemporaryDirectory() as td:
