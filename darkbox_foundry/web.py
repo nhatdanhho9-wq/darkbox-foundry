@@ -397,7 +397,7 @@ def create_hud_server(
         )
         return data
 
-    def _accounts_state() -> Dict[str, Any]:
+    def _accounts_state(*, trigger_auto_quota: bool = False) -> Dict[str, Any]:
         cur_builders, cur_judges, cur_pilot, cur_copilot, status = _roster_snapshot()
         data = accounts.collect_accounts_state(
             backend=backend,
@@ -417,7 +417,7 @@ def create_hud_server(
         data.update(role_telemetry(cur_builders, cur_judges, cur_pilot))
         data.update(status)
         data["advisor"] = data["advisor_agent"]
-        if backend != "demo" and not closed:
+        if trigger_auto_quota and backend != "demo" and not closed:
             for v in data.get("vendors") or []:
                 vad = str(v.get("adapter") or "")
                 if vad not in ("codex", "agy", "grok"):
@@ -891,7 +891,7 @@ def create_hud_server(
                 session_view = dev_mgr.get_session(sid) if sid else None
                 if backend == "demo" and session_view and session_view.get("logged_in"):
                     demo_connected.add("codex")
-                payload = _accounts_state()
+                payload = _accounts_state(trigger_auto_quota=True)
                 if sid:
                     payload["session"] = session_view
                 self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
@@ -1451,6 +1451,8 @@ def create_hud_server(
                                 skipped.append({"adapter": "grok", "reason": "binary_missing"})
                         else:
                             for target_path in targets[:16]:
+                                with auto_quota_lock:
+                                    auto_quota_last[f"grok:{target_path}"] = time.monotonic()
                                 disp = accounts._display_path(target_path, dev_mgr.home_dir)
                                 snap = quota.probe_grok_billing(target_path, binary=grok_bin, timeout_sec=6.0)
                                 if isinstance(snap, dict):
@@ -1503,6 +1505,8 @@ def create_hud_server(
                             skipped.append({"adapter": "agy", "reason": "binary_missing"})
                     else:
                         for target_path in agy_targets[:16]:
+                            with auto_quota_lock:
+                                auto_quota_last[f"agy:{target_path}"] = time.monotonic()
                             disp = accounts._display_path(target_path, dev_mgr.home_dir)
                             snap = quota.probe_agy_usage(target_path, binary=agy_bin, timeout_sec=8.0)
                             if isinstance(snap, dict):
@@ -1558,6 +1562,8 @@ def create_hud_server(
                             else:
                                 codex_official_targets.append(resolved)
                     for target_path in relay_targets[:16]:
+                        with auto_quota_lock:
+                            auto_quota_last[f"codex:{target_path}"] = time.monotonic()
                         disp = accounts._display_path(target_path, dev_mgr.home_dir)
                         snap = quota.probe_codex_relay_quota(target_path, timeout_sec=4.0)
                         if isinstance(snap, dict):
@@ -1575,6 +1581,8 @@ def create_hud_server(
                     codex_bin = dev_mgr.which_fn("codex")
                     if codex_bin and codex_official_targets:
                         for target_path in codex_official_targets[:16]:
+                            with auto_quota_lock:
+                                auto_quota_last[f"codex:{target_path}"] = time.monotonic()
                             disp = accounts._display_path(target_path, dev_mgr.home_dir)
                             snap = quota.probe_codex_rate_limits(target_path, binary=codex_bin, timeout_sec=6.0)
                             if isinstance(snap, dict):
