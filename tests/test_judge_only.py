@@ -1,5 +1,6 @@
 """Verify 1-click Zone 2 Judge-Only re-evaluation via HUD API (/api/judge) and MCP."""
 import json
+import sys
 import tempfile
 import threading
 import time
@@ -108,7 +109,7 @@ class JudgeOnlyReEvaluationTests(unittest.TestCase):
                     AgentSpec("Judge-A", "codex", str(root / "j1")),
                     AgentSpec("Judge-B", "agy", str(root / "j2")),
                 ],
-                verify_cmd=["python", "-c", "print('ok')"],
+                verify_cmd=[sys.executable, "-c", "print('ok')"],
                 executor=fake_exec,
             )
             t = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
