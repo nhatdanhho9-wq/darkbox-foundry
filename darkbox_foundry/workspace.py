@@ -792,9 +792,23 @@ def _is_github_https_remote(remote_url: str) -> bool:
         return False
 
 
+def _host_git_env(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Build host Git/gh subprocess env, ensuring HOME is set even under minimal systemd services."""
+    env = dict(os.environ)
+    if not str(env.get("HOME") or "").strip():
+        try:
+            env["HOME"] = str(pathlib.Path.home())
+        except RuntimeError:
+            pass
+    if extra:
+        env.update(extra)
+    return env
+
+
 def host_git_auth_status(*, which_fn=shutil.which) -> Dict[str, Any]:
     """Check whether the host already has GitHub CLI (`gh`) or Git credential helper auth."""
     gh_bin = which_fn("gh")
+    base_env = _host_git_env({"NO_COLOR": "1"})
     if gh_bin:
         try:
             r = subprocess.run(
@@ -803,7 +817,7 @@ def host_git_auth_status(*, which_fn=shutil.which) -> Dict[str, Any]:
                 capture_output=True,
                 text=True,
                 timeout=4,
-                env=dict(os.environ, NO_COLOR="1"),
+                env=base_env,
             )
             combined = (r.stdout or "") + "\n" + (r.stderr or "")
             if r.returncode == 0:
@@ -819,6 +833,7 @@ def host_git_auth_status(*, which_fn=shutil.which) -> Dict[str, Any]:
             capture_output=True,
             text=True,
             timeout=3,
+            env=base_env,
         )
         helpers = [ln.strip() for ln in (r2.stdout or "").splitlines() if ln.strip()]
         if r2.returncode == 0 and helpers:
@@ -888,7 +903,7 @@ class GitHubDeviceLoginManager:
                     except OSError:
                         pass
 
-        env = dict(os.environ, BROWSER="true", NO_COLOR="1", GH_PROMPT_DISABLED="0")
+        env = _host_git_env({"BROWSER": "true", "NO_COLOR": "1", "GH_PROMPT_DISABLED": "0"})
         proc = self.popen_fn(
             [gh_bin, "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"],
             stdin=subprocess.PIPE,
@@ -953,6 +968,7 @@ class GitHubDeviceLoginManager:
                             stdin=subprocess.DEVNULL,
                             capture_output=True,
                             timeout=5,
+                            env=_host_git_env(),
                         )
                     except (OSError, subprocess.SubprocessError):
                         pass
@@ -1036,8 +1052,7 @@ def _github_compare_url(remote_url: str, branch: str, default_branch: str = "mai
 @contextlib.contextmanager
 def _ephemeral_git_env(token: str = "") -> Iterator[Tuple[Dict[str, str], Any]]:
     """Build a non-interactive Git env using a diskless-token ephemeral GIT_ASKPASS helper."""
-    env = dict(os.environ)
-    env["GIT_TERMINAL_PROMPT"] = "0"
+    env = _host_git_env({"GIT_TERMINAL_PROMPT": "0"})
     clean_tok = str(token or "").strip()
     if clean_tok and any(ch in clean_tok for ch in ("\n", "\r", "\0")):
         raise ValueError("Invalid Git token.")

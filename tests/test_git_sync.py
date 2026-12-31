@@ -222,6 +222,18 @@ class GitSyncTests(unittest.TestCase):
             self.assertTrue(sess["logged_in"], sess)
             self.assertEqual(sess["user"], "octocat")
 
+    def test_host_git_env_restores_missing_home_for_systemd(self):
+        import os
+        from unittest.mock import patch
+        from darkbox_foundry.workspace import _host_git_env
+
+        with patch.dict(os.environ, {"PATH": "/usr/bin"}, clear=True), patch(
+            "darkbox_foundry.workspace.pathlib.Path.home", return_value=Path("/fake-home")
+        ):
+            env = _host_git_env({"NO_COLOR": "1"})
+        self.assertEqual(env.get("HOME"), str(Path("/fake-home")))
+        self.assertEqual(env.get("NO_COLOR"), "1")
+
 
 if __name__ == "__main__":
     unittest.main()
