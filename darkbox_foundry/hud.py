@@ -1782,7 +1782,7 @@ const vi={
  'Separate boxes isolate project files and processes. They share AI account quotas.':'Mỗi hộp có tệp dự án và tiến trình riêng. Các hộp dùng chung hạn mức tài khoản AI.',
  'Stop, Archive & Switch Here':'Dừng, lưu và đổi tại đây','Keep Running & Open Separate Box':'Tiếp tục chạy và mở hộp riêng','Open Separate Box ↗':'Mở hộp riêng ↗',
  'Simulate Live':'Xem thử chạy sống','Stop simulation · Sample quota':'Dừng mô phỏng · Hạn mức mẫu',
- 'WORKING':'ĐANG CHẠY','IDLE':'NGHỈ','COOLDOWN':'ĐANG CHỜ','429 · COOLDOWN':'429 · CHỜ HỒI','Cooling down':'Đang chờ',
+ 'WORKING':'ĐANG CHẠY','IDLE':'NGHỈ','COOLDOWN':'ĐANG CHỜ','429 · COOLDOWN':'429 · CHỜ HỒI','Cooling down':'Đang chờ','Vision':'Thị giác',
  'Unbound':'Chưa gán','Stop separate box':'Đóng hộp riêng','Separate box stopped.':'Đã đóng hộp riêng.',
  'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','No archived projects':'Chưa có dự án lưu','Select saved project...':'Chọn dự án đã lưu...','Archived projects':'Dự án đã lưu',
  'Final Score':'Điểm tổng','Tools':'Công cụ','Builders':'Nhóm xây dựng','Merge & Git':'Hợp nhất & Git','Layer 1 Gate':'Kiểm tra tầng 1','Zone 2 Council':'Hội đồng vùng 2',

@@ -135,3 +135,28 @@ class ProfileIdentity(unittest.TestCase):
         self.assertIn("5h / weekly quota pool", en)
         self.assertIn("cli chính thức", vi)
         self.assertIn("dùng chung hạn mức 5 giờ và hằng tuần", vi)
+
+    def test_codex_nested_openai_profile_claim_opencode_provider_and_vi_vision(self):
+        from darkbox_foundry.hud import HUD_HTML
+
+        nested_claims = json.dumps({
+            "https://api.openai.com/profile": {"email": "codex-nested@example.com"},
+            "sub": "user-123",
+        }).encode("utf-8")
+        payload = base64.urlsafe_b64encode(nested_claims).decode("ascii").rstrip("=")
+        self.write("codex_nested/auth.json", {
+            "tokens": {"id_token": f"hdr.{payload}.sig", "access_token": "tok-secret-never-leak"}
+        })
+        self.assertEqual(
+            accounts.profile_email("codex", self.root / "codex_nested"),
+            "codex-nested@example.com",
+        )
+
+        self.write("opencode_nested/.local/share/opencode/auth.json", {
+            "openai": {"type": "oauth", "email": "opencode-prov@example.com", "access": "secret-oc-tok"}
+        })
+        self.assertEqual(
+            accounts.profile_email("opencode", self.root / "opencode_nested"),
+            "opencode-prov@example.com",
+        )
+        self.assertIn("'Vision':'Thị giác'", HUD_HTML)

@@ -166,6 +166,10 @@ def profile_email(
                     candidates.append(account)
             if ad == "agy" and rel.endswith("google_accounts.json"):
                 candidates.append(data.get("active"))
+            if ad == "opencode":
+                for val in data.values():
+                    if isinstance(val, dict):
+                        candidates.extend((val.get("email"), val.get("emailAddress"), val.get("account")))
             if ad in ("codex", "agy"):
                 tokens = data.get("tokens")
                 identity = (tokens.get("id_token") if isinstance(tokens, dict) else None) or data.get("id_token")
@@ -175,6 +179,9 @@ def profile_email(
                         claims = json.loads(base64.b64decode(payload + "=" * (-len(payload) % 4),
                                                             altchars=b"-_", validate=True))
                         if isinstance(claims, dict):
+                            profile_claim = claims.get("https://api.openai.com/profile")
+                            if isinstance(profile_claim, dict):
+                                candidates.insert(0, profile_claim.get("email"))
                             candidates.insert(0, claims.get("email"))
                     except (ValueError, RecursionError):
                         pass
