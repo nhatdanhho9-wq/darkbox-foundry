@@ -4,7 +4,7 @@
 
 **Dual-Zone Multi-CLI Agent Factory: give two or more coding CLIs a shared workspace, a live 4-stage pipeline HUD, a read-only Command Advisor, and an independent multi-vendor Judge Council.**
 
-[![Version](https://img.shields.io/badge/version-0.4.3-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor) [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.4.3-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#system-requirements) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#verification--zero-leak-hygiene) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20for%20demo%29-A78BFA?style=flat-square)](#why-peer-flat--multi-vendor) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22C55E?style=flat-square)](LICENSE)
 
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
@@ -271,7 +271,7 @@ Plug in the device or start the local service. Ask **Command Advisor** or an ext
 An online host probe alone cannot prove Docker access. On Linux, a trusted `[environment]` setting such as `extra_devices = ["/dev/video0"]` maps a device into Docker Zone 1 via `--device`. Check permissions first. On Windows, install the right driver and verify a private bridge from the container. For ADB (physical USB phones or PC emulators such as LDPlayer / BlueStacks / Android Studio Emulator), enable ADB/USB debugging and verify `adb devices` before attaching. For remote Linux hosts over Direct SSH or Tailscale SSH, configure `[ssh]` (`backend = "ssh"`) or attach a `[[tools]]` entry; full client & plug-in recipes live in **[`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md)**. Never expose the ADB port publicly. Review trusted TOML probes carefully because compound commands execute on the host.
 
 ### Universal Rule & Skill Sync (`sync-skills`)
-One `AGENTS.md` + `skills/<name>/SKILL.md` (shipping with MIT starter skills: `verification-first`, `darkbox-self-trial`, `darkbox-ui-craft`, and `darkbox-security-hygiene`, plus `[environment].extra_skill_dirs` and `$EVO_ARSENAL/skills/`) syncs automatically across every vendor (real copies in Docker/SSH mode; hidden `.foundry-backup` backups for conflicts). You can also drop any community skill (for example via `npx skills add vercel-labs/agent-browser` or `npx skills add heygen-com/hyperframes`) into `./skills/` and run `sync-skills` to share it across all 5 CLIs:
+One `AGENTS.md` + `skills/<name>/SKILL.md` (shipping with 5 Apache-2.0 starter skills: `verification-first`, `darkbox-peer-coordination`, `darkbox-self-trial`, `darkbox-ui-craft`, and `darkbox-security-hygiene`, plus `[environment].extra_skill_dirs` and `$EVO_ARSENAL/skills/`) syncs automatically across every vendor (real copies in Docker/SSH mode; hidden `.foundry-backup` backups for conflicts). You can also drop any community skill (for example via `npx skills add vercel-labs/agent-browser` or `npx skills add heygen-com/hyperframes`) into `./skills/` and run `sync-skills` to share it across all 5 CLIs:
 
 | Vendor Adapter | Synced Rules Path | Synced Skills Directory |
 |---|---|---|
@@ -310,4 +310,4 @@ python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-pr
 
 ## License
 
-[MIT](LICENSE) — built for systems engineers and solo builders who want sovereign, auditable, multi-vendor AI factories.
+[Apache License 2.0](LICENSE) — built for systems engineers, teams, and solo builders who want sovereign, auditable, multi-vendor AI factories. See [`NOTICE`](NOTICE) for attribution.

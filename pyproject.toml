@@ -10,7 +10,18 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = []
-keywords = ["ai-agents", "multi-agent", "codex", "grok", "claude-code", "antigravity", "sandbox", "dual-zone", "eval"]
+keywords = ["ai-agents", "multi-agent", "codex", "grok", "claude-code", "antigravity", "mcp", "sandbox", "dual-zone", "eval"]
+classifiers = [
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
+
+[project.urls]
+Homepage = "https://github.com/nhatdanhho9-wq/darkbox-foundry"
+Repository = "https://github.com/nhatdanhho9-wq/darkbox-foundry"
+Issues = "https://github.com/nhatdanhho9-wq/darkbox-foundry/issues"
 
 [project.scripts]
 foundry = "darkbox_foundry.cli:main"
@@ -30,4 +41,4 @@ packages = ["darkbox_foundry", "darkbox_foundry.packs", "darkbox_foundry.rules",
 "darkbox_foundry" = ["pulse.png", "pulse.html"]
 "darkbox_foundry.packs" = ["*.toml"]
 "darkbox_foundry.rules" = ["AGENTS.example.md"]
-"darkbox_foundry.skills" = ["verification-first/SKILL.md"]
+"darkbox_foundry.skills" = ["*/SKILL.md"]

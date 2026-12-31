@@ -4,7 +4,7 @@
 
 DarkBox Foundry giúp bạn giao một dự án cho nhiều trợ lý lập trình, theo dõi từng vòng làm việc và kiểm tra sản phẩm trước khi nhận bàn giao. Nhóm xây dựng làm việc chung ở Vùng 1. Hội đồng ở Vùng 2 đọc mã, xem ảnh chụp và đánh giá trải nghiệm của người dùng.
 
-[![Version](https://img.shields.io/badge/version-0.4.3-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#yêu-cầu-hệ-thống) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#kiểm-chứng--phát-hiện-rò-rỉ) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20cho%20demo%29-A78BFA?style=flat-square)](#vì-sao-cần-nhiều-hãng-và-nhiều-vai-trò) [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.4.3-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#yêu-cầu-hệ-thống) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#kiểm-chứng--phát-hiện-rò-rỉ) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20cho%20demo%29-A78BFA?style=flat-square)](#vì-sao-cần-nhiều-hãng-và-nhiều-vai-trò) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22C55E?style=flat-square)](LICENSE)
 
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900](docs/assets/foundry-hud-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844](docs/assets/foundry-hud-mobile.png)
@@ -179,7 +179,7 @@ Dự án mới không yêu cầu chọn loại ứng dụng. Hãy cắm thiết 
 | [`packs/mobile-adb.toml`](packs/mobile-adb.toml) | Android ADB, Flutter, RN | Probe ADB đa nền tảng trên host, tùy chọn cầu nối riêng, `adb-bridge`, `adb-connected-device`, `flutter-sdk`, `metro-bundler` |
 | [`packs/mcp-and-bridge.toml`](packs/mcp-and-bridge.toml) | MCP ngoài, Host Bridge, Chrome CDP | `host.docker.internal`, `local-mcp-server`, `host-http-bridge`, `chrome-cdp-browser` |
 
-> **Kỹ năng tích hợp sẵn & Mở rộng cổng kết nối (`skills/` + `docs/MCP_GUIDE.md`):** Repo đi kèm sẵn 4 skill MIT gọn nhẹ trong `skills/` (`verification-first`, `darkbox-self-trial`, `darkbox-ui-craft`, `darkbox-security-hygiene`) tự động đồng bộ sang cả 5 hãng CLI qua `sync-skills`. Bạn có thể thêm skill cộng đồng (ví dụ `npx skills add vercel-labs/agent-browser` hoặc `npx skills add heygen-com/hyperframes`) vào `./skills/`. Để kết nối bất kỳ thiết bị hay dịch vụ nào — điện thoại Android USB / giả lập PC (LDPlayer, BlueStacks, Android Emulator) qua ADB, thiết bị USB/webcam (`extra_devices`), cầu nối HTTP/MCP ngoài, hoặc máy chủ từ xa qua **Direct SSH / Tailscale SSH** — chỉ cần khai báo qua **+ Gắn công cụ / thiết bị** (hoặc `[ssh]` / `packs/`), xem hướng dẫn từng bước tại [`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md).
+> **Kỹ năng tích hợp sẵn & Mở rộng cổng kết nối (`skills/` + `docs/MCP_GUIDE.md`):** Repo đi kèm sẵn 5 skill Apache-2.0 gọn nhẹ trong `skills/` (`verification-first`, `darkbox-peer-coordination`, `darkbox-self-trial`, `darkbox-ui-craft`, `darkbox-security-hygiene`) tự động đồng bộ sang cả 5 hãng CLI qua `sync-skills`. Bạn có thể thêm skill cộng đồng (ví dụ `npx skills add vercel-labs/agent-browser` hoặc `npx skills add heygen-com/hyperframes`) vào `./skills/`. Để kết nối bất kỳ thiết bị hay dịch vụ nào — điện thoại Android USB / giả lập PC (LDPlayer, BlueStacks, Android Emulator) qua ADB, thiết bị USB/webcam (`extra_devices`), cầu nối HTTP/MCP ngoài, hoặc máy chủ từ xa qua **Direct SSH / Tailscale SSH** — chỉ cần khai báo qua **+ Gắn công cụ / thiết bị** (hoặc `[ssh]` / `packs/`), xem hướng dẫn từng bước tại [`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md).
 
 ---
 
@@ -272,4 +272,4 @@ python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-pr
 
 ## Giấy Phép
 
-[MIT](LICENSE) — xây dựng cho kỹ sư hệ thống và lập trình viên độc lập cần một nhà máy AI đa hãng tự chủ, minh bạch và kiểm chứng được.
+[Apache License 2.0](LICENSE) — xây dựng cho kỹ sư hệ thống, đội ngũ phát triển và lập trình viên độc lập cần một nhà máy AI đa hãng tự chủ, minh bạch và kiểm chứng được. Xem [`NOTICE`](NOTICE) để biết thông tin ghi nhận tác giả.

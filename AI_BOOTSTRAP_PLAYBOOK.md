@@ -1,7 +1,7 @@
 # DarkBox Foundry v0.4.3 — AI Bootstrap Playbook
 
 > **Audience:** Developers or operators handing this repo to an AI assistant (`agy`, `claude`, `codex`, `grok`, or `opencode`) to audit the host, configure `>= 2` CLI slots, attach custom tools/environments, and run a verified loop.
-> **Zero external Python runtime deps** (`Python >= 3.11` stdlib, MIT). **BYOS:** users remain responsible for vendor CLI Terms of Service and rate limits. **Shared Arsenal:** `arsenal_dir` (default `./evo-arsenal`, mounted at `/arsenal` in Docker, exported as `$EVO_ARSENAL`) stores persistent local `bin/`, `lib/`, and `skills/`.
+> **Zero external Python runtime deps** (`Python >= 3.11` stdlib, Apache-2.0). **BYOS:** users remain responsible for vendor CLI Terms of Service and rate limits. **Shared Arsenal:** `arsenal_dir` (default `./evo-arsenal`, mounted at `/arsenal` in Docker, exported as `$EVO_ARSENAL`) stores persistent local `bin/`, `lib/`, and `skills/`.
 
 ## Copy-Paste Handoff Prompt (Give This to Your AI)
 
