@@ -701,6 +701,24 @@ def collect_accounts_state(
             "judge": display_pool([p for spec in j_specs for p in spec.profile_dirs]),
             "copilot": display_pool(cp_dirs),
         }
+        slot_assignments: Dict[str, str] = {}
+        for spec in b_specs:
+            bpaths = display_pool(spec.profile_dirs)
+            if bpaths:
+                slot_assignments[bpaths[0]] = "builder_primary"
+                for bp in bpaths[1:]:
+                    slot_assignments.setdefault(bp, "builder_backup")
+        for spec in j_specs:
+            jpaths = display_pool(spec.profile_dirs)
+            if jpaths:
+                slot_assignments[jpaths[0]] = "judge_primary"
+                for jp in jpaths[1:]:
+                    slot_assignments.setdefault(jp, "judge_backup")
+        cpaths = display_pool(cp_dirs)
+        if cpaths:
+            slot_assignments[cpaths[0]] = "advisor"
+            for cp in cpaths[1:]:
+                slot_assignments.setdefault(cp, "advisor_backup")
 
         default_slot = f"~/.darkbox-profiles/{ad}-main" if is_demo else _display_path(eff_proot / f"{ad}-main", eff_home)
         if is_demo:
@@ -796,6 +814,7 @@ def collect_accounts_state(
             "isolated_profile_count": isolated_count,
             "profile_dirs": configured_raw,
             "role_profiles": role_profiles,
+            "slot_assignments": slot_assignments,
             "peer_counts": {"builder": len(b_specs), "judge": len(j_specs)},
             "slots": slot_details,
             "default_slot": default_slot,
@@ -996,9 +1015,9 @@ def build_roles_from_payload(
     new_judges: List[AgentSpec] = []
     copilot_cfg: Optional[Dict[str, Any]] = None
     seen_adapters: set[str] = set()
-    owners: Dict[pathlib.Path, str] = {}
+    owners: Dict[pathlib.Path, Tuple[str, str, bool]] = {}
 
-    def reserve_profile(raw: str, role: str) -> None:
+    def reserve_profile(raw: str, owner_label: str, *, role_group: str, is_primary: bool) -> None:
         if raw == "~" or raw.startswith("~/"):
             path = eff_home / raw[2:]
         else:
@@ -1006,11 +1025,19 @@ def build_roles_from_payload(
         try:
             resolved = path.expanduser().resolve()
         except (OSError, RuntimeError) as exc:
-            raise ValueError(f"Cannot resolve the selected {role} profile.") from exc
-        for other, owner in owners.items():
-            if owner != role and (resolved.is_relative_to(other) or other.is_relative_to(resolved)):
-                raise ValueError(f"Choose separate profile folders for {owner} and {role}, including backups.")
-        owners[resolved] = role
+            raise ValueError(f"Cannot resolve the selected {owner_label} profile.") from exc
+        for other, (other_label, other_group, other_primary) in owners.items():
+            if not (resolved.is_relative_to(other) or other.is_relative_to(resolved)):
+                continue
+            if other_group != role_group:
+                raise ValueError(f"Choose separate profile folders for {other_label} and {owner_label}, including backups.")
+            # Within the same role group, multiple active peers may share the exact same
+            # Backup (failover) slot, but Primary profiles must NEVER overlap or nest.
+            if is_primary or other_primary or resolved != other:
+                if other_label != owner_label:
+                    raise ValueError(f"Choose separate profile folders for {other_label} and {owner_label}, including backups.")
+        if resolved not in owners or is_primary:
+            owners[resolved] = (owner_label, role_group, is_primary)
 
     for entry in raw_vendors:
         if not isinstance(entry, Mapping):
@@ -1038,6 +1065,104 @@ def build_roles_from_payload(
         model = str(entry.get("model") or "").strip() or str(meta["default_model"])
         effort = str(entry.get("reasoning_effort") or "").strip()
         focus = str(entry.get("focus") or "").strip() or str(meta["focus"])
+
+        raw_assignments = entry.get("slot_assignments")
+        use_explicit_slots = isinstance(raw_assignments, Mapping) and (
+            entry.get("assignment_mode") == "per_slot" or "role_profiles" not in entry
+        )
+        if use_explicit_slots:
+            valid_assigns = frozenset({
+                "", "off", "builder_primary", "builder_backup",
+                "judge_primary", "judge_backup", "advisor", "advisor_backup",
+            })
+            norm_assign: Dict[str, str] = {}
+            for k, v in raw_assignments.items():
+                sk = _validate_slot_string(str(k))
+                sv = str(v or "").strip().lower()
+                if sv == "off":
+                    sv = ""
+                if sv not in valid_assigns:
+                    raise ValueError(f"Invalid slot role assignment {sv!r} for {ad}.")
+                if sk not in slots:
+                    raise ValueError(f"Assigned slot {sk!r} is not listed under {ad} profile_dirs.")
+                norm_assign[sk] = sv
+
+            b_prim = [p for p in slots if norm_assign.get(p) == "builder_primary"]
+            b_back = [p for p in slots if norm_assign.get(p) == "builder_backup"]
+            j_prim = [p for p in slots if norm_assign.get(p) == "judge_primary"]
+            j_back = [p for p in slots if norm_assign.get(p) == "judge_backup"]
+            a_prim = [p for p in slots if norm_assign.get(p) == "advisor"]
+            a_back = [p for p in slots if norm_assign.get(p) == "advisor_backup"]
+
+            if b_back and not b_prim:
+                raise ValueError(f"Select at least one Primary Builder account for {ad} before adding a Backup.")
+            if j_back and not j_prim:
+                raise ValueError(f"Select at least one Primary Judge account for {ad} before adding a Backup.")
+            if a_back and not a_prim:
+                raise ValueError(f"Select an Advisor account for {ad} before adding an Advisor Backup.")
+            if len(a_prim) > 1:
+                raise ValueError(f"Select at most one Command Advisor profile for {ad}.")
+            if j_prim and judge_backend == "host" and ad in UNSAFE_ZONE2_ADAPTERS:
+                raise ValueError(
+                    "OpenCode has no verified native read-only CLI flag and cannot be assigned as a Host Zone 2 Judge."
+                )
+
+            def _build_from_explicit(role: str, primaries: List[str], backups: List[str], existing: Sequence[AgentSpec]) -> List[AgentSpec]:
+                if not primaries:
+                    return []
+                peers = [spec for spec in existing if spec.adapter.strip().lower() == ad]
+                by_first = {_display_path(spec.profile_dirs[0], eff_home): spec for spec in peers if spec.profile_dirs}
+                prefix = "Agent" if role == "builder" else "Judge"
+                cap = ad.capitalize()
+                used_ids: set[str] = set()
+                out_specs: List[AgentSpec] = []
+                seq = 1
+                for p in primaries:
+                    group = [p, *backups]
+                    matched = by_first.get(p)
+                    if matched is not None and matched.id not in used_ids:
+                        new_id = matched.id
+                        if len(primaries) > 1 and new_id == f"{prefix}-{cap}":
+                            new_id = f"{prefix}-{cap}-1"
+                        elif len(primaries) == 1 and new_id == f"{prefix}-{cap}-1":
+                            new_id = f"{prefix}-{cap}"
+                        used_ids.add(new_id)
+                        out_specs.append(replace(matched, id=new_id, profile_dirs=group))
+                    else:
+                        if len(primaries) == 1 and f"{prefix}-{cap}" not in used_ids:
+                            new_id = f"{prefix}-{cap}"
+                        else:
+                            while f"{prefix}-{cap}-{seq}" in used_ids:
+                                seq += 1
+                            new_id = f"{prefix}-{cap}-{seq}"
+                        used_ids.add(new_id)
+                        out_specs.append(AgentSpec(
+                            id=new_id, adapter=ad, profile_dirs=group, model=model,
+                            reasoning_effort=effort, focus=focus if role == "judge" else "",
+                        ))
+                return out_specs
+
+            if a_prim:
+                if ad not in COPILOT_ADAPTERS:
+                    raise ValueError(f"Adapter {ad!r} is not supported for Command Advisor.")
+                if copilot_cfg is not None:
+                    raise ValueError("Select at most one Command Advisor adapter.")
+                copilot_cfg = {
+                    "adapter": ad,
+                    "profile_dirs": [a_prim[0], *a_back],
+                    "model": model,
+                }
+                if effort:
+                    copilot_cfg["reasoning_effort"] = effort
+                if existing_copilot and existing_copilot.get("adapter") == ad:
+                    for key in ("model", "reasoning_effort"):
+                        if key in existing_copilot:
+                            copilot_cfg[key] = existing_copilot[key]
+                        else:
+                            copilot_cfg.pop(key, None)
+            new_builders.extend(_build_from_explicit("builder", b_prim, b_back, existing_builders))
+            new_judges.extend(_build_from_explicit("judge", j_prim, j_back, existing_judges))
+            continue
 
         roles = entry.get("roles") if isinstance(entry.get("roles"), Mapping) else entry
         is_builder = bool(roles.get("builder"))
@@ -1190,11 +1315,11 @@ def build_roles_from_payload(
     for role, peers in (("Builder", new_builders), ("Judge", new_judges)):
         for peer in peers:
             owner = f"{role} ({peer.id})" if len(peers) > 1 else role
-            for path in peer.profile_dirs:
-                reserve_profile(path, owner)
+            for idx, path in enumerate(peer.profile_dirs):
+                reserve_profile(path, owner, role_group=role, is_primary=(idx == 0))
     if copilot_cfg:
-        for path in copilot_cfg["profile_dirs"]:
-            reserve_profile(path, "Command Advisor")
+        for idx, path in enumerate(copilot_cfg["profile_dirs"]):
+            reserve_profile(path, "Command Advisor", role_group="Command Advisor", is_primary=(idx == 0))
     return new_builders, new_judges, copilot_cfg
 
 

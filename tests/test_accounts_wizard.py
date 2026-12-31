@@ -427,7 +427,7 @@ class AccountsWizard(unittest.TestCase):
         self.assertIn(".acc-cmd,.acc-cmd code{font-size:15px", html)
         self.assertIn("CLI ${idx+1} of ${d.vendors.length}", html)
         self.assertIn("#accountsSummary{grid-column:1/-1;grid-row:1;font-size:13px", html)
-        self.assertIn("data-peer-delta", html)
+        self.assertIn("data-slot-assign", html)
         self.assertIn("data-device-slot", html)
         self.assertIn("data-copy-slot-cmd", html)
 
@@ -528,6 +528,73 @@ class AccountsWizard(unittest.TestCase):
             "~/.darkbox-profiles/codex-slot-4",
             "~/.darkbox-profiles/codex-slot-5",
         ])
+
+    def test_per_slot_primary_and_shared_backup_pool(self):
+        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")
+        original = self.cfg.read_bytes()
+
+        # Backup without any Primary Builder for that CLI must be rejected cleanly.
+        code, bad = self.call(base, "/api/accounts/save", {
+            "copilot_adapter": "",
+            "vendors": [{
+                "adapter": "codex",
+                "assignment_mode": "per_slot",
+                "profile_dirs": ["~/.darkbox-profiles/codex-backup"],
+                "slot_assignments": {"~/.darkbox-profiles/codex-backup": "builder_backup"},
+            }],
+        })
+        self.assertEqual(code, 400, bad)
+        self.assertIn("Primary Builder", bad["error"])
+        self.assertEqual(self.cfg.read_bytes(), original)
+
+        # 2 Primary Builders + 1 Shared Backup + 1 Primary Judge + 1 Advisor on distinct slots.
+        code, saved = self.call(base, "/api/accounts/save", {
+            "copilot_adapter": "codex",
+            "vendors": [{
+                "adapter": "codex",
+                "assignment_mode": "per_slot",
+                "profile_dirs": [
+                    "~/.darkbox-profiles/codex-p1",
+                    "~/.darkbox-profiles/codex-p2",
+                    "~/.darkbox-profiles/codex-backup",
+                    "~/.darkbox-profiles/codex-judge",
+                    "~/.darkbox-profiles/codex-advisor",
+                ],
+                "slot_assignments": {
+                    "~/.darkbox-profiles/codex-p1": "builder_primary",
+                    "~/.darkbox-profiles/codex-p2": "builder_primary",
+                    "~/.darkbox-profiles/codex-backup": "builder_backup",
+                    "~/.darkbox-profiles/codex-judge": "judge_primary",
+                    "~/.darkbox-profiles/codex-advisor": "advisor",
+                },
+            }],
+        })
+        self.assertEqual(code, 200, saved)
+        parsed = tomllib.loads(self.cfg.read_text(encoding="utf-8"))
+        # BOTH Primary Builders share codex-backup as automatic failover!
+        self.assertEqual(len(parsed["builders"]), 2)
+        self.assertEqual(parsed["builders"][0]["profile_dirs"], [
+            "~/.darkbox-profiles/codex-p1",
+            "~/.darkbox-profiles/codex-backup",
+        ])
+        self.assertEqual(parsed["builders"][1]["profile_dirs"], [
+            "~/.darkbox-profiles/codex-p2",
+            "~/.darkbox-profiles/codex-backup",
+        ])
+        self.assertEqual(parsed["judges"][0]["profile_dir"], "~/.darkbox-profiles/codex-judge")
+        self.assertEqual(parsed["advisor"]["profile_dir"], "~/.darkbox-profiles/codex-advisor")
+
+        # Reloading /api/accounts reflects exact primary vs backup slot_assignments.
+        code, reloaded = self.call(base, "/api/accounts")
+        self.assertEqual(code, 200)
+        codex = next(v for v in reloaded["vendors"] if v["adapter"] == "codex")
+        self.assertEqual(codex["slot_assignments"], {
+            "~/.darkbox-profiles/codex-p1": "builder_primary",
+            "~/.darkbox-profiles/codex-p2": "builder_primary",
+            "~/.darkbox-profiles/codex-backup": "builder_backup",
+            "~/.darkbox-profiles/codex-judge": "judge_primary",
+            "~/.darkbox-profiles/codex-advisor": "advisor",
+        })
 
 
 if __name__ == "__main__":

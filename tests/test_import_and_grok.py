@@ -341,6 +341,9 @@ class AutoVerifyAndSSHLayer1Tests(unittest.TestCase):
         self.assertIn("$('runSelect').onchange=()=>openSwitchModal();", HUD_HTML)
         self.assertNotIn('<button id="switchBtn">', HUD_HTML)
         self.assertIn('class="slot-actions"', HUD_HTML)
+        self.assertIn('data-slot-assign', HUD_HTML)
+        self.assertIn('+ Add Account', HUD_HTML)
+        self.assertNotIn('data-peer-delta', HUD_HTML)
         self.assertIn('id="projectSource"', HUD_HTML)
         self.assertIn('id="projectVerify"', HUD_HTML)
 

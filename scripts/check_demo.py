@@ -136,26 +136,21 @@ def check(browser, base, out, device, width, height):
         expect(loc('[data-vendor="codex"] .slot-pill').first).to_contain_text("codex-1@example.com")
         expect(loc("#accountsModalTitle")).to_have_text("Tài khoản & Vai trò")
         expect(loc(".acc-warn").first).to_contain_text("không hỗ trợ chế độ chỉ đọc")
-        expect(loc("[data-backup-role]").first).to_have_attribute("aria-label", "Vai trò dự phòng cho codex")
         card = loc('[data-vendor="codex"]')
-        # Move a single-profile judge to the builder slot, then reverse the swap.
-        card.locator('[data-slot-role=judge]').first.check()
-        expect(card.locator('[data-slot-role=builder]').nth(1)).to_be_checked()
-        card.locator('[data-slot-role=builder]').first.check()
-        expect(card.locator('[data-slot-role=judge]').nth(1)).to_be_checked()
-        card.locator('[data-slot-role=judge]').nth(1).click()
-        expect(card.locator('[data-role=judge]')).not_to_be_checked()
-        card.locator('[data-role=judge]').check()
-        for delta, count in [(1, 2), (1, 3), (-1, 2), (-1, 1)]:
-            card.locator(f'[data-peer-delta$=":builder:{delta}"]').click()
-            expect(card.locator('[data-peer-count$=":builder"]')).to_have_text(f"{count}×")
+        # Directly change roles on individual account rows (Primary vs Backup, zero hidden stepper math).
+        card.locator('select[data-slot-assign]').first.select_option("judge_primary")
+        expect(card.locator('select[data-slot-assign]').first).to_have_value("judge_primary")
+        card.locator('select[data-slot-assign]').first.select_option("builder_primary")
+        card.locator("[data-add-slot]").click()
+        card.locator('select[data-slot-assign]').last.select_option("builder_backup")
+        expect(card.locator('select[data-slot-assign]').last).to_have_value("builder_backup")
         if loc("#accountsModal .acc-body").evaluate("e=>e.scrollWidth-e.clientWidth"):
             raise RuntimeError("Vietnamese account rows overflow")
         # This draft is discarded. The minimum warning must clear in either language.
         for vendor in ("claude", "grok"):
-            loc(f'[data-vendor="{vendor}"] [data-role=builder]').uncheck()
+            loc(f'[data-vendor="{vendor}"] select[data-slot-assign]').first.select_option("")
         expect(loc("#accountsBanner")).to_contain_text("Chọn ít nhất hai")
-        loc('[data-vendor="claude"] [data-role=builder]').check()
+        loc('[data-vendor="claude"] select[data-slot-assign]').first.select_option("builder_primary")
         expect(loc("#accountsBanner")).to_be_hidden()
         loc("#closeAccountsBtn").click()
         loc("#attachBtn").click()
@@ -358,7 +353,7 @@ def check(browser, base, out, device, width, height):
         modal = loc("#accountsModal")
         expect(modal).to_be_visible()
         expect(loc("#accountsList [data-vendor]")).to_have_count(5)
-        expect(loc('[data-vendor="opencode"] [data-role="judge"]')).to_be_disabled()
+        expect(loc('[data-vendor="opencode"] select[data-slot-assign] option[value="judge_primary"]')).to_be_disabled()
         if modal.evaluate("e => e.scrollWidth > e.clientWidth"):
             raise RuntimeError("Accounts panel overflows horizontally")
         expect(loc("#accountsSummary")).to_be_visible()
@@ -389,27 +384,24 @@ def check(browser, base, out, device, width, height):
         expect(loc("#saveHint")).to_contain_text("foundry.toml is not written")
         expect(button("Save Roles to foundry.toml")).to_have_count(0)
         expect(codex.locator(".slot-pill")).to_have_count(2)
-        codex.locator('[data-role="copilot"]').check()
-        codex.locator("[data-backup-role]").select_option("builder")
         codex.locator("[data-add-slot]").click()
+        codex.locator('select[data-slot-assign]').nth(2).select_option("advisor")
+        codex.locator("[data-add-slot]").click()
+        codex.locator('select[data-slot-assign]').nth(3).select_option("builder_backup")
         expect(codex.locator(".slot-pill")).to_have_count(4)
 
         def check_pools():
-            for role, selected in (("builder", ["main", "slot-4"]), ("judge", ["slot-2"]), ("copilot", ["slot-3"])):
-                controls = codex.locator(f'[data-slot-role="{role}"]')
-                expect(controls).to_have_count(4)
-                for suffix in selected:
-                    expect(codex.locator(f'[data-slot-role="{role}"][aria-label$="codex-{suffix}"]')).to_be_checked()
-                expect(codex.locator(f'[data-slot-role="{role}"]:checked')).to_have_count(len(selected))
+            for idx_s, val in ((0, "builder_primary"), (1, "judge_primary"), (2, "advisor"), (3, "builder_backup")):
+                expect(codex.locator('select[data-slot-assign]').nth(idx_s)).to_have_value(val)
 
         check_pools()
         expect(loc("#accountsSummary")).to_contain_text("Advisor: codex")
-        backup = codex.locator('[data-slot-role="builder"][aria-label$="codex-slot-4"]')
+        backup = codex.locator('select[data-slot-assign]').nth(3)
         status = loc("#profileStatus")
         original = status.inner_text()
-        backup.uncheck()
+        backup.select_option("")
         expect(status).not_to_have_text(original)
-        backup.check()
+        backup.select_option("builder_backup")
         expect(status).to_have_text(original)
         ready = codex.locator(".slot-pill .good").count()
         target = codex.locator(".slot-row").filter(has_not=loc(".good")).last
@@ -433,14 +425,13 @@ def check(browser, base, out, device, width, height):
             agy = loc('[data-vendor="agy"]')
             agy.evaluate("e => e.scrollIntoView({block:'start'})")
             expect(agy).to_be_in_viewport(ratio=1)
-            expect(agy.locator("[data-role=builder]")).to_be_in_viewport(ratio=1)
+            expect(agy.locator('select[data-slot-assign]').first).to_be_in_viewport(ratio=1)
             page.screenshot(path=out / f"agy-{device}.png")
         saved = click("Preview only", "accounts/save")
         if saved["saved_to_disk"]:
             raise RuntimeError("Demo saved real configuration")
         expect(loc("#agents")).to_contain_text("Slot 1/2")
         loc("#accountsBtn").click()
-        expect(codex.locator("[data-role=copilot]")).to_be_checked()
         check_pools()
         loc("#copilotNoneRadio").check()
         expect(loc("#accountsSummary")).to_contain_text("Advisor: None")

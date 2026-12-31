@@ -147,10 +147,17 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .acc-warn{font-size:12px;color:var(--gold)}
 .acc-slots{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .slot-pill{display:inline-flex;align-items:center;gap:6px;border-radius:6px;border:1px solid #393a3c;background:#1b1c1e;font:12px/1.4 var(--mono);padding:5px 9px;color:#d8d9db;max-width:100%;min-width:0}
-.slot-row{display:flex;align-items:center;gap:10px;flex-wrap:nowrap;width:100%;min-width:0}
+.slot-row{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;width:100%;min-width:0}
 .slot-row .slot-pill{flex:1 1 0;min-width:0}
-.slot-actions{display:inline-flex;align-items:center;gap:10px;flex:none;white-space:nowrap}
+.slot-actions{display:inline-flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
 .slot-actions .slot-login{min-width:92px;text-align:center}
+.slot-role-select{min-height:30px;min-width:168px;padding:4px 8px;border-radius:6px;border:1px solid #3f4656;background:#181a20;color:#cbd5e1;font:600 12.5px/1.2 var(--sans);cursor:pointer}
+.slot-role-select[data-kind="builder_primary"]{border-color:#f59e0b;background:#2b1e0a;color:#fde68a}
+.slot-role-select[data-kind="builder_backup"]{border-color:#925810;border-style:dashed;background:#1d160b;color:#f3c478}
+.slot-role-select[data-kind="judge_primary"]{border-color:#10b981;background:#0a2c21;color:#6ee7b7}
+.slot-role-select[data-kind="judge_backup"]{border-color:#15785a;border-style:dashed;background:#091f18;color:#a7f3d0}
+.slot-role-select[data-kind="advisor"],.slot-role-select[data-kind="advisor_backup"]{border-color:#6366f1;background:#1b1f3f;color:#fde68a}
+.acc-guide{margin:0;padding:8px 11px;border-radius:8px;border:1px solid #2b3242;background:#141720;color:#cbd5e1;font-size:12.5px;line-height:1.45}
 .slot-pill button{min-height:0;padding:0 5px;border:none;background:transparent;color:var(--muted);font-size:14px;flex:none}
 .slot-pill button:hover{color:var(--red);background:transparent}
 .acc-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -698,6 +705,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
     </div>
    </div>
    <div id="accountsBanner" class="acc-banner" hidden></div>
+   <p class="acc-guide" id="accountsGuide">Each row is 1 account profile. Primary accounts run together; Backup accounts step in automatically when any Primary hits a limit or error.</p>
    <div id="codexDeviceBox" class="device-box" hidden></div>
    <div id="accountsList" class="stack"></div>
   </div>
@@ -900,7 +908,7 @@ function renderRoles(d,status){
     const vendorNames={agy:'AGY',codex:'CODEX',grok:'GROK',claude:'CLAUDE',opencode:'OPENCODE',custom:'CLI'};
     const vendorLabel=vendorNames[ad]||(ad?ad.toUpperCase():'');
     const vendorRow=vendorLabel?`<div class="vendor-row"><span class="vendor-pill v-${esc(ad)}">${esc(vendorLabel)}</span>${a.model?`<span class="model-chip" title="${esc(a.model)}">${esc(a.model)}</span>`:''}</div>`:'';
-    const slot=a.active_slot?`Slot ${a.active_slot}/${a.slot_count}`:(a.adapter?'Cooling down':'Unbound');
+    const slot=a.active_slot?(a.slot_count>1?`Slot ${a.active_slot}/${a.slot_count} (+${a.slot_count-1} backup)`:`Slot ${a.active_slot}/${a.slot_count}`):(a.adapter?'Cooling down':'Unbound');
     const detail=slot+(a.account_email?' · '+a.account_email:'');
     const extra=[a.failovers?a.failovers+' failovers':'',r.vision?'Vision':''].filter(Boolean).join(' · ');
     const identityHtml=`${esc(slot)}${a.account_email?` <span class="slot-sep">·</span> <span class="slot-email">${esc(a.account_email)}</span>`:''}`;
@@ -1235,24 +1243,69 @@ function renderDeviceBox(sess){
   const copyBtn=$('copyDeviceCodeBtn');
   if(copyBtn) copyBtn.onclick=()=>copyText(code,'Copied Codex device code');
 }
-const MIN_SLOTS_WARN='Select at least two builders. Failover profiles back up a builder and do not count as peers.';
+const MIN_SLOTS_WARN='Select at least two Primary Builder accounts. Backup accounts only step in on errors or quota limits.';
+function ensureAssignments(v){
+  if(!v.slot_assignments||typeof v.slot_assignments!=='object'){
+    v.slot_assignments={};
+    const bp=(v.role_profiles?.builder||[]), jp=(v.role_profiles?.judge||[]), cp=(v.role_profiles?.copilot||[]);
+    const bn=Math.max(1,Number(v.peer_counts?.builder||1)), jn=Math.max(1,Number(v.peer_counts?.judge||1));
+    if(v.roles?.builder) bp.forEach((p,i)=>{v.slot_assignments[p]=i<bn?'builder_primary':'builder_backup';});
+    if(v.roles?.judge) jp.forEach((p,i)=>{v.slot_assignments[p]=i<jn?'judge_primary':'judge_backup';});
+    if(v.roles?.copilot&&cp[0]) v.slot_assignments[cp[0]]='advisor';
+  }
+  for(const p of v.profile_dirs){
+    if(!(p in v.slot_assignments)) v.slot_assignments[p]='';
+  }
+  return v.slot_assignments;
+}
+function syncDerivedFromAssignments(v){
+  const a=ensureAssignments(v);
+  const bp=[], bb=[], jp=[], jb=[], ap=[], ab=[];
+  for(const p of v.profile_dirs){
+    const k=a[p]||'';
+    if(k==='builder_primary')bp.push(p);
+    else if(k==='builder_backup')bb.push(p);
+    else if(k==='judge_primary')jp.push(p);
+    else if(k==='judge_backup')jb.push(p);
+    else if(k==='advisor')ap.push(p);
+    else if(k==='advisor_backup')ab.push(p);
+  }
+  v.roles={builder:bp.length>0,judge:jp.length>0,copilot:ap.length>0};
+  v.peer_counts={builder:bp.length,judge:jp.length};
+  v.role_profiles={builder:[...bp,...bb],judge:[...jp,...jb],copilot:[...ap,...ab]};
+  return {bp,bb,jp,jb,ap,ab};
+}
 function updateAccountsSummary(){
   if(!accountsDraft)return;
-  const count=role=>accountsDraft.vendors.reduce((n,v)=>n+(v.roles[role]?(v.peer_counts[role]||1):0),0);
-  const bs=count('builder'), js=count('judge');
-  const cp=accountsDraft.copilot_adapter||'None';
-  const selected=accountsDraft.vendors.flatMap(v=>Object.entries(v.role_profiles)
-    .filter(([role])=>v.roles[role])
-    .flatMap(([,paths])=>paths.map(path=>v.slots.some(s=>s.path===path&&s.authenticated))));
-  const loggedIn=selected.filter(Boolean).length;
+  let bs=0, bBack=0, js=0, jBack=0;
+  let advisorAd='';
+  let backupWarn='';
+  const selectedAuth=[];
+  for(const v of accountsDraft.vendors){
+    const {bp,bb,jp,jb,ap,ab}=syncDerivedFromAssignments(v);
+    bs+=bp.length; bBack+=bb.length;
+    js+=jp.length; jBack+=jb.length;
+    if(ap.length) advisorAd=v.adapter;
+    if(!backupWarn && bb.length && !bp.length) backupWarn=`Select at least one Primary Builder account for ${v.adapter} before assigning a Backup.`;
+    if(!backupWarn && jb.length && !jp.length) backupWarn=`Select at least one Primary Judge account for ${v.adapter} before assigning a Backup.`;
+    for(const p of [...bp,...bb,...jp,...jb,...ap,...ab]){
+      selectedAuth.push(v.slots.some(s=>s.path===p&&s.authenticated));
+    }
+  }
+  accountsDraft.copilot_adapter=advisorAd;
+  const loggedIn=selectedAuth.filter(Boolean).length;
   const login=$('profileStatus');
-  login.textContent=selected.length ? (accountsDraft.demo?'Demo · ':'')+loggedIn+'/'+selected.length+' selected profiles with login' : 'No profiles selected';
-  login.className=loggedIn<selected.length?'warn':'';
-  $('accountsSummary').textContent=`Selected: ${bs} builder${bs===1?'':'s'} · ${js} judge${js===1?'':'s'} · Advisor: ${cp}`;
-  $('copilotNoneRadio').checked=!accountsDraft.copilot_adapter;
-  if(bs<2){
+  login.textContent=selectedAuth.length ? (accountsDraft.demo?'Demo · ':'')+loggedIn+'/'+selectedAuth.length+' selected profiles with login' : 'No profiles selected';
+  login.className=loggedIn<selectedAuth.length?'warn':'';
+  const bTxt=`${bs} builder${bs===1?'':'s'}${bBack?` (+${bBack} backup)`:''}`;
+  const jTxt=`${js} judge${js===1?'':'s'}${jBack?` (+${jBack} backup)`:''}`;
+  $('accountsSummary').textContent=`Selected: ${bTxt} · ${jTxt} · Advisor: ${advisorAd||'None'}`;
+  $('copilotNoneRadio').checked=!advisorAd;
+  if(backupWarn){
+    showAccBanner(backupWarn,'warn');
+  }else if(bs<2){
     showAccBanner(MIN_SLOTS_WARN,'warn');
-  }else if($('accountsBanner').dataset.minimumWarning==='true'){
+  }else if($('accountsBanner').dataset.minimumWarning==='true' || $('accountsBanner').textContent.includes('before assigning a Backup')){
     showAccBanner('');
   }
 }
@@ -1263,33 +1316,9 @@ function addSlot(v){
   const root=next.slice(0,next.lastIndexOf('/'));
   while(used.has(next))next=`${root}/${v.adapter}-slot-${n++}`;
   v.profile_dirs.push(next);
+  ensureAssignments(v)[next]='';
   if(!v.slots.some(s=>s.path===next))v.slots.push({path:next,authenticated:false,source:'none'});
   return next;
-}
-function assignRole(v,role,enabled){
-  v.roles[role]=enabled;
-  v.role_profiles[role]=[];
-  if(!v.peer_counts)v.peer_counts={builder:0,judge:0};
-  if(role==='builder'||role==='judge')v.peer_counts[role]=enabled?1:0;
-  if(!enabled)return;
-  const used=new Set(Object.values(v.role_profiles).flat());
-  const free=v.profile_dirs.find(p=>!used.has(p));
-  v.role_profiles[role]=[free||addSlot(v)];
-}
-function setPeerCount(v,role,delta){
-  if(!v.roles[role])return;
-  if(!v.peer_counts)v.peer_counts={builder:0,judge:0};
-  const cur=Math.max(1,Number(v.peer_counts[role]||1));
-  const next=Math.max(1,Math.min(8,cur+delta));
-  if(next===cur)return;
-  v.peer_counts[role]=next;
-  const pool=v.role_profiles[role]||(v.role_profiles[role]=[]);
-  while(pool.length<next){
-    const used=new Set(Object.values(v.role_profiles).flat());
-    const free=v.profile_dirs.find(p=>!used.has(p));
-    pool.push(free||addSlot(v));
-  }
-  renderAccountsModal();
 }
 function renderAccountsModal(){
   if(!accountsDraft)return;
@@ -1299,62 +1328,53 @@ function renderAccountsModal(){
   $('saveAccountsBtn').textContent=d.demo?'Preview only':(d.config_path?'Save Roles to foundry.toml':'Apply in Memory');
   $('saveHint').textContent=d.demo?'Demo only. foundry.toml is not written.':(d.config_path?'Writes '+d.config_path+' and reloads the roster.':'Applies the roster in memory. No config file is attached.');
   $('accountsSubtitle').textContent=d.demo
-    ?'Interactive preview: test role assignments and connect actions safely without touching host files.'
+    ?'Interactive preview: test account roles and connect actions safely without touching host files.'
     :`Manage all 5 CLIs (${d.backend} builders · ${d.judge_backend} judges) without hand-editing foundry.toml.`;
   $('accountsList').innerHTML=d.vendors.map((v,idx)=>{
+    const {bp,bb,jp,jb,ap}=syncDerivedFromAssignments(v);
     const connBadge=v.connected?'<span class="acc-badge ok">Connected</span>':'<span class="acc-badge off">Not logged in</span>';
     const srcBits=[];
     if(!v.installed&&!d.demo) srcBits.push('CLI not on PATH');
     if(v.home_auth_detected) srcBits.push('$HOME session');
     if(v.isolated_profile_count>0) srcBits.push(`${v.isolated_profile_count} isolated profile${v.isolated_profile_count===1?'':'s'}`);
+    if(bp.length||bb.length) srcBits.push(`${bp.length} primary${bb.length?` + ${bb.length} backup`:''}`);
+    if(jp.length||jb.length) srcBits.push(`${jp.length} judge${jb.length?` + ${jb.length} backup`:''}`);
+    if(ap.length) srcBits.push('Advisor');
     if(!srcBits.length) srcBits.push(v.connected?'Profile ready':'0 isolated profiles');
-    const activeRoles=Object.keys(v.role_profiles).filter(role=>v.roles[role]);
-    const target=activeRoles.length>1?`<select class="acc-mini" aria-label="Failover role for ${esc(v.adapter)}" data-backup-role="${idx}">
-      ${activeRoles.map(role=>`<option value="${role}">${role==='copilot'?'Advisor':role==='judge'?'Judge':'Builder'}</option>`).join('')}</select>`:'';
     const slotsHtml=v.profile_dirs.map((p,si)=>{
       const detail=(v.slots||[]).find(s=>s.path===p);
       const authed=!!detail?.authenticated;
       const mark=authed?'✓':'○';
-      const rm=si>0?`<button type="button" title="Remove failover slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
+      const curRole=v.slot_assignments[p]||'';
+      const rm=v.profile_dirs.length>1?`<button type="button" title="Remove account slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
       const identity=p+(authed&&detail.email?' · '+detail.email:'');
       const pill=`<span class="slot-pill"><span class="${authed?'good':''}">${mark}</span><span class="identity" title="${esc(identity)}">${esc(p)}${authed&&detail.email?' <span class="slot-email">· '+esc(detail.email)+'</span>':''}</span>${rm}</span>`;
       const rowLogin=v.supports_device_login
         ?`<button type="button" class="acc-mini slot-login${authed?'':' primary'}" data-device-slot="${idx}:${si}" aria-label="Device Login for ${esc(p)}" title="Run Codex Device Login for ${esc(p)}">${authed?'Re-login':'Device Login'}</button>`
-        :(v.profile_dirs.length>1?`<button type="button" class="acc-mini slot-login" data-copy-slot-cmd="${idx}:${si}" aria-label="Copy login command for ${esc(p)}" title="Copy isolated terminal login command for ${esc(p)}">Copy login</button>`:'');
-      const choices=v.profile_dirs.length>1
-        ?Object.entries({builder:'Builder',judge:'Judge',copilot:'Advisor'})
-          .filter(([role])=>v.roles[role])
-          .map(([role,label])=>`<label><input type="checkbox" data-slot-role="${role}" data-slot="${idx}:${si}"
-            aria-label="${label} for ${esc(p)}" ${v.role_profiles[role].includes(p)?'checked':''}> ${label}</label>`).join('')
-        :'';
-      const actions=(rowLogin||choices)?`<span class="slot-actions">${rowLogin}${choices}</span>`:'';
-      return `<div class="slot-row">${pill}${actions}</div>`;
+        :`<button type="button" class="acc-mini slot-login" data-copy-slot-cmd="${idx}:${si}" aria-label="Copy login command for ${esc(p)}" title="Copy isolated terminal login command for ${esc(p)}">Copy login</button>`;
+      const roleSelect=`<select class="slot-role-select" data-slot-assign="${idx}:${si}" data-kind="${esc(curRole)}" aria-label="Role for ${esc(p)}">
+        <option value="" ${curRole===''?'selected':''}>Off (Unused)</option>
+        <option value="builder_primary" ${curRole==='builder_primary'?'selected':''}>Builder · Primary</option>
+        <option value="builder_backup" ${curRole==='builder_backup'?'selected':''}>Builder · Backup</option>
+        <option value="judge_primary" ${curRole==='judge_primary'?'selected':''} ${v.supports_judge?'':'disabled'}>Judge · Primary</option>
+        <option value="judge_backup" ${curRole==='judge_backup'?'selected':''} ${v.supports_judge?'':'disabled'}>Judge · Backup</option>
+        <option value="advisor" ${curRole==='advisor'?'selected':''} ${v.supports_copilot?'':'disabled'}>Command Advisor</option>
+        ${curRole==='advisor_backup'?'<option value="advisor_backup" selected>Advisor · Backup</option>':''}
+      </select>`;
+      return `<div class="slot-row">${pill}<span class="slot-actions">${rowLogin}${roleSelect}</span></div>`;
     }).join('');
     const connectControl=v.supports_device_login
       ?`<span class="acc-cmd"><code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`
       :`<span class="acc-cmd">Terminal login: <code>${esc(v.login_cmd)}</code><button type="button" class="acc-mini" data-copy-cmd="${idx}">Copy</button></span>`;
-    const bCount=v.roles.builder?Math.max(1,Number(v.peer_counts?.builder||1)):0;
-    const jCount=v.roles.judge?Math.max(1,Number(v.peer_counts?.judge||1)):0;
     return `<div class="acc-card" data-vendor="${esc(v.adapter)}">
       <div class="acc-top" data-position="CLI ${idx+1} of ${d.vendors.length}${idx+1<d.vendors.length?' ↓':''}">
         <div class="acc-name"><b>${esc(v.label)}</b><code>${esc(v.adapter)}</code>${connBadge}</div>
         <span class="sub">${esc(srcBits.join(' · '))}</span>
       </div>
-      <div class="acc-roles">
-        <span class="role-item">
-          <label><input type="checkbox" data-role="builder" data-idx="${idx}" ${v.roles.builder?'checked':''} aria-label="Zone 1 Builder Team"> <span><span class="long-role">Zone 1 </span>Builder<span class="long-role"> Team</span></span></label>
-          ${v.roles.builder?`<span class="peer-step" title="Parallel builders from this CLI (each uses a separate profile)"><button type="button" data-peer-delta="${idx}:builder:-1" aria-label="Decrease parallel builders for ${esc(v.adapter)}" ${bCount<=1?'disabled':''}>−</button><strong data-peer-count="${idx}:builder">${bCount}×</strong><button type="button" data-peer-delta="${idx}:builder:1" aria-label="Add parallel builder for ${esc(v.adapter)}" ${bCount>=8?'disabled':''}>+</button></span>`:''}
-        </span>
-        <span class="role-item">
-          <label class="${v.supports_judge?'':'disabled'}"><input type="checkbox" data-role="judge" data-idx="${idx}" ${v.roles.judge?'checked':''} ${v.supports_judge?'':'disabled'} aria-label="Zone 2 Judge"> <span><span class="long-role">Zone 2 </span>Judge</span></label>
-          ${v.roles.judge?`<span class="peer-step" title="Parallel judges from this CLI (each uses a separate profile)"><button type="button" data-peer-delta="${idx}:judge:-1" aria-label="Decrease parallel judges for ${esc(v.adapter)}" ${jCount<=1?'disabled':''}>−</button><strong data-peer-count="${idx}:judge">${jCount}×</strong><button type="button" data-peer-delta="${idx}:judge:1" aria-label="Add parallel judge for ${esc(v.adapter)}" ${jCount>=8?'disabled':''}>+</button></span>`:''}
-        </span>
-        <label class="${v.supports_copilot?'':'disabled'}"><input type="radio" name="copilotVendor" value="${esc(v.adapter)}" data-role="copilot" data-idx="${idx}" ${d.copilot_adapter===v.adapter?'checked':''} ${v.supports_copilot?'':'disabled'} aria-label="Command Advisor"> <span><span class="long-role">Command </span>Advisor</span></label>
-      </div>
       ${v.judge_warning?`<div class="acc-warn">⚠ ${esc(v.judge_warning)}</div>`:''}
       <div class="acc-slots">
-        <span class="sub">Slots:</span>${slotsHtml}
-        ${target}<button type="button" class="acc-mini" data-add-slot="${idx}">+ Add Failover Slot</button>
+        <span class="sub">Accounts:</span>${slotsHtml}
+        <button type="button" class="acc-mini" data-add-slot="${idx}">+ Add Account</button>
       </div>
       <div class="acc-actions">
         <div class="flex">${connectControl}</div>
@@ -1362,97 +1382,26 @@ function renderAccountsModal(){
       </div>
     </div>`;
   }).join('');
-  for(const inp of $('accountsList').querySelectorAll('input[data-role]')){
-    inp.onchange=()=>{
-      const idx=Number(inp.dataset.idx), role=inp.dataset.role;
-      const v=accountsDraft.vendors[idx];
-      if(role==='copilot'){
-        accountsDraft.copilot_adapter=inp.value;
-        accountsDraft.vendors.forEach(item=>{
-          assignRole(item,'copilot',item.adapter===inp.value);
-        });
-      }else{
-        assignRole(v,role,inp.checked);
-      }
-      renderAccountsModal();
-    };
-  }
-  for(const btn of $('accountsList').querySelectorAll('button[data-peer-delta]')){
-    btn.onclick=()=>{
-      const [vi,role,delta]=btn.dataset.peerDelta.split(':');
-      setPeerCount(accountsDraft.vendors[Number(vi)],role,Number(delta));
-    };
-  }
-  const roleTitle=r=>tr(r==='copilot'?'Advisor':r==='judge'?'Judge':'Builder');
   const slotName=p=>String(p||'').split('/').pop()||p;
-  for(const inp of $('accountsList').querySelectorAll('input[data-slot-role]')){
-    inp.onchange=()=>{
-      const [vi,si]=inp.dataset.slot.split(':').map(Number);
-      const v=accountsDraft.vendors[vi], role=inp.dataset.slotRole, pool=v.role_profiles[role];
-      const path=v.profile_dirs[si];
-      if(inp.checked){
-        const owner=Object.keys(v.role_profiles).find(r=>r!==role&&v.role_profiles[r].includes(path));
-        if(owner){
-          const ownerPool=v.role_profiles[owner];
-          if(ownerPool.length>1){
-            v.role_profiles[owner]=ownerPool.filter(p=>p!==path);
-            if((owner==='builder'||owner==='judge')&&v.peer_counts&&v.peer_counts[owner]>v.role_profiles[owner].length){
-              v.peer_counts[owner]=v.role_profiles[owner].length;
-            }
-            pool.push(path);
-            showAccBanner(`Each profile can serve one role: moved ${slotName(path)} from ${roleTitle(owner)} to ${roleTitle(role)}.`,'good');
-          }else{
-            const used=new Set(Object.values(v.role_profiles).flat());
-            const free=v.profile_dirs.find(x=>x!==path&&!used.has(x));
-            if(free){
-              v.role_profiles[owner]=[free];
-              pool.push(path);
-              showAccBanner(`Each profile can serve one role: moved ${slotName(path)} to ${roleTitle(role)} (${slotName(free)} now serves ${roleTitle(owner)}).`,'good');
-            }else if(pool.length>=1){
-              const swapped=pool[0];
-              v.role_profiles[owner]=[swapped];
-              v.role_profiles[role]=[path,...pool.slice(1)];
-              showAccBanner(`Each profile can serve one role: swapped ${slotName(path)} (${roleTitle(role)}) and ${slotName(swapped)} (${roleTitle(owner)}).`,'good');
-            }else{
-              v.role_profiles[owner]=[addSlot(v)];
-              pool.push(path);
-              showAccBanner(`Each profile can serve one role: moved ${slotName(path)} to ${roleTitle(role)}.`,'good');
-            }
+  for(const sel of $('accountsList').querySelectorAll('select[data-slot-assign]')){
+    sel.onchange=()=>{
+      const [vi,si]=sel.dataset.slotAssign.split(':').map(Number);
+      const v=accountsDraft.vendors[vi], path=v.profile_dirs[si], next=sel.value;
+      if(next==='advisor'){
+        for(const other of accountsDraft.vendors){
+          ensureAssignments(other);
+          for(const [op,ov] of Object.entries(other.slot_assignments)){
+            if(ov==='advisor'||ov==='advisor_backup') other.slot_assignments[op]='';
           }
-        }else{
-          pool.push(path);
-        }
-        renderAccountsModal();
-        return;
-      }
-      if(pool.length>1){
-        v.role_profiles[role]=pool.filter(p=>p!==path);
-        if((role==='builder'||role==='judge')&&v.peer_counts&&v.peer_counts[role]>v.role_profiles[role].length){
-          v.peer_counts[role]=v.role_profiles[role].length;
-        }
-      }else{
-        const used=new Set(Object.values(v.role_profiles).flat());
-        const free=v.profile_dirs.find(x=>x!==path&&!used.has(x));
-        if(free){
-          v.role_profiles[role]=[free];
-          showAccBanner(`Moved ${roleTitle(role)} to ${slotName(free)} so ${slotName(path)} is now unassigned.`,'good');
-        }else{
-          v.roles[role]=false;
-          v.role_profiles[role]=[];
-          if(role==='builder'||role==='judge')v.peer_counts[role]=0;
-          if(role==='copilot')accountsDraft.copilot_adapter='';
-          showAccBanner(`Turned off ${roleTitle(role)} because its last profile was unassigned.`,'good');
         }
       }
+      v.slot_assignments[path]=next;
       renderAccountsModal();
     };
   }
   for(const btn of $('accountsList').querySelectorAll('button[data-add-slot]')){
     btn.onclick=()=>{
-      const v=accountsDraft.vendors[Number(btn.dataset.addSlot)];
-      const role=btn.parentElement.querySelector('[data-backup-role]')?.value||Object.keys(v.roles).find(r=>v.roles[r]);
-      const next=addSlot(v);
-      if(role)v.role_profiles[role].push(next);
+      addSlot(accountsDraft.vendors[Number(btn.dataset.addSlot)]);
       renderAccountsModal();
     };
   }
@@ -1460,27 +1409,11 @@ function renderAccountsModal(){
     btn.onclick=()=>{
       const [vi,si]=btn.dataset.rmSlot.split(':').map(Number);
       const v=accountsDraft.vendors[vi];
-      if(si>0&&si<v.profile_dirs.length){
+      if(v.profile_dirs.length>1 && si>=0 && si<v.profile_dirs.length){
         const removed=v.profile_dirs[si];
         v.profile_dirs.splice(si,1);
+        delete ensureAssignments(v)[removed];
         v.slots=(v.slots||[]).filter(s=>s.path!==removed);
-        for(const role of Object.keys(v.role_profiles)){
-          v.role_profiles[role]=v.role_profiles[role].filter(p=>p!==removed);
-          if(v.roles[role]&&v.role_profiles[role].length===0){
-            const used=new Set(Object.values(v.role_profiles).flat());
-            const free=v.profile_dirs.find(x=>!used.has(x));
-            if(free){
-              v.role_profiles[role]=[free];
-              if(role==='builder'||role==='judge')v.peer_counts[role]=1;
-            }else{
-              v.roles[role]=false;
-              if(role==='builder'||role==='judge')v.peer_counts[role]=0;
-              if(role==='copilot')accountsDraft.copilot_adapter='';
-            }
-          }else if((role==='builder'||role==='judge')&&v.peer_counts&&v.peer_counts[role]>v.role_profiles[role].length){
-            v.peer_counts[role]=Math.max(v.roles[role]?1:0,v.role_profiles[role].length);
-          }
-        }
         renderAccountsModal();
       }
     };
@@ -1517,7 +1450,7 @@ function mergeAccountStatusPreservingDraft(fresh){
   fresh.vendors=fresh.vendors.map(fv=>{
     const prev=byAd[fv.adapter];
     if(!prev)return fv;
-    return {...fv,roles:{...prev.roles},peer_counts:{...(prev.peer_counts||{})},role_profiles:prev.role_profiles,profile_dirs:[...prev.profile_dirs]};
+    return {...fv,roles:{...prev.roles},peer_counts:{...(prev.peer_counts||{})},role_profiles:prev.role_profiles,slot_assignments:{...ensureAssignments(prev)},profile_dirs:[...prev.profile_dirs]};
   });
   fresh.copilot_adapter=accountsDraft.copilot_adapter;
   accountsDraft=fresh;
@@ -1535,15 +1468,18 @@ async function loadAccounts(preserveDraft=false){
       // separate draft for review without touching the config or copying logins.
       let changed=false;
       for(const v of data.vendors){
+        ensureAssignments(v);
         const used=new Set();
         for(const role of ['builder','judge','copilot']){
           v.role_profiles[role]=v.role_profiles[role].map(path=>{
             if(path==='~'||used.has(path)){
               changed=true;
+              const oldKind=v.slot_assignments[path]||'';
               if(path==='~'&&!v.profile_dirs.includes(v.default_slot)){
                 v.profile_dirs.push(v.default_slot);
                 path=v.default_slot;
               }else path=addSlot(v);
+              if(oldKind) v.slot_assignments[path]=oldKind;
             }
             used.add(path);
             return path;
@@ -1551,6 +1487,10 @@ async function loadAccounts(preserveDraft=false){
         }
         v.profile_dirs=v.profile_dirs.map(p=>p==='~'?v.default_slot:p);
         v.profile_dirs=[...new Set(v.profile_dirs)];
+        if('~' in v.slot_assignments){
+          v.slot_assignments[v.default_slot]=v.slot_assignments['~'];
+          delete v.slot_assignments['~'];
+        }
       }
       if(changed)warns.unshift('Shared profiles were separated in this draft. Import your home login for the main profile and sign in separately for each new slot.');
       showAccBanner(warns[0]||'',warns.length?'warn':'');
@@ -1610,7 +1550,12 @@ $('refreshAccountsBtn').onclick=()=>loadAccounts(true);
 $('copilotNoneRadio').onchange=()=>{
   if(!accountsDraft)return;
   accountsDraft.copilot_adapter='';
-  accountsDraft.vendors.forEach(v=>{v.roles.copilot=false;v.role_profiles.copilot=[];});
+  accountsDraft.vendors.forEach(v=>{
+    ensureAssignments(v);
+    for(const [p,k] of Object.entries(v.slot_assignments)){
+      if(k==='advisor'||k==='advisor_backup') v.slot_assignments[p]='';
+    }
+  });
   renderAccountsModal();
 };
 $('saveAccountsBtn').onclick=async()=>{
@@ -1620,15 +1565,9 @@ $('saveAccountsBtn').onclick=async()=>{
     copilot_adapter:accountsDraft.copilot_adapter||'',
     vendors:accountsDraft.vendors.map(v=>({
       adapter:v.adapter,
-      builder:!!v.roles.builder,
-      judge:!!v.roles.judge,
-      copilot:accountsDraft.copilot_adapter===v.adapter,
-      peer_counts:{
-        builder:v.roles.builder?Math.max(1,Number(v.peer_counts?.builder||1)):0,
-        judge:v.roles.judge?Math.max(1,Number(v.peer_counts?.judge||1)):0,
-      },
+      assignment_mode:'per_slot',
       profile_dirs:v.profile_dirs,
-      role_profiles:v.role_profiles,
+      slot_assignments:ensureAssignments(v),
       model:v.model,
       reasoning_effort:v.reasoning_effort,
       focus:v.focus,
@@ -1805,7 +1744,12 @@ const vi={
  'Zone 1 Builder Team':'Nhóm xây dựng vùng 1','Zone 2 Judge':'Giám khảo vùng 2','Remove failover slot':'Xóa hồ sơ dự phòng',
  'Parallel builders from this CLI (each uses a separate profile)':'Số agent xây dựng chạy song song từ CLI này (mỗi agent dùng một hồ sơ riêng)',
  'Parallel judges from this CLI (each uses a separate profile)':'Số giám khảo chạy song song từ CLI này (mỗi giám khảo dùng một hồ sơ riêng)',
- 'Select at least two builders. Failover profiles back up a builder and do not count as peers.':'Chọn ít nhất hai thành viên xây dựng. Hồ sơ dự phòng không được tính là thành viên riêng.',
+ 'Select at least two Primary Builder accounts. Backup accounts only step in on errors or quota limits.':'Chọn ít nhất hai tài khoản Xây dựng · Chính. Tài khoản Dự bị chỉ tự thay khi lỗi hoặc hết quota.',
+ 'Each row is 1 account profile. Primary accounts run together; Backup accounts step in automatically when any Primary hits a limit or error.':'Mỗi dòng là 1 hồ sơ tài khoản. Tài khoản Chính chạy cùng lúc; tài khoản Dự bị tự nhảy vào thay khi bất kỳ tài khoản Chính nào lỗi hoặc hết quota.',
+ 'Off (Unused)':'Không dùng','Builder · Primary':'Xây dựng · Chính','Builder · Backup':'Xây dựng · Dự bị',
+ 'Judge · Primary':'Giám khảo · Chính','Judge · Backup':'Giám khảo · Dự bị','Command Advisor':'Cố vấn điều hành','Advisor · Backup':'Cố vấn · Dự bị',
+ 'Accounts:':'Tài khoản:','+ Add Account':'+ Thêm tài khoản','Remove account slot':'Xóa hồ sơ tài khoản',
+ 'Interactive preview: test account roles and connect actions safely without touching host files.':'Thử gán vai trò từng tài khoản và kết nối mà không thay đổi tệp trên máy chủ.',
  'Each profile can serve one role. Add a failover slot or free this profile first.':'Mỗi hồ sơ chỉ đảm nhiệm một vai trò. Hãy thêm hồ sơ dự phòng hoặc bỏ vai trò hiện tại.',
  'Keep one profile for each selected role, or turn off the role above.':'Giữ một hồ sơ cho mỗi vai trò đã chọn hoặc bỏ chọn vai trò ở trên.',
  'Assign another profile or turn off its role before removing this slot.':'Chọn hồ sơ khác hoặc bỏ chọn vai trò trước khi xóa hồ sơ này.',
@@ -1892,6 +1836,13 @@ function tr(s){
     .replace(/^Imported OAuth session\(s\) for (.+) into isolated profiles\.$/,'Đã nhập phiên OAuth của $1 vào hồ sơ riêng.')
     .replace(/^Writes (.+) and reloads the roster\.$/,'Ghi $1 và tải lại danh sách.')
     .replace(/^Codex Device Login/,'Đăng nhập thiết bị Codex')
+    .replace(/^Select at least one Primary (Builder|Judge) account for (\w+) before assigning a Backup\.$/,(_,r,a)=>`Chọn ít nhất 1 tài khoản ${r==='Builder'?'Xây dựng':'Giám khảo'} · Chính cho ${a} trước khi gắn Dự bị.`)
+    .replace(/^Select at least one Primary (Builder|Judge) account for (\w+) before adding a Backup\.$/,(_,r,a)=>`Chọn ít nhất 1 tài khoản ${r==='Builder'?'Xây dựng':'Giám khảo'} · Chính cho ${a} trước khi gắn Dự bị.`)
+    .replace(/^Role for /,'Vai trò cho ')
+    .replace(/ \(\+(\d+) backup\)/g,' (+$1 dự bị)')
+    .replace(/(\d+) primary \+ (\d+) backup/g,'$1 chính + $2 dự bị').replace(/(\d+) primary/g,'$1 chính')
+    .replace(/(\d+) judge \+ (\d+) backup/g,'$1 giám khảo + $2 dự bị').replace(/(\d+) judge/g,'$1 giám khảo')
+    .replace(/^Selected: (\d+) builders?( \(\+\d+ dự bị\))? · (\d+) judges?( \(\+\d+ dự bị\))? · Advisor: /,'Đã chọn $1 xây dựng$2 · $3 giám khảo$4 · Cố vấn: ')
     .replace(/^Slot (\d+\/\d+)/,'Hồ sơ $1').replace(/ failovers?\b/,' lần chuyển')
     .replace(/^(\d+) rounds$/,'$1 vòng').replace(/^(\d+) of (\d+) approved$/,'$1/$2 đồng ý')
     .replace(/^Layer 1 · (.*)Council · /,'Tầng 1 · $1Hội đồng · ').replace(/^Pass /,'Đạt ').replace(/^Fail /,'Không đạt ')
