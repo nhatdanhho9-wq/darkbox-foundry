@@ -231,10 +231,25 @@ def create_hud_server(
     # Serialize CLI turns separately. State polling and role edits need the roster lock.
     advice_lock = threading.Lock()
     demo_connected = {"codex", "claude", "grok"}
-    dev_mgr = device_manager or accounts.DeviceLoginManager(
-        profiles_root=profiles_root,
-        home_dir=home_dir,
-    )
+    if device_manager is not None:
+        dev_mgr = device_manager
+    else:
+        eff_profiles_root, eff_display_root = (
+            (profiles_root, profiles_root)
+            if backend == "demo"
+            else accounts.infer_profiles_root(
+                builders_list,
+                judges_list,
+                copilot_cfg,
+                home_dir=home_dir,
+                explicit_profiles_root=profiles_root,
+            )
+        )
+        dev_mgr = accounts.DeviceLoginManager(
+            profiles_root=eff_profiles_root,
+            display_profiles_root=eff_display_root,
+            home_dir=home_dir,
+        )
 
     def role_telemetry(builders, judges, advisor):
         demo_profiles = {}
@@ -338,6 +353,7 @@ def create_hud_server(
             copilot=cur_copilot,
             config_path=config_path,
             profiles_root=dev_mgr.profiles_root,
+            display_profiles_root=getattr(dev_mgr, "display_profiles_root", None),
             home_dir=dev_mgr.home_dir,
             device_manager=dev_mgr,
             demo_connected=demo_connected,

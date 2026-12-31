@@ -19,6 +19,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -68,6 +69,26 @@ _FALLBACK_CODE_RE = re.compile(r"(?:code|enter)[^A-Z0-9\n]{0,24}\b([A-Z0-9]{3,5}
 _PROSE_CODE_STOPWORDS = frozenset({
     "USER-CODE", "AUTH-CODE", "SIGN-CODE", "ONE-TIME", "OPEN-LINK", "STEP-CODE",
 })
+_DEVICE_BOILERPLATE_RE = re.compile(
+    r"^(?:to sign in|open this url|confirm this code|only continue with|"
+    r"waiting for authorization|then enter this code|enter this one-time code|"
+    r"follow these steps|use your browser|visit this url|\(could not open browser|"
+    r"once authorized|press enter|ctrl\+c)",
+    re.IGNORECASE,
+)
+_DEVICE_ERR_HINT_RE = re.compile(
+    r"(?:^error\b|^fatal\b|\bfailed\b|\bdenied\b|\bexpired\b|\bunauthorized\b|"
+    r"\bforbidden\b|\binvalid\b|\brejected\b|\bsubscription\b|\bsupergrok\b|"
+    r"\bhttp\s+\d{3}\b|\btimed?\s*out\b|\brefused\b|\bunable\b|\bcannot\b|\bcould not\b)",
+    re.IGNORECASE,
+)
+_SECRET_BEARER_RE = re.compile(r"\bBearer\s+[A-Za-z0-9._\-~+/]+=*", re.IGNORECASE)
+_SECRET_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{4,})?")
+_SECRET_PREFIX_RE = re.compile(r"\b(?:sk|xai|ghp|gho|ghu|AIza)[A-Za-z0-9_-]{12,}\b")
+_SECRET_KV_RE = re.compile(
+    r"\b(access_token|refresh_token|id_token|client_secret|device_code|api_key)\s*([:=])\s*[\"']?[^\s\"',}]+",
+    re.IGNORECASE,
+)
 _TABLE_HEADER_RE = re.compile(r"^\s*(\[\[?\s*[A-Za-z0-9_.\-\"' ]+\s*\]\]?)\s*(?:#.*)?$")
 _SAVE_LOCK = threading.Lock()
 
@@ -225,6 +246,122 @@ def demo_quota(email: str) -> Dict[str, Any]:
             "low": False, "exhausted": False}
 
 
+def _sanitize_device_error(chunks: Sequence[str]) -> str:
+    """Extract a concise, secret-redacted error line from device-login CLI output."""
+    clean = strip_ansi("".join(chunks))
+    candidates: List[str] = []
+    for raw_line in clean.splitlines():
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        if not line or len(line) < 4:
+            continue
+        if re.fullmatch(r"https?://\S+", line, re.IGNORECASE):
+            continue
+        if re.fullmatch(r"[A-Z0-9]{3,5}-[A-Z0-9]{4,5}", line):
+            continue
+        if _DEVICE_BOILERPLATE_RE.match(line):
+            continue
+        candidates.append(line)
+    if not candidates:
+        return ""
+    chosen = ""
+    for line in reversed(candidates):
+        if _DEVICE_ERR_HINT_RE.search(line):
+            chosen = line
+            break
+    if not chosen:
+        chosen = candidates[-1]
+    chosen = _SECRET_BEARER_RE.sub("Bearer [REDACTED]", chosen)
+    chosen = _SECRET_JWT_RE.sub("[REDACTED_JWT]", chosen)
+    chosen = _SECRET_PREFIX_RE.sub("[REDACTED_KEY]", chosen)
+    chosen = _SECRET_KV_RE.sub(r"\1\2[REDACTED]", chosen)
+    if len(chosen) > 220:
+        chosen = chosen[:217].rstrip() + "..."
+    return chosen
+
+
+def infer_profiles_root(
+    builders: Sequence[AgentSpec],
+    judges: Sequence[AgentSpec],
+    copilot: Optional[Mapping[str, Any]] = None,
+    *,
+    home_dir: Optional[pathlib.Path] = None,
+    explicit_profiles_root: Optional[pathlib.Path] = None,
+) -> Tuple[pathlib.Path, pathlib.Path]:
+    """Return `(resolved_root, display_root)` for isolated CLI profiles.
+
+    When `explicit_profiles_root` is omitted and the roster already stores slots under a
+    shared dedicated directory (for example `/home/foundry/.darkbox-profiles/` while the HUD
+    service runs under a different `$HOME`), inherit that directory while keeping symlink
+    display paths intact and refusing host `$HOME`.
+    """
+    eff_home = (home_dir or pathlib.Path.home()).expanduser().resolve()
+    if explicit_profiles_root is not None:
+        disp = pathlib.Path(explicit_profiles_root).expanduser()
+        return disp.resolve(), disp
+
+    default_disp = eff_home / ".darkbox-profiles"
+    raw_paths: List[str] = []
+    for spec in [*builders, *judges]:
+        raw_paths.extend(str(p) for p in spec.profile_dirs if str(p).strip())
+    if copilot:
+        cp_dirs = copilot.get("profile_dirs") or ([copilot["profile_dir"]] if copilot.get("profile_dir") else [])
+        raw_paths.extend(str(p) for p in cp_dirs if str(p).strip())
+
+    counts: Dict[str, Tuple[int, bool, pathlib.Path, pathlib.Path]] = {}
+    for raw in raw_paths:
+        text = raw.strip()
+        if not text or text == "~":
+            continue
+        try:
+            p = (eff_home / text[2:]) if text.startswith("~/") else pathlib.Path(text).expanduser()
+            parent_disp = p.parent
+            parent_res = parent_disp.resolve()
+        except OSError:
+            continue
+        if parent_res == eff_home or eff_home.is_relative_to(parent_res):
+            continue
+        key = str(parent_res)
+        is_named = parent_disp.name == ".darkbox-profiles"
+        prev = counts.get(key)
+        if prev is None:
+            counts[key] = (1, is_named, parent_res, parent_disp)
+        else:
+            counts[key] = (prev[0] + 1, prev[1] or is_named, prev[2], prev[3])
+
+    named = [v for v in counts.values() if v[1]]
+    if named:
+        named.sort(key=lambda item: item[0], reverse=True)
+        return named[0][2], named[0][3]
+    shared = [v for v in counts.values() if v[0] >= 2]
+    if shared:
+        shared.sort(key=lambda item: item[0], reverse=True)
+        return shared[0][2], shared[0][3]
+    return default_disp.resolve(), default_disp
+
+
+def _display_slot_under_root(
+    target: pathlib.Path,
+    *,
+    profiles_root: pathlib.Path,
+    display_profiles_root: Optional[pathlib.Path],
+    home_dir: pathlib.Path,
+) -> str:
+    """Format `target` preserving symlinked `display_profiles_root` when applicable."""
+    proot = profiles_root.expanduser().resolve()
+    disp_root = (display_profiles_root or profiles_root).expanduser()
+    try:
+        resolved = target.expanduser().resolve()
+        if resolved.is_relative_to(proot) and resolved != proot:
+            rel = resolved.relative_to(proot)
+            candidate = disp_root / rel
+            if disp_root.resolve().is_relative_to(home_dir.expanduser().resolve()):
+                return _display_path(candidate, home_dir)
+            return candidate.as_posix()
+    except OSError:
+        pass
+    return _display_path(target, home_dir)
+
+
 def _display_path(path: pathlib.Path | str, home_dir: pathlib.Path) -> str:
     raw = str(path or "").strip()
     if not raw:
@@ -299,13 +436,20 @@ class DeviceLoginManager:
         self,
         *,
         profiles_root: Optional[pathlib.Path] = None,
+        display_profiles_root: Optional[pathlib.Path] = None,
         home_dir: Optional[pathlib.Path] = None,
         which_fn: Callable[[str], Optional[str]] = shutil.which,
         popen_fn: Callable[..., Any] = subprocess.Popen,
         timeout_sec: int = 900,
     ) -> None:
         self.home_dir = (home_dir or pathlib.Path.home()).expanduser().resolve()
-        self.profiles_root = (profiles_root or (self.home_dir / ".darkbox-profiles")).expanduser().resolve()
+        raw_root = pathlib.Path(profiles_root).expanduser() if profiles_root is not None else (self.home_dir / ".darkbox-profiles")
+        self.profiles_root = raw_root.resolve()
+        self.display_profiles_root = (
+            pathlib.Path(display_profiles_root).expanduser()
+            if display_profiles_root is not None
+            else raw_root
+        )
         self.which_fn = which_fn
         self.popen_fn = popen_fn
         self.timeout_sec = max(30, int(timeout_sec))
@@ -335,6 +479,7 @@ class DeviceLoginManager:
             "logged_in": bool(session["logged_in"]),
             "demo": bool(session.get("demo", False)),
             "message": session["message"],
+            "error_detail": str(session.get("error_detail") or ""),
             "elapsed_sec": round(max(0.0, time.monotonic() - session["_started"]), 1),
         }
 
@@ -390,7 +535,12 @@ class DeviceLoginManager:
             hint = str(VENDOR_META.get(ad, {}).get("install_hint") or f"install {ad}")
             raise FileNotFoundError(f"`{ad}` CLI not found in PATH. Install with: {hint}")
         target.mkdir(parents=True, exist_ok=True)
-        display_slot = _display_path(target, self.home_dir)
+        display_slot = _display_slot_under_root(
+            target,
+            profiles_root=self.profiles_root,
+            display_profiles_root=self.display_profiles_root,
+            home_dir=self.home_dir,
+        )
         label = "Grok" if ad == "grok" else "Codex"
         default_url = GROK_DEVICE_URL if ad == "grok" else CODEX_DEVICE_URL
 
@@ -408,6 +558,10 @@ class DeviceLoginManager:
         env = dict(os.environ)
         if ad == "codex":
             env["CODEX_HOME"] = str(target)
+        elif ad == "grok":
+            env["GROK_HOME"] = str(target / ".grok")
+            for host_var in ("GROK_AUTH", "GROK_AUTH_PATH", "XAI_API_KEY"):
+                env.pop(host_var, None)
         env["HOME"] = str(target)
         if os.name == "nt":
             env["USERPROFILE"] = str(target)
@@ -442,6 +596,7 @@ class DeviceLoginManager:
             "logged_in": False,
             "demo": False,
             "message": f"Starting `{ad} login --device-auth`…",
+            "error_detail": "",
             "_started": time.monotonic(),
             "_slot_path": target,
             "_proc": proc,
@@ -480,8 +635,22 @@ class DeviceLoginManager:
                         rec["logged_in"] = True
                         rec["message"] = f"{label} authenticated in isolated profile slot."
                     elif rec["status"] != "logged_in":
+                        detail = _sanitize_device_error(chunks)
                         rec["status"] = "failed"
-                        rec["message"] = f"Device login exited with status {rc}."
+                        rec["error_detail"] = detail
+                        rec["message"] = (
+                            f"Device login exited with status {rc}: {detail}"
+                            if detail
+                            else f"Device login exited with status {rc}."
+                        )
+                        try:
+                            sys.stderr.write(
+                                f"[darkbox-foundry] device_login failed adapter={ad} slot={display_slot} rc={rc}"
+                                + (f" detail={detail}" if detail else "")
+                                + "\n"
+                            )
+                        except OSError:
+                            pass
             except subprocess.TimeoutExpired:
                 try:
                     proc.kill()
@@ -684,6 +853,7 @@ def collect_accounts_state(
     copilot: Optional[Mapping[str, Any]] = None,
     config_path: Optional[pathlib.Path] = None,
     profiles_root: Optional[pathlib.Path] = None,
+    display_profiles_root: Optional[pathlib.Path] = None,
     home_dir: Optional[pathlib.Path] = None,
     device_manager: Optional[DeviceLoginManager] = None,
     demo_connected: Optional[set[str]] = None,
@@ -692,7 +862,19 @@ def collect_accounts_state(
     """Build the `/api/accounts` inventory for all 5 supported CLIs and their live role assignments."""
     is_demo = backend == "demo"
     eff_home = (home_dir or pathlib.Path.home()).expanduser().resolve()
-    eff_proot = (profiles_root or (eff_home / ".darkbox-profiles")).expanduser().resolve()
+    if is_demo:
+        eff_proot = (profiles_root or (eff_home / ".darkbox-profiles")).expanduser().resolve()
+        disp_proot = eff_home / ".darkbox-profiles"
+    elif profiles_root is not None:
+        raw_p = pathlib.Path(profiles_root).expanduser()
+        eff_proot = raw_p.resolve()
+        disp_proot = pathlib.Path(display_profiles_root).expanduser() if display_profiles_root is not None else raw_p
+    else:
+        eff_proot, disp_proot = infer_profiles_root(
+            builders, judges, copilot, home_dir=eff_home, explicit_profiles_root=None
+        )
+        if display_profiles_root is not None:
+            disp_proot = pathlib.Path(display_profiles_root).expanduser()
 
     builder_by_ad: Dict[str, List[AgentSpec]] = {}
     cooldown_by_path: Dict[str, float] = {}
@@ -787,7 +969,16 @@ def collect_accounts_state(
                 slot_assignments.setdefault(cp, "advisor_backup")
                 backup_for.setdefault(cp, []).append(cpaths[0])
 
-        default_slot = f"~/.darkbox-profiles/{ad}-main" if is_demo else _display_path(eff_proot / f"{ad}-main", eff_home)
+        default_slot = (
+            f"~/.darkbox-profiles/{ad}-main"
+            if is_demo
+            else _display_slot_under_root(
+                eff_proot / f"{ad}-main",
+                profiles_root=eff_proot,
+                display_profiles_root=disp_proot,
+                home_dir=eff_home,
+            )
+        )
         if is_demo:
             if not configured_raw:
                 configured_raw = [default_slot]
@@ -826,15 +1017,37 @@ def collect_accounts_state(
 
             if not configured_raw:
                 rec = str(dv.get("recommended_profile_dir") or "")
-                configured_raw = [_display_path(rec, eff_home) if rec else default_slot]
+                configured_raw = [
+                    _display_slot_under_root(
+                        pathlib.Path(rec),
+                        profiles_root=eff_proot,
+                        display_profiles_root=disp_proot,
+                        home_dir=eff_home,
+                    )
+                    if rec
+                    else default_slot
+                ]
                 for extra in dv.get("extra_auth_slots") or []:
-                    disp = _display_path(extra, eff_home)
+                    disp = _display_slot_under_root(
+                        pathlib.Path(extra),
+                        profiles_root=eff_proot,
+                        display_profiles_root=disp_proot,
+                        home_dir=eff_home,
+                    )
                     if disp not in configured_raw:
                         configured_raw.append(disp)
 
             slot_details = []
             # A completed login may belong to an unsaved draft failover.
-            detected_paths = [_display_path(path, eff_home) for path in detected_isolated]
+            detected_paths = [
+                _display_slot_under_root(
+                    path,
+                    profiles_root=eff_proot,
+                    display_profiles_root=disp_proot,
+                    home_dir=eff_home,
+                )
+                for path in detected_isolated
+            ]
             for s in dict.fromkeys([*configured_raw, *detected_paths]):
                 try:
                     resolved = (eff_home / s[2:]).resolve() if s.startswith("~/") else pathlib.Path(s).expanduser().resolve()
@@ -907,7 +1120,7 @@ def collect_accounts_state(
             "next_failover_slot": _next_failover_slot(
                 ad,
                 configured_raw,
-                profiles_root=(eff_home / ".darkbox-profiles") if is_demo else eff_proot,
+                profiles_root=(eff_home / ".darkbox-profiles") if is_demo else disp_proot,
                 home_dir=eff_home,
             ),
             "default_model": str(meta["default_model"]),

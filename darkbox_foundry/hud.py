@@ -199,8 +199,12 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 #accountsModal .no-advisor-opt:has(:disabled){cursor:default;background:none;border-color:transparent;color:var(--muted)}
 .acc-mini{min-height:30px;padding:0 10px;font-size:12px}
 .slot-login{min-height:26px;padding:0 9px;font-size:12px}
-.device-box{padding:12px 14px;border-radius:10px;border:1px solid #606163;background:#1b1c1e;display:grid;gap:8px}
+.device-box{width:100%;padding:12px 14px;margin:2px 0 4px;border-radius:10px;border:1px solid #606163;border-left:3px solid var(--amber);background:#181a1f;display:grid;gap:8px}
+.device-box.done{border-left-color:var(--mint);background:#11221d}
+.device-box.failed{border-left-color:#ef4444;background:#261317}
 .device-box a{color:var(--mint);font-weight:700;word-break:break-all}
+.device-box-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.device-box-actions{display:inline-flex;align-items:center;gap:6px}
 .device-code{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
 .device-code strong{font:700 20px/1.2 var(--mono);letter-spacing:2px;padding:6px 12px;border-radius:8px;background:#101113;border:1px solid #595a5c;color:#fff}
 @media(max-width:460px){
@@ -843,7 +847,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
    <div id="accountsBanner" class="acc-banner" hidden></div>
    <div id="accountsQuotaAlert" hidden role="status"></div>
    <p class="acc-guide" id="accountsGuide">Choose Command Advisor from a role menu to assign one profile. Primary accounts run in parallel. New backups cover all primaries with the same CLI and role.</p>
-   <div id="codexDeviceBox" class="device-box" hidden></div>
+   <div id="deviceBoxFallback" hidden><div id="codexDeviceBox" class="device-box" hidden></div></div>
    <div id="accountsList" class="stack"></div>
   </div>
   <div class="acc-foot">
@@ -1669,25 +1673,73 @@ async function copyText(text,label='Copied'){
     tell(label);return true;
   }catch(e){tell('Copy manually');return false;}
 }
+function mountDeviceBox(sess){
+  const box=$('codexDeviceBox'), fallback=$('deviceBoxFallback');
+  if(!box||!fallback)return;
+  if(!sess||box.hidden){
+    if(box.parentElement!==fallback)fallback.appendChild(box);
+    fallback.hidden=true;
+    return;
+  }
+  const ad=String(sess.adapter||'codex').toLowerCase();
+  const slot=String(sess.slot_dir||'');
+  const tail=slot.split('/').pop()||slot;
+  const card=$('accountsList')?.querySelector(`.acc-card[data-vendor="${CSS.escape(ad)}"]`);
+  let anchor=null;
+  if(card){
+    const rows=[...card.querySelectorAll('.slot-row[data-slot-path]')];
+    anchor=rows.find(r=>r.dataset.slotPath===slot)||rows.find(r=>(r.dataset.slotPath||'').split('/').pop()===tail)||null;
+  }
+  if(anchor){
+    anchor.insertAdjacentElement('afterend',box);
+    fallback.hidden=true;
+  }else if(card&&card.querySelector('.acc-slots')){
+    card.querySelector('.acc-slots').appendChild(box);
+    fallback.hidden=true;
+  }else{
+    if(box.parentElement!==fallback)fallback.appendChild(box);
+    fallback.hidden=false;
+  }
+}
 function renderDeviceBox(sess){
   const box=$('codexDeviceBox');
-  if(!sess){box.hidden=true;box.innerHTML='';return;}
+  if(!box)return;
+  if(!sess){
+    activeDeviceSession=null;
+    box.hidden=true;
+    box.className='device-box';
+    box.innerHTML='';
+    mountDeviceBox(null);
+    return;
+  }
   activeDeviceSession=sess;
   box.hidden=false;
   const done=!!sess.logged_in||sess.status==='logged_in';
   const failed=sess.status==='failed';
+  const starting=sess.status==='starting';
+  box.className='device-box'+(done?' done':failed?' failed':'');
   const adLabel=(sess.adapter==='grok'?'Grok':'Codex');
   const badge=done?'<span class="acc-badge ok">Logged in</span>':failed?'<span class="acc-badge off">Failed</span>':'<span class="acc-badge off">Waiting for browser login…</span>';
   const url=sess.verification_url||(sess.adapter==='grok'?'https://accounts.x.ai/oauth2/device':'https://auth.openai.com/codex/device');
   const code=sess.user_code||'';
+  const retryBtn=failed?`<button type="button" class="acc-mini" id="retryDeviceLoginBtn">Retry</button>`:'';
+  const closeBtn=`<button type="button" class="slot-rm" id="closeDeviceBoxBtn" aria-label="Close" title="Close">×</button>`;
   box.innerHTML=`
-    <div class="spread"><b>${esc(adLabel)} Device Login (${esc(sess.slot_dir)})</b>${badge}</div>
+    <div class="device-box-head"><b>${esc(adLabel)} Device Login (${esc(sess.slot_dir)})</b><span class="device-box-actions">${badge}${retryBtn}${closeBtn}</span></div>
     <p class="sub">${esc(sess.message||'')}</p>
-    ${done?'':`<div>1. Open <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)} ↗</a></div>`}
+    ${done||starting?'':`<div>1. Open <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)} ↗</a></div>`}
     ${code&&!done?`<div class="device-code"><span>2. Enter one-time code:</span><strong>${esc(code)}</strong><button type="button" class="acc-mini" id="copyDeviceCodeBtn">Copy Code</button></div>`:''}
   `;
   const copyBtn=$('copyDeviceCodeBtn');
   if(copyBtn) copyBtn.onclick=()=>copyText(code,`Copied ${adLabel} device code`);
+  const dismissBtn=$('closeDeviceBoxBtn');
+  if(dismissBtn) dismissBtn.onclick=()=>{stopDevicePoll();renderDeviceBox(null);};
+  const retry=$('retryDeviceLoginBtn');
+  if(retry) retry.onclick=()=>{
+    const v=(accountsDraft?.vendors||[]).find(item=>item.adapter===(sess.adapter||'codex'));
+    if(v)startCodexDeviceLogin(v,sess.slot_dir);
+  };
+  mountDeviceBox(sess);
 }
 const MIN_SLOTS_WARN='Select at least two Primary Builder accounts. Backup accounts only step in on errors or quota limits.';
 function ensureAssignments(v){
@@ -1792,6 +1844,8 @@ function renderAccountsModal(){
   };
   const slotName=p=>String(p||'').split('/').pop()||p;
   const quotaAlerts=[], missingLogins=[];
+  const devBox=$('codexDeviceBox'), devFallback=$('deviceBoxFallback');
+  if(devBox&&devFallback&&$('accountsList').contains(devBox))devFallback.appendChild(devBox);
   $('accountsList').innerHTML=d.vendors.map((v,idx)=>{
     const {bp,bb,jp,jb,ap}=syncDerivedFromAssignments(v);
     const connBadge=v.connected?'<span class="acc-badge ok">Connected</span>':'<span class="acc-badge off">Not logged in</span>';
@@ -1872,7 +1926,7 @@ function renderAccountsModal(){
         ${curRole==='advisor_backup'?'<option value="advisor_backup" selected>Advisor · Backup</option>':''}
       </select>`;
       const command=v.supports_device_login?'':`<span class="acc-cmd"><code>${esc(slotLoginCommand(v,p))}</code></span>`;
-      return `<div class="slot-row">${pill}<span class="slot-actions">${rowLogin}${roleSelect}${rm}</span></div>${command}`;
+      return `<div class="slot-row" data-slot-adapter="${esc(v.adapter)}" data-slot-path="${esc(p)}">${pill}<span class="slot-actions">${rowLogin}${roleSelect}${rm}</span></div>${command}`;
     }).join('');
     return `<div class="acc-card" data-vendor="${esc(v.adapter)}">
       <div class="acc-top" data-position="CLI ${idx+1} of ${d.vendors.length}${idx+1<d.vendors.length?' ↓':''}">
@@ -1913,8 +1967,12 @@ function renderAccountsModal(){
   }
   for(const btn of $('accountsList').querySelectorAll('button[data-add-slot]')){
     btn.onclick=()=>{
-      addSlot(accountsDraft.vendors[Number(btn.dataset.addSlot)]);
+      const v=accountsDraft.vendors[Number(btn.dataset.addSlot)];
+      const added=addSlot(v);
       renderAccountsModal();
+      if(v.supports_device_login && v.installed && !accountsDraft.demo){
+        startCodexDeviceLogin(v,added);
+      }
     };
   }
   for(const btn of $('accountsList').querySelectorAll('button[data-rm-slot]')){
@@ -1926,6 +1984,10 @@ function renderAccountsModal(){
         v.profile_dirs.splice(si,1);
         delete ensureAssignments(v)[removed];
         v.slots=(v.slots||[]).filter(s=>s.path!==removed);
+        if(activeDeviceSession&&activeDeviceSession.adapter===v.adapter&&activeDeviceSession.slot_dir===removed){
+          stopDevicePoll();
+          renderDeviceBox(null);
+        }
         renderAccountsModal();
       }
     };
@@ -1948,6 +2010,7 @@ function renderAccountsModal(){
     };
   }
   updateAccountsSummary();
+  if(activeDeviceSession)mountDeviceBox(activeDeviceSession);
 }
 function mergeAccountStatusPreservingDraft(fresh){
   if(!accountsDraft){accountsDraft=fresh;return;}
@@ -2021,12 +2084,23 @@ async function startCodexDeviceLogin(vendor,targetSlot=''){
   const adLabel=ad==='grok'?'Grok':'Codex';
   const unauth=(vendor.profile_dirs||[]).find(p=>!(vendor.slots||[]).find(s=>s.path===p&&s.authenticated));
   const slot=targetSlot||unauth||(vendor.profile_dirs&&vendor.profile_dirs[0])||`~/.darkbox-profiles/${ad}-main`;
-  showAccBanner(`Starting ${adLabel} Device Login…`);
+  renderDeviceBox({
+    adapter:ad,
+    slot_dir:slot,
+    status:'starting',
+    verification_url:'',
+    user_code:'',
+    logged_in:false,
+    message:`Starting ${adLabel} Device Login…`,
+  });
+  $('codexDeviceBox')?.scrollIntoView({behavior:'smooth',block:'nearest'});
   const res=await post('/api/accounts/connect',{action:'device_login',adapter:ad,slot_dir:slot});
-  if(!res||!res.session)return;
+  if(!res||!res.session){
+    renderDeviceBox(null);
+    return;
+  }
   renderDeviceBox(res.session);
-  $('codexDeviceBox').scrollIntoView({behavior:'smooth',block:'nearest'});
-  showAccBanner('Complete sign-in in your browser using the verification link and one-time code below.','good');
+  $('codexDeviceBox')?.scrollIntoView({behavior:'smooth',block:'nearest'});
   if(!res.session.logged_in){
     const sid=res.session.session_id;
     devicePollTimer=setInterval(async()=>{
@@ -2038,7 +2112,6 @@ async function startCodexDeviceLogin(vendor,targetSlot=''){
         if(data.ok){mergeAccountStatusPreservingDraft(data);renderAccountsModal();}
         if(data.session&&(data.session.logged_in||data.session.status==='failed')){
           stopDevicePoll();
-          showAccBanner(data.session.message||`${adLabel} login updated.`,data.session.logged_in?'good':'warn');
         }
       }catch(_e){}
     },2000);
@@ -2351,7 +2424,7 @@ const vi={
  'Import fills each CLI’s main profile without replacing existing files.':'Nhập vào hồ sơ chính của từng CLI, giữ nguyên các tệp đã có.','or':'hoặc','Import $HOME Login':'Nhập tất cả từ $HOME','Refresh Status':'Cập nhật trạng thái','Demo · nothing written':'Mô phỏng · không ghi tệp','Live config':'Cấu hình thật','Memory only':'Trong bộ nhớ',
  'Preview only':'Xem thử','Save Roles to foundry.toml':'Lưu vai trò vào foundry.toml','Apply in Memory':'Áp dụng trong bộ nhớ','Demo only. foundry.toml is not written.':'Chế độ mô phỏng. Không ghi vào foundry.toml.',
  'Interactive preview: test account roles and connect actions safely without touching host files.':'Thử gán vai trò và kết nối mà không thay đổi tệp trên máy chủ.',
- 'Connected':'Đã kết nối','Not logged in':'Chưa đăng nhập','Profile ready':'Hồ sơ sẵn sàng','Slots:':'Hồ sơ:','+ Add Failover Slot':'+ Thêm hồ sơ dự phòng','Import $HOME into':'Nhập từ $HOME vào','Device Login':'Đăng nhập thiết bị','Re-login':'Đăng nhập lại','Copy login':'Chép lệnh','Copy':'Sao chép','Logged in':'Đã đăng nhập','Failed':'Thất bại','Waiting for browser login…':'Chờ đăng nhập trên trình duyệt…','Copy Code':'Sao chép mã','No profiles selected':'Chưa chọn hồ sơ',
+ 'Connected':'Đã kết nối','Not logged in':'Chưa đăng nhập','Profile ready':'Hồ sơ sẵn sàng','Slots:':'Hồ sơ:','+ Add Failover Slot':'+ Thêm hồ sơ dự phòng','Import $HOME into':'Nhập từ $HOME vào','Device Login':'Đăng nhập thiết bị','Re-login':'Đăng nhập lại','Retry':'Thử lại','Copy login':'Chép lệnh','Copy':'Sao chép','Logged in':'Đã đăng nhập','Failed':'Thất bại','Waiting for browser login…':'Chờ đăng nhập trên trình duyệt…','Copy Code':'Sao chép mã','No profiles selected':'Chưa chọn hồ sơ',
  'Tool attached':'Đã gắn công cụ','Capabilities refreshed':'Đã kiểm tra lại','Note saved.':'Đã lưu ghi chú.','Plan added to the team board.':'Đã gửi kế hoạch lên bảng nhóm.','Reading the board…':'Đang đọc bảng tin…','No reply received.':'Chưa nhận được phản hồi.'
 };
 function tr(s){
@@ -2393,6 +2466,7 @@ function tr(s){
     .replace(/^Copy login command for /,'Sao chép lệnh đăng nhập cho ')
     .replace(/^Copied login command for /,'Đã sao chép lệnh đăng nhập cho ')
     .replace(/^Builder for /,'Xây dựng với ').replace(/^Judge for /,'Giám khảo với ').replace(/^Advisor for /,'Cố vấn với ')
+    .replace(/^Device login exited with status (-?\d+): (.+)$/,'Đăng nhập thiết bị thất bại (mã $1): $2')
     .replace(/^Device login exited with status (.+)\.$/,'Đăng nhập thiết bị kết thúc với mã $1.').replace(/^Device login error /,'Lỗi đăng nhập thiết bị ')
     .replace(/^Failed to load accounts: /,'Không tải được tài khoản: ').replace(/CLI not on PATH · /,'Không tìm thấy CLI trên PATH · ').replace(/\$HOME session/,'Phiên $HOME')
     .replace(/^Saved roles to (.+) and reloaded live roster\.$/,'Đã lưu vai trò vào $1 và cập nhật danh sách.')

@@ -745,6 +745,153 @@ class AccountsWizard(unittest.TestCase):
             "~/.darkbox-profiles/codex-advisor": "advisor",
         })
 
+    def test_grok_device_login_isolation_and_redacted_error_detail(self):
+        import os
+        import subprocess
+        import sys
+        import time
+        from darkbox_foundry import accounts
+
+        fake_grok = self.root / "fake_grok.py"
+        fake_grok.write_text(
+            "import os, pathlib, sys\n"
+            "assert sys.argv[1:3] == ['login', '--device-auth']\n"
+            "assert 'XAI_API_KEY' not in os.environ\n"
+            "assert 'GROK_AUTH' not in os.environ\n"
+            "assert 'GROK_AUTH_PATH' not in os.environ\n"
+            "assert os.environ['GROK_HOME'].endswith('.grok')\n"
+            "print('To sign in, open this URL in your browser:', file=sys.stderr, flush=True)\n"
+            "print('  https://accounts.x.ai/oauth2/device?user_code=NC7T-3JFE', file=sys.stderr, flush=True)\n"
+            "print('Waiting for authorization...', file=sys.stderr, flush=True)\n"
+            "if os.environ.get('TEST_GROK_FAIL') == '1':\n"
+            "    print('Error: OAuth token exchange failed: HTTP 500 Bearer secret_tok_123 xai-secretkey9876543210', file=sys.stderr, flush=True)\n"
+            "    sys.exit(1)\n"
+            "gdir = pathlib.Path(os.environ['GROK_HOME'])\n"
+            "gdir.mkdir(parents=True, exist_ok=True)\n"
+            "(gdir / 'auth.json').write_text('{\"https://auth.x.ai::cid\":{\"key\":\"tok\"}}', encoding='utf-8')\n"
+            "print('Signed in', flush=True)\n",
+            encoding="utf-8",
+        )
+
+        old_xai = os.environ.get("XAI_API_KEY")
+        os.environ["XAI_API_KEY"] = "xai-should-not-leak-into-device-login"
+        self.addCleanup(
+            lambda: os.environ.__setitem__("XAI_API_KEY", old_xai)
+            if old_xai is not None
+            else os.environ.pop("XAI_API_KEY", None)
+        )
+
+        def fake_popen(cmd, **kwargs):
+            return subprocess.Popen([sys.executable, str(fake_grok), *cmd[1:]], **kwargs)
+
+        dev_mgr = accounts.DeviceLoginManager(
+            profiles_root=self.profiles,
+            home_dir=self.home,
+            which_fn=lambda name: f"/usr/bin/{name}" if name == "grok" else None,
+            popen_fn=fake_popen,
+        )
+        base = self.serve(backend="local", config_path=self.cfg, device_manager=dev_mgr)
+        slot_fail = str(self.profiles / "grok-fail")
+        os.environ["TEST_GROK_FAIL"] = "1"
+        self.addCleanup(lambda: os.environ.pop("TEST_GROK_FAIL", None))
+        code, dev = self.call(
+            base,
+            "/api/accounts/connect",
+            {"action": "device_login", "adapter": "grok", "slot_dir": slot_fail},
+        )
+        self.assertEqual(code, 200, dev)
+        sess = dev["session"]
+        for _ in range(30):
+            if sess["status"] == "failed":
+                break
+            time.sleep(0.05)
+            _, polled = self.call(base, f"/api/accounts?session_id={sess['session_id']}")
+            sess = polled.get("session") or sess
+        self.assertEqual(sess["status"], "failed")
+        self.assertIn("OAuth token exchange failed: HTTP 500", sess["error_detail"])
+        self.assertIn("Bearer [REDACTED]", sess["error_detail"])
+        self.assertNotIn("secret_tok_123", sess["message"])
+        self.assertNotIn("xai-secretkey9876543210", sess["message"])
+
+        os.environ.pop("TEST_GROK_FAIL", None)
+        slot_ok = str(self.profiles / "grok-ok")
+        code, dev2 = self.call(
+            base,
+            "/api/accounts/connect",
+            {"action": "device_login", "adapter": "grok", "slot_dir": slot_ok},
+        )
+        self.assertEqual(code, 200, dev2)
+        sess2 = dev2["session"]
+        for _ in range(30):
+            if sess2["logged_in"]:
+                break
+            time.sleep(0.05)
+            _, polled2 = self.call(base, f"/api/accounts?session_id={sess2['session_id']}")
+            sess2 = polled2.get("session") or sess2
+        self.assertTrue(sess2["logged_in"], sess2)
+        self.assertTrue((self.profiles / "grok-ok" / ".grok" / "auth.json").is_file())
+
+    def test_inferred_profiles_root_inherits_configured_shared_directory(self):
+        from darkbox_foundry import accounts
+
+        service_home = self.root / "root-home"
+        shared_root = self.root / "foundry-home" / ".darkbox-profiles"
+        service_home.mkdir(parents=True)
+        (shared_root / "grok-prem1" / ".grok").mkdir(parents=True)
+        (shared_root / "grok-prem1" / ".grok" / "auth.json").write_text(
+            '{"https://auth.x.ai::cid":{"key":"tok","email":"owner@example.com"}}',
+            encoding="utf-8",
+        )
+        builders = [AgentSpec("Agent-Grok", "grok", str(shared_root / "grok-prem1"))]
+        res_root, disp_root = accounts.infer_profiles_root(
+            builders, [], None, home_dir=service_home, explicit_profiles_root=None
+        )
+        self.assertEqual(res_root, shared_root.resolve())
+        self.assertEqual(disp_root, shared_root)
+
+        server = create_hud_server(
+            port=0,
+            home_dir=service_home,
+            profiles_root=None,
+            **{**self.options, "backend": "local", "config_path": self.cfg, "builders": builders, "judges": []},
+        )
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        base = f"http://127.0.0.1:{server.server_port}"
+
+        code, acc = self.call(base, "/api/accounts")
+        self.assertEqual(code, 200, acc)
+        grok_v = next(v for v in acc["vendors"] if v["adapter"] == "grok")
+        expected_prefix = shared_root.as_posix()
+        self.assertTrue(grok_v["next_failover_slot"].startswith(expected_prefix + "/"), grok_v["next_failover_slot"])
+        self.assertTrue(grok_v["default_slot"].startswith(expected_prefix + "/"), grok_v["default_slot"])
+        # Existing shared slot resolves cleanly while host $HOME and outside paths remain blocked.
+        resolved = accounts.resolve_isolated_slot_dir(
+            str(shared_root / "grok-prem1"),
+            adapter="grok",
+            profiles_root=res_root,
+            home_dir=service_home,
+        )
+        self.assertEqual(resolved, (shared_root / "grok-prem1").resolve())
+        with self.assertRaises(ValueError):
+            accounts.resolve_isolated_slot_dir(
+                str(service_home), adapter="grok", profiles_root=res_root, home_dir=service_home
+            )
+
+    def test_hud_mounts_device_login_box_inline_inside_vendor_card(self):
+        base = self.serve(backend="local", config_path=self.cfg, judge_backend="host")
+        html = urlopen(base + "/", timeout=15).read().decode("utf-8")
+        self.assertIn('id="deviceBoxFallback"', html)
+        self.assertIn("function mountDeviceBox(sess)", html)
+        self.assertIn("data-slot-adapter=", html)
+        self.assertIn("data-slot-path=", html)
+        self.assertIn("retryDeviceLoginBtn", html)
+        self.assertIn("closeDeviceBoxBtn", html)
+        self.assertIn("Đăng nhập thiết bị thất bại (mã $1): $2", html)
+
 
 if __name__ == "__main__":
     unittest.main()
