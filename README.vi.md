@@ -13,6 +13,8 @@ DarkBox Foundry giúp bạn giao một dự án cho nhiều trợ lý lập trì
 
 Bạn có thể đăng nhập cùng một tài khoản vào nhiều hồ sơ CLI tách biệt, chẳng hạn một Builder và một Judge hoặc hai vị trí chạy song song. Mọi vị trí dùng cùng tài khoản đều dùng chung hạn mức 5 giờ và hằng tuần nếu nhà cung cấp áp dụng các giới hạn này. Muốn có hạn mức độc lập, hãy dùng các tài khoản riêng. Bảng điều khiển hiện email đăng nhập khi CLI cung cấp nên chỉ chia sẻ với người vận hành đáng tin cậy.
 
+**Dùng DarkBox đúng cách (Nhà máy xây phần mềm vs. Phần mềm vận hành ERP/CRM):** DarkBox Foundry là **phòng IT & R&D tự hành**, không phải phần mềm kế toán hay ERP chạy trực tiếp. Nếu bạn muốn xây một hệ thống quản trị công ty thu nhỏ (backend, frontend, CRM, quản lý kho, hóa đơn, dòng tiền, báo cáo lợi nhuận, hay trợ lý hỗ trợ email), hãy dùng DarkBox để **tự dựng, tự kiểm thử, vá lỗi và nâng cấp liên tục** phần mềm kèm cơ sở dữ liệu chuẩn giao dịch đó — rồi cho hệ thống chạy độc lập ở môi trường production, thay vì để các vòng AI tự cộng trừ tồn kho hay giữ sổ tiền bạc trực tiếp.
+
 ---
 
 ## Ba cách bắt đầu

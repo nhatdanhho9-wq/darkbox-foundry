@@ -13,6 +13,8 @@
 
 You can sign the same account into multiple isolated CLI profiles, for example a Builder and a Judge or two parallel slots. All slots signed into that account share a single 5h / weekly quota pool where those limits apply. Use separate accounts for independent quota pools. The HUD shows the signed-in email when the CLI provides it. Share the HUD only with trusted operators.
 
+**What DarkBox is for (Software Factory vs. Live ERP/CRM):** DarkBox Foundry is an **autonomous software & R&D factory**, not a live accounting or ERP runtime. If you want a custom mini-company stack (backend, frontend, CRM, inventory, invoicing, cash flow, profit reporting, or email-triage assistants), use DarkBox to **build, verify, patch, and continuously upgrade** that deterministic application and its database — then run the finished system independently in production instead of letting LLM rounds keep inventory or financial ledgers directly in prompts.
+
 ---
 
 ## 3 Onboarding Paths
