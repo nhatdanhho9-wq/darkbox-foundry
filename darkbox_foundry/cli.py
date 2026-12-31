@@ -33,6 +33,7 @@ from .capabilities import (
     parse_tool_specs,
     write_capability_map,
 )
+from .advisor import configure as configure_advisor
 from .doctor import (
     DEFAULT_DOCKER_IMAGE,
     generate_auto_config,
@@ -499,8 +500,15 @@ def main(argv: List[str] | None = None) -> int:
         cap_path = write_capability_map(paths["workspace_dir"], caps)
         res["capability_map"] = str(cap_path)
     elif args.cmd == "sync-skills":
+        advisor_spec = None
+        if fcfg.get("copilot"):
+            try:
+                advisor_spec = configure_advisor(fcfg.get("copilot"))
+            except ValueError:
+                advisor_spec = None
+        targets = [*builders, *judges, *([advisor_spec] if advisor_spec else [])]
         res = sync_all_profiles(
-            [*builders, *judges],
+            targets,
             rules_file=paths["rules_file"],
             skill_roots=[paths["skills_dir"], paths["arsenal_dir"] / "skills"],
             extra_skill_dirs=env_cfg.extra_skill_dirs,

@@ -144,6 +144,16 @@ def check(browser, base, out, device, width, height):
         card.locator("[data-add-slot]").click()
         card.locator('select[data-slot-assign]').last.select_option("builder_backup")
         expect(card.locator('select[data-slot-assign]').last).to_have_value("builder_backup")
+        vi_acc_summary = loc("#accountsSummary").inner_text()
+        if any(bad in vi_acc_summary for bad in ("Selected:", "builder", "judge", "Advisor:")):
+            raise RuntimeError(f"Mixed-language leak in VI accountsSummary: {vi_acc_summary!r}")
+        vi_card_sub = card.locator(".acc-top .sub").inner_text()
+        if "· Advisor" in vi_card_sub or "backup" in vi_card_sub or "primary" in vi_card_sub:
+            raise RuntimeError(f"Mixed-language leak in VI vendor header: {vi_card_sub!r}")
+        if width >= 1000:
+            row_heights = loc("#accountsModal .slot-row").evaluate_all("els => els.map(e => Math.round(e.getBoundingClientRect().height))")
+            if any(h > 44 for h in row_heights):
+                raise RuntimeError(f"Desktop .slot-row wrapped onto multiple lines: {row_heights}")
         if loc("#accountsModal .acc-body").evaluate("e=>e.scrollWidth-e.clientWidth"):
             raise RuntimeError("Vietnamese account rows overflow")
         # This draft is discarded. The minimum warning must clear in either language.

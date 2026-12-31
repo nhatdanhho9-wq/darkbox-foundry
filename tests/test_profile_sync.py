@@ -32,8 +32,17 @@ class ProfileSync(unittest.TestCase):
             prior_rules, prior_skill = sync(False)
             self.assertEqual(prior_rules.read_text(), "My rules")
             self.assertEqual((prior_skill / "notes.md").read_text(), "My notes")
+            # Backups must live outside `skills/` so CLIs never load `.foundry-backup` as active skills
+            self.assertEqual(prior_skill.parent, profile / ".foundry-backups")
+            self.assertFalse(any(".foundry-backup" in p.name for p in (profile / "skills").iterdir()))
             self.assertEqual(sync(False), [])
-            sync(True)
+            # Legacy `.foundry-backup` directories accidentally sitting inside `skills/` are quarantined automatically
+            legacy = profile / "skills" / ".stale-skill.foundry-backup"
+            legacy.mkdir(parents=True)
+            (legacy / "SKILL.md").write_text("stale", encoding="utf-8")
+            quarantined = sync(True)
+            self.assertFalse(any(".foundry-backup" in p.name for p in (profile / "skills").iterdir()))
+            self.assertTrue(any(p.parent == profile / ".foundry-backups" for p in quarantined))
             self.assertEqual(sync(True), [])
             self.assertFalse(existing.is_symlink())
             self.assertFalse((profile / "AGENTS.md").is_symlink())

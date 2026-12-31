@@ -32,10 +32,43 @@ def _matches_copy(src: pathlib.Path, dst: pathlib.Path) -> bool:
     )
 
 
+def _next_backup_path(backup_dir: pathlib.Path, stem: str) -> pathlib.Path:
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup = backup_dir / f"{stem}.foundry-backup"
+    suffix = 1
+    while os.path.lexists(backup):
+        backup = backup_dir / f"{stem}.foundry-backup-{suffix}"
+        suffix += 1
+    return backup
+
+
+def _quarantine_legacy_backups(skill_target_dir: pathlib.Path, backup_root: pathlib.Path) -> List[str]:
+    """Move legacy `.foundry-backup*` entries OUT of `skills/` so CLIs never load them as active skills."""
+    moved: List[str] = []
+    if not skill_target_dir.is_dir():
+        return moved
+    for item in sorted(skill_target_dir.iterdir()):
+        if ".foundry-backup" not in item.name:
+            continue
+        stem = item.name.lstrip(".").split(".foundry-backup")[0] or "legacy"
+        dest = _next_backup_path(backup_root, stem)
+        try:
+            item.rename(dest)
+            moved.append(str(dest))
+        except OSError:
+            continue
+    return moved
+
+
 def _link_or_copy(
-    src: pathlib.Path, dst: pathlib.Path, *, portable: bool, backups: List[str],
+    src: pathlib.Path,
+    dst: pathlib.Path,
+    *,
+    portable: bool,
+    backups: List[str],
+    backup_root: Optional[pathlib.Path] = None,
 ) -> str:
-    """Keep previous user files beside their replacements. Docker needs real profile files."""
+    """Keep previous user files outside vendor `skills/` directories so CLIs never double-load backups."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.resolve() == src and (not portable or not dst.is_symlink()):
         return "unchanged"
@@ -46,11 +79,14 @@ def _link_or_copy(
 
     backup = None
     if dst.is_symlink() or dst.exists():
-        backup = dst.with_name(f".{dst.name}.foundry-backup")
-        suffix = 1
-        while os.path.lexists(backup):
-            backup = dst.with_name(f".{dst.name}.foundry-backup-{suffix}")
-            suffix += 1
+        if backup_root is not None:
+            backup = _next_backup_path(backup_root, dst.name)
+        else:
+            backup = dst.with_name(f".{dst.name}.foundry-backup")
+            suffix = 1
+            while os.path.lexists(backup):
+                backup = dst.with_name(f".{dst.name}.foundry-backup-{suffix}")
+                suffix += 1
         dst.rename(backup)
         backups.append(str(backup))
     try:
@@ -148,20 +184,25 @@ def sync_all_profiles(
         prof.mkdir(parents=True, exist_ok=True)
         rule_targets, skill_target_dir = _vendor_targets(spec.adapter, prof)
         skill_target_dir.mkdir(parents=True, exist_ok=True)
+        backup_root = prof / ".foundry-backups"
 
-        backups: List[str] = []
+        backups: List[str] = _quarantine_legacy_backups(skill_target_dir, backup_root)
         rule_modes: List[str] = []
         if rules_file and rules_file.is_file():
             src_rule = rules_file.resolve()
             for rt in rule_targets:
-                rule_modes.append(_link_or_copy(src_rule, rt, portable=portable, backups=backups))
+                rule_modes.append(
+                    _link_or_copy(src_rule, rt, portable=portable, backups=backups, backup_root=backup_root)
+                )
 
         linked_skills = 0
         for sd in skill_dirs:
             # Never overwrite vendor bundled `.system` folders
             if sd.name.startswith("."):
                 continue
-            _link_or_copy(sd, skill_target_dir / sd.name, portable=portable, backups=backups)
+            _link_or_copy(
+                sd, skill_target_dir / sd.name, portable=portable, backups=backups, backup_root=backup_root
+            )
             linked_skills += 1
 
         synced_profiles.append({

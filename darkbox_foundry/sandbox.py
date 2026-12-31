@@ -65,9 +65,14 @@ def build_peer_prompt(
         f"COORDINATION & ANTI-TUNNEL-VISION:\n"
         f"- Write reports in {report_name(report_language)}. Keep machine-readable markers unchanged.\n"
         f"- Write your concise round update (8-18 lines) to `{inbox_rel}`. Do NOT edit `BOARD.md` directly.\n"
+        f"- Before coding any new UI or interactive workflow, post a 5-line User Mental Model check (controls, clicks, zero-config defaults) so peers catch friction before implementation.\n"
         f"- Do NOT stay locked on one narrow sub-module for >2 consecutive rounds once tests pass; rotate to cross-audit peer code or fix any failing `[HOST GATE VERDICT]` item.\n"
         f"- Emit `STATUS: MISSION_COMPLETE` ONLY when all deliverables are built and verified with real tests (zero stubs).\n"
         f"- Keep each turn scoped within {timeout_sec}s.\n\n"
+        f"BEFORE EMITTING `STATUS: MISSION_COMPLETE` (MANDATORY RETROSPECTIVE):\n"
+        f"1. Update `PROJECT_BRAIN.md` (Verified Features, Canonical Patterns & Do-Not-Copy Legacy, Known Limits, Exact Test Commands).\n"
+        f"2. Convert any defect caught by tests, Zone 2 Judges, or the Operator into a deterministic automated test / hard gate first (never rely on prose alone).\n"
+        f"3. Distill any genuinely reusable cross-project tool, workflow, or pitfall lesson into `$EVO_ARSENAL/skills/<name>/SKILL.md` + `$EVO_ARSENAL/CATALOG.md` (auto-synced to all vendor CLIs after every round) — or write `RETRO: no new reusable skill needed` in `{inbox_rel}` if none applies.\n\n"
         f"--- RECENT BOARD.MD ---\n{board_tail}\n"
     )
 

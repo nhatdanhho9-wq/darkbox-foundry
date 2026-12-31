@@ -1800,7 +1800,7 @@ const vi={
  'Copies only vendor OAuth files into':'Chỉ sao chép tệp OAuth của nhà cung cấp vào','— never touches':'— không đụng đến','or':'hoặc','Import $HOME Login':'Nhập đăng nhập $HOME','Refresh Status':'Cập nhật trạng thái','Demo · nothing written':'Mô phỏng · không ghi tệp','Live config':'Cấu hình thật','Memory only':'Trong bộ nhớ',
  'Preview only':'Xem thử','Save Roles to foundry.toml':'Lưu vai trò vào foundry.toml','Apply in Memory':'Áp dụng trong bộ nhớ','Demo only. foundry.toml is not written.':'Chế độ mô phỏng. Không ghi vào foundry.toml.',
  'Interactive preview: test role assignments and connect actions safely without touching host files.':'Thử gán vai trò và kết nối mà không thay đổi tệp trên máy chủ.',
- 'Connected':'Đã kết nối','Not logged in':'Chưa đăng nhập','Slots:':'Hồ sơ:','+ Add Failover Slot':'+ Thêm hồ sơ dự phòng','Import $HOME':'Nhập $HOME','Terminal login:':'Đăng nhập ở terminal:','Device Login':'Đăng nhập thiết bị','Re-login':'Đăng nhập lại','Copy login':'Chép lệnh','Copy':'Sao chép','Logged in':'Đã đăng nhập','Failed':'Thất bại','Waiting for browser login…':'Chờ đăng nhập trên trình duyệt…','Copy Code':'Sao chép mã','No profiles selected':'Chưa chọn hồ sơ',
+ 'Connected':'Đã kết nối','Not logged in':'Chưa đăng nhập','Profile ready':'Hồ sơ sẵn sàng','Slots:':'Hồ sơ:','+ Add Failover Slot':'+ Thêm hồ sơ dự phòng','Import $HOME':'Nhập $HOME','Terminal login:':'Đăng nhập ở terminal:','Device Login':'Đăng nhập thiết bị','Re-login':'Đăng nhập lại','Copy login':'Chép lệnh','Copy':'Sao chép','Logged in':'Đã đăng nhập','Failed':'Thất bại','Waiting for browser login…':'Chờ đăng nhập trên trình duyệt…','Copy Code':'Sao chép mã','No profiles selected':'Chưa chọn hồ sơ',
  'Tool attached':'Đã gắn công cụ','Capabilities refreshed':'Đã kiểm tra lại','Note saved.':'Đã lưu ghi chú.','Plan added to the team board.':'Đã gửi kế hoạch lên bảng nhóm.','Reading the board…':'Đang đọc bảng tin…','No reply received.':'Chưa nhận được phản hồi.'
 };
 function tr(s){
@@ -1839,16 +1839,17 @@ function tr(s){
     .replace(/^Select at least one Primary (Builder|Judge) account for (\w+) before assigning a Backup\.$/,(_,r,a)=>`Chọn ít nhất 1 tài khoản ${r==='Builder'?'Xây dựng':'Giám khảo'} · Chính cho ${a} trước khi gắn Dự bị.`)
     .replace(/^Select at least one Primary (Builder|Judge) account for (\w+) before adding a Backup\.$/,(_,r,a)=>`Chọn ít nhất 1 tài khoản ${r==='Builder'?'Xây dựng':'Giám khảo'} · Chính cho ${a} trước khi gắn Dự bị.`)
     .replace(/^Role for /,'Vai trò cho ')
+    .replace(/^Selected: (\d+) builders?(?: \(\+(\d+) backup\))? · (\d+) judges?(?: \(\+(\d+) backup\))? · Advisor: /,(_,b,bb,j,jb)=>`Đã chọn: ${b} xây dựng${bb?` (+${bb} dự bị)`:''} · ${j} giám khảo${jb?` (+${jb} dự bị)`:''} · Cố vấn: `)
     .replace(/ \(\+(\d+) backup\)/g,' (+$1 dự bị)')
-    .replace(/(\d+) primary \+ (\d+) backup/g,'$1 chính + $2 dự bị').replace(/(\d+) primary/g,'$1 chính')
-    .replace(/(\d+) judge \+ (\d+) backup/g,'$1 giám khảo + $2 dự bị').replace(/(\d+) judge/g,'$1 giám khảo')
-    .replace(/^Selected: (\d+) builders?( \(\+\d+ dự bị\))? · (\d+) judges?( \(\+\d+ dự bị\))? · Advisor: /,'Đã chọn $1 xây dựng$2 · $3 giám khảo$4 · Cố vấn: ')
+    .replace(/(\d+) primary \+ (\d+) backup/g,'$1 chính + $2 dự bị').replace(/(\d+) primary\b/g,'$1 chính')
+    .replace(/(\d+) judge \+ (\d+) backup/g,'$1 giám khảo + $2 dự bị').replace(/(\d+) judge\b/g,'$1 giám khảo')
+    .replace(/ · Advisor\b/g,' · Cố vấn')
     .replace(/^Slot (\d+\/\d+)/,'Hồ sơ $1').replace(/ failovers?\b/,' lần chuyển')
     .replace(/^(\d+) rounds$/,'$1 vòng').replace(/^(\d+) of (\d+) approved$/,'$1/$2 đồng ý')
     .replace(/^Layer 1 · (.*)Council · /,'Tầng 1 · $1Hội đồng · ').replace(/^Pass /,'Đạt ').replace(/^Fail /,'Không đạt ')
     .replace(/^Declared tools · None$/,'Chưa khai báo công cụ').replace(/^Declared tools · /,'Đã khai báo · ').replace(/ online$/,' trực tuyến').replace(/ toolchains found on the host PATH$/,' bộ công cụ trên PATH của máy chủ')
     .replace(/^(\d+) listed$/,'$1 tệp').replace(/^Show all (\d+) messages \((\d+) older\)$/,'Xem cả $1 tin ($2 tin cũ)').replace(/^Show latest (\d+) messages$/,'Xem $1 tin mới nhất')
-    .replace(/^CLI (\d+) of /,'CLI $1 / ').replace(/^Selected: (\d+) builders? · (\d+) judges? · Advisor: /,'Đã chọn $1 xây dựng · $2 giám khảo · Cố vấn: ').replace(/Cố vấn: None$/,'Cố vấn: Không có').replace(/ selected profiles with login$/,' hồ sơ đã đăng nhập')
+    .replace(/^CLI (\d+) of /,'CLI $1 / ').replace(/Cố vấn: None$/,'Cố vấn: Không có').replace(/ selected profiles with login$/,' hồ sơ đã đăng nhập')
     .replace(/ isolated profiles?/g,' hồ sơ riêng').replace(/^Judges \(/,'Giám khảo (').replace(/^Builders \(/,'Nhóm xây dựng (')
     .replace(/ · Slot (\d+\/\d+) · /,' · Hồ sơ $1 · ').replace(/ · Cooling down · /,' · Đang chờ · ').replace(/ · Read-only/,' · Chỉ đọc').replace(/ · Builder$/,' · Xây dựng').replace(/ · Vision$/,' · Thị giác');
 }

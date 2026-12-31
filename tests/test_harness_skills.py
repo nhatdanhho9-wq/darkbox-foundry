@@ -5,7 +5,9 @@ import unittest
 
 from darkbox_foundry.adapters import AgentSpec
 from darkbox_foundry.cli import main as cli_main
-from darkbox_foundry.judge import scan_secret_hygiene
+from darkbox_foundry.hud import HUD_HTML
+from darkbox_foundry.judge import _collect_screenshots, build_judge_prompt, scan_secret_hygiene
+from darkbox_foundry.sandbox import build_peer_prompt
 from darkbox_foundry.skill_sync import sync_all_profiles
 from darkbox_foundry.spec import SPEC_TOPICS, render_spec
 from darkbox_foundry.workspace import init_workspace
@@ -81,6 +83,109 @@ class HarnessSkillsAndProjectBrainTests(unittest.TestCase):
         self.assertEqual(cli_main(["spec"]), 0)
         self.assertEqual(cli_main(["spec", "bob"]), 0)
         self.assertEqual(cli_main(["spec", "nonexistent-topic"]), 2)
+
+    def test_zone2_collects_up_to_six_evidence_screenshots_and_prompts_retro_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws = root / "ws"
+            ev = ws / "evidence"
+            ev.mkdir(parents=True)
+            other = ws / "misc"
+            other.mkdir(parents=True)
+            for name in (
+                "desktop-home.png",
+                "mobile-home.png",
+                "accounts-modal-vi.png",
+                "switch-modal.png",
+                "import-modal.png",
+                "mcp-modal.png",
+                "extra-shot.png",
+            ):
+                (ev / name).write_bytes(b"\x89PNG\r\n\x1a\n")
+            (other / "unscoped.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+            shots = _collect_screenshots(ws)
+            self.assertEqual(len(shots), 6)
+            names = [pathlib.Path(s).name for s in shots]
+            self.assertIn("mobile-home.png", names)
+            self.assertIn("accounts-modal-vi.png", names)
+            self.assertNotIn("unscoped.png", names)
+
+            peer_prompt = build_peer_prompt("Agent-1", 1, 2, "", arsenal_dir=root / "ars")
+            self.assertIn("MANDATORY RETROSPECTIVE", peer_prompt)
+            self.assertIn("PROJECT_BRAIN.md", peer_prompt)
+            self.assertIn("$EVO_ARSENAL/skills/", peer_prompt)
+            self.assertIn("RETRO: no new reusable skill needed", peer_prompt)
+            self.assertIn("User Mental Model", peer_prompt)
+
+            judge_spec = AgentSpec("Judge-Vision", "codex", str(root / "jprof"), focus="UI/UX & architecture")
+            j_prompt = build_judge_prompt(
+                judge_spec,
+                enclave=False,
+                workspace_dir=ws,
+                summary={"pass": True, "score": 100},
+                ws_files=["app.py"],
+                cap_map_excerpt="",
+                board_tail="",
+                shots=shots,
+            )
+            self.assertIn("ATTACHED SCREENSHOTS (6):", j_prompt)
+            self.assertIn("UNVERIFIED", j_prompt)
+            self.assertIn("mixed-language", j_prompt)
+
+            trial_spec = AgentSpec("Judge-Trial", "codex", str(root / "tprof"), focus="blind_user_trial")
+            t_prompt = build_judge_prompt(
+                trial_spec,
+                enclave=False,
+                workspace_dir=ws,
+                summary={"pass": True, "score": 100},
+                ws_files=[],
+                cap_map_excerpt="",
+                board_tail="",
+                readme_excerpt="# App",
+                shots=shots,
+            )
+            self.assertIn("UNVERIFIED", t_prompt)
+            self.assertIn("mixed-language", t_prompt)
+
+    def test_sync_skills_cli_includes_advisor_profile_and_hud_vi_regex_order(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            b_prof = root / "builder-prof"
+            a_prof = root / "advisor-prof"
+            cfg = root / "foundry.toml"
+            cfg.write_text(
+                f"""[foundry]
+workspace_dir = "{(root / 'ws').as_posix()}"
+runs_archive_dir = "{(root / 'arc').as_posix()}"
+arsenal_dir = "{(root / 'ars').as_posix()}"
+ops_room_dir = "{(root / 'ops').as_posix()}"
+rules_file = "{(REPO_ROOT / 'rules' / 'AGENTS.example.md').as_posix()}"
+skills_dir = "{(REPO_ROOT / 'skills').as_posix()}"
+
+[advisor]
+adapter = "codex"
+profile_dir = "{a_prof.as_posix()}"
+
+[[builders]]
+id = "Agent-1"
+adapter = "codex"
+profile_dir = "{b_prof.as_posix()}"
+""",
+                encoding="utf-8",
+            )
+            rc = cli_main(["-c", str(cfg), "sync-skills"])
+            self.assertEqual(rc, 0)
+            self.assertTrue((b_prof / "AGENTS.md").exists())
+            self.assertTrue((a_prof / "AGENTS.md").exists())
+            self.assertTrue((a_prof / "skills" / "darkbox-self-evolving-memory" / "SKILL.md").exists())
+
+        # Ensure VI Selected: translation runs before singular judge replacement and translates trailing · Advisor
+        idx_selected = HUD_HTML.find(".replace(/^Selected: (\\d+) builders?")
+        idx_judge = HUD_HTML.find(".replace(/(\\d+) judge \\+ (\\d+) backup/g")
+        self.assertGreater(idx_selected, 0)
+        self.assertGreater(idx_judge, idx_selected)
+        self.assertIn(".replace(/ · Advisor\\b/g,' · Cố vấn')", HUD_HTML)
 
 
 if __name__ == "__main__":
