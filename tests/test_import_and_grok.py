@@ -522,6 +522,36 @@ class QuotaAutoBenchAndUploadTests(unittest.TestCase):
                 th.join(timeout=5)
                 srv.server_close()
 
+    def test_profile_fingerprint_prunes_ide_caches_and_rc0_report_not_false_429(self):
+        from darkbox_foundry.judge import collect_profile_fingerprints
+
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            prof = root / "agy-big"
+            (prof / ".gemini").mkdir(parents=True)
+            (prof / ".gemini" / "oauth_creds.json").write_text(
+                json.dumps({"access_token": "real_oauth_secret_token_9876543210"}), encoding="utf-8"
+            )
+            # Heavy IDE/browser cache JSON must be pruned completely (never inflate encoded_variants)
+            (prof / ".gemini" / "antigravity" / "cache").mkdir(parents=True)
+            (prof / ".gemini" / "antigravity" / "cache" / "junk.json").write_text(
+                json.dumps({"blob": "cached_non_secret_payload_111111111111"}), encoding="utf-8"
+            )
+            fp = collect_profile_fingerprints([prof])
+            self.assertIn("real_oauth_secret_token_9876543210", fp["raw_secrets"])
+            self.assertNotIn("cached_non_secret_payload_111111111111", fp["raw_secrets"])
+
+            # A clean rc=0 long agent report mentioning "HTTP 429" from unit test output must NOT trigger failover/cooldown
+            long_report = ("All 249 tests passed cleanly including HTTP 429 Too Many Requests indicator tests.\n" * 8)
+            spec = AgentSpec("Codex-OK", "codex", profile_dir=str(prof))
+            res = run_with_failover(
+                lambda slot, prompt, cwd, **kw: ExecResult(True, 0, long_report, "", 12.0, True, []),
+                spec, "run", root,
+            )
+            self.assertTrue(res.ok)
+            self.assertFalse(res.rate_limited)
+            self.assertEqual(spec.slots()["active_slot"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

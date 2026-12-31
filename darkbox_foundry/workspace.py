@@ -27,9 +27,15 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 def _git(workspace_dir: pathlib.Path, *args: str, **kwargs: Any) -> subprocess.CompletedProcess:
-    """Run git against workspace_dir safely even across Docker/host UID boundaries."""
+    """Run git against workspace_dir safely even across Docker/host UID boundaries and unconfigured hosts."""
     return subprocess.run(
-        ["git", "-c", f"safe.directory={workspace_dir.resolve()}", *args],
+        [
+            "git",
+            "-c", f"safe.directory={workspace_dir.resolve()}",
+            "-c", "user.name=darkbox-foundry",
+            "-c", "user.email=foundry@darkbox.local",
+            *args,
+        ],
         cwd=str(workspace_dir),
         **kwargs,
     )

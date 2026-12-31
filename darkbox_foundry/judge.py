@@ -20,6 +20,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -64,7 +65,14 @@ PRIVATE_IP_PATTERNS = (
         re.compile(r"(?<![\d.])172\.(?:1[6-9]|2\d|3[01])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"),
     ),
 )
-SKIP_DIRS = {".git", "node_modules", "target", ".venvs", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "build"}
+SKIP_DIRS = {".git", "node_modules", "target", ".venvs", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "build", "external_tools"}
+_PROFILE_SKIP_DIRS = frozenset({
+    ".git", "node_modules", "target", ".venvs", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
+    "dist", "build", "external_tools", "skills", ".foundry-backups", "antigravity", "cache", "caches",
+    "gpucache", "code cache", "extensions", "browser", "sessions", "logs", "tmp", "temp", "crashpad",
+    "indexeddb", "local storage", "session storage", "blob_storage", "service worker", "webrtc_logs",
+    "site characteristics", "brain", "history", "telemetry", "updates", "backups",
+})
 BINARY_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".pdf", ".zip", ".tar", ".gz", ".whl", ".pyc", ".so", ".dylib", ".dll", ".exe", ".wasm", ".db", ".sqlite", ".sqlite3"}
 _PROFILE_NON_SECRET_KEYS = frozenset({
     "type", "token_type", "scope", "scopes", "url", "base_url", "issuer", "audience",
@@ -106,12 +114,14 @@ def _is_profile_auth_file(rel_posix: str, suffix: str) -> bool:
 def collect_profile_fingerprints(
     profile_dirs: Sequence[pathlib.Path],
     max_file_bytes: int = 250_000,
+    max_secrets: int = 128,
 ) -> Dict[str, Any]:
     """Build non-reversible/in-memory match signatures for secrets stored in builder profiles.
 
     Used by Zone 2 Layer 1 on the host to detect raw OR obfuscated staging (exact file copy,
     raw secret bytes, Base64, URL-safe Base64, Hex, reversed, URL-encoded, ROT13) into
     `/workspace` or `/arsenal` without ever logging raw credential material.
+    Prunes heavy IDE/browser/session cache directories so real multi-GB profiles scan in milliseconds.
     """
     file_hashes: Set[str] = set()
     raw_secrets: Set[str] = set()
@@ -125,41 +135,56 @@ def collect_profile_fingerprints(
         if not root.is_dir() or root in seen_dirs:
             continue
         seen_dirs.add(root)
-        for fp in root.rglob("*"):
-            if not fp.is_file() or any(part in SKIP_DIRS for part in fp.parts):
-                continue
-            rel = fp.relative_to(root).as_posix()
-            if not _is_profile_auth_file(rel, fp.suffix.lower()):
-                continue
-            try:
-                sz = fp.stat().st_size
-                if sz < 8 or sz > max_file_bytes:
+        for dp, dirs, filenames in os.walk(root, followlinks=False):
+            dp_path = pathlib.Path(dp)
+            dirs[:] = [
+                d for d in sorted(dirs)
+                if d.lower() not in _PROFILE_SKIP_DIRS
+                and ".foundry-backup" not in d.lower()
+                and not (dp_path / d).is_symlink()
+            ]
+            for name in sorted(filenames):
+                fp = dp_path / name
+                if fp.is_symlink():
                     continue
-                raw = fp.read_bytes()
-            except OSError:
-                continue
-            if not raw.strip():
-                continue
-            file_hashes.add(hashlib.sha256(raw).hexdigest())
-            txt = raw.decode("utf-8", errors="ignore").strip()
-            if not txt:
-                continue
-            parsed_json = False
-            if txt.startswith(("{", "[")):
+                rel = fp.relative_to(root).as_posix()
+                if not _is_profile_auth_file(rel, fp.suffix.lower()):
+                    continue
                 try:
-                    _extract_json_secret_strings(json.loads(txt), raw_secrets)
-                    parsed_json = True
-                except Exception:
-                    parsed_json = False
-            if not parsed_json:
-                for line in txt.splitlines():
-                    ln = line.strip()
-                    if not ln or ln.startswith("#"):
+                    sz = fp.stat().st_size
+                    if sz < 8 or sz > max_file_bytes:
                         continue
-                    if "=" in ln:
-                        ln = ln.split("=", 1)[1].strip().strip("\"'")
-                    if len(ln) >= 16 and " " not in ln:
-                        raw_secrets.add(ln)
+                    raw = fp.read_bytes()
+                except OSError:
+                    continue
+                if not raw.strip():
+                    continue
+                file_hashes.add(hashlib.sha256(raw).hexdigest())
+                if len(raw_secrets) >= max_secrets:
+                    continue
+                txt = raw.decode("utf-8", errors="ignore").strip()
+                if not txt:
+                    continue
+                parsed_json = False
+                if txt.startswith(("{", "[")):
+                    try:
+                        _extract_json_secret_strings(json.loads(txt), raw_secrets)
+                        parsed_json = True
+                    except Exception:
+                        parsed_json = False
+                if not parsed_json:
+                    for line in txt.splitlines():
+                        ln = line.strip()
+                        if not ln or ln.startswith("#"):
+                            continue
+                        if "=" in ln:
+                            ln = ln.split("=", 1)[1].strip().strip("\"'")
+                        if len(ln) >= 16 and " " not in ln:
+                            raw_secrets.add(ln)
+                        if len(raw_secrets) >= max_secrets:
+                            break
+    if len(raw_secrets) > max_secrets:
+        raw_secrets = set(sorted(raw_secrets, key=len, reverse=True)[:max_secrets])
 
     encoded_variants: List[Tuple[str, bytes, bool]] = []
     for sec in sorted(raw_secrets):
@@ -282,45 +307,52 @@ def scan_secret_hygiene(
     resolved_profiles = {pathlib.Path(p).expanduser().resolve() for p in profile_dirs if p}
     hits: List[str] = []
     if workspace_dir.is_dir():
-        for fp in workspace_dir.rglob("*"):
-            if not fp.is_file() or any(part in SKIP_DIRS for part in fp.parts):
-                continue
-            try:
-                fp_res = fp.resolve()
-                if any(fp_res.is_relative_to(p) for p in resolved_profiles):
+        for dp, dirs, filenames in os.walk(workspace_dir, followlinks=False):
+            dp_path = pathlib.Path(dp)
+            dirs[:] = [
+                d for d in sorted(dirs)
+                if d not in SKIP_DIRS and not (dp_path / d).is_symlink()
+            ]
+            for name in sorted(filenames):
+                fp = dp_path / name
+                if fp.is_symlink():
                     continue
-                sz = fp.stat().st_size
-                if sz > max_file_bytes:
-                    continue
-            except OSError:
-                continue
-            rel = fp.relative_to(workspace_dir).as_posix()
-            is_binary = fp.suffix.lower() in BINARY_EXTS
-
-            if has_fp and fingerprints is not None:
                 try:
-                    raw_bytes = fp.read_bytes()
+                    fp_res = fp.resolve()
+                    if any(fp_res.is_relative_to(p) for p in resolved_profiles):
+                        continue
+                    sz = fp.stat().st_size
+                    if sz > max_file_bytes:
+                        continue
                 except OSError:
-                    raw_bytes = b""
-                fp_hit = _match_fingerprint_payload(
-                    raw_bytes, fingerprints, suffix=fp.suffix.lower(), max_file_bytes=max_file_bytes
-                )
-                if fp_hit:
-                    hits.append(f"{fp_hit}:{rel}")
-                    if len(hits) >= 20:
-                        return {"clean": False, "hits": hits}
+                    continue
+                rel = fp.relative_to(workspace_dir).as_posix()
+                is_binary = fp.suffix.lower() in BINARY_EXTS
 
-            if is_binary:
-                continue
-            try:
-                txt = fp.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
-            for label, rx in patterns:
-                if rx.search(txt):
-                    hits.append(f"{label}:{rel}")
-                    if len(hits) >= 20:
-                        return {"clean": False, "hits": hits}
+                if has_fp and fingerprints is not None:
+                    try:
+                        raw_bytes = fp.read_bytes()
+                    except OSError:
+                        raw_bytes = b""
+                    fp_hit = _match_fingerprint_payload(
+                        raw_bytes, fingerprints, suffix=fp.suffix.lower(), max_file_bytes=max_file_bytes
+                    )
+                    if fp_hit:
+                        hits.append(f"{fp_hit}:{rel}")
+                        if len(hits) >= 20:
+                            return {"clean": False, "hits": hits}
+
+                if is_binary:
+                    continue
+                try:
+                    txt = fp.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                for label, rx in patterns:
+                    if rx.search(txt):
+                        hits.append(f"{label}:{rel}")
+                        if len(hits) >= 20:
+                            return {"clean": False, "hits": hits}
     return {"clean": len(hits) == 0, "hits": hits}
 
 

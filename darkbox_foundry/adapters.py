@@ -100,8 +100,12 @@ def run_with_failover(executor, spec, prompt, cwd, *, on_slot=None, **kwargs):
             spec._elapsed_sec = round(elapsed, 2)
         finally:
             spec._turn_started = None
-        if not (result.rate_limited or detect_rate_limit(result.stdout, result.stderr)):
-            return dataclasses.replace(result, elapsed_sec=round(elapsed, 2))
+        is_rl = bool(result.rate_limited or detect_rate_limit(result.stdout, result.stderr))
+        # Do not falsely mark a clean rc=0 full agent report as rate-limited just because test logs mention "429"
+        if result.ok and len((result.stdout or "").strip()) >= 300:
+            is_rl = False
+        if not is_rl:
+            return dataclasses.replace(result, elapsed_sec=round(elapsed, 2), rate_limited=False)
         spec._cooldowns[path] = time.monotonic() + cooldown_seconds(f"{result.stderr}\n{result.stdout}")
     spec._active = 0
     detail = ", ".join(dict.fromkeys(skipped_reasons)) if skipped_reasons else "rate limited"
