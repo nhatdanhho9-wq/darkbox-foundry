@@ -12,6 +12,7 @@ Design guarantees:
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import io
 import ipaddress
@@ -19,11 +20,12 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import urllib.parse
 import zipfile
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 
 def _git(workspace_dir: pathlib.Path, *args: str, **kwargs: Any) -> subprocess.CompletedProcess:
@@ -714,3 +716,439 @@ def merge_inbox_and_commit(workspace_dir: pathlib.Path, round_num: int) -> Dict[
         "code_changes": code_changes,
         "complete_votes": complete_votes,
     }
+
+
+_RUNTIME_ONLY_TOP = frozenset({"BOARD.md", "CAPABILITY_MAP.md", "inbox", "outbox"})
+_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
+_SSH_SCP_REMOTE_RE = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._/@-]+$")
+
+
+def _sanitize_remote_url(raw: str) -> str:
+    val = str(raw or "").strip()
+    if not val:
+        return ""
+    if "://" in val:
+        try:
+            parts = urllib.parse.urlsplit(val)
+            host = parts.hostname or ""
+            if parts.port:
+                host = f"{host}:{parts.port}"
+            return urllib.parse.urlunsplit((parts.scheme, host, parts.path, parts.query, ""))
+        except ValueError:
+            return val
+    return val
+
+
+def _validate_git_branch(raw: str) -> str:
+    val = str(raw or "").strip()
+    if not val or not _BRANCH_RE.fullmatch(val):
+        raise ValueError("Invalid Git branch name.")
+    if (
+        val.startswith(("-", "/", "."))
+        or val.endswith(("/", ".", ".lock"))
+        or ".." in val
+        or "//" in val
+        or "@{" in val
+    ):
+        raise ValueError("Invalid Git branch name.")
+    return val
+
+
+def _validate_existing_remote_url(raw: str, *, allow_local_remote: bool = False) -> str:
+    val = str(raw or "").strip()
+    if not val:
+        raise ValueError("No Git remote 'origin' configured for this workspace.")
+    if any(ord(ch) < 32 for ch in val) or val.startswith("-"):
+        raise ValueError("Malformed Git remote URL.")
+    if val.lower().startswith(("http://", "https://")):
+        return _validate_git_url(val)
+    if _SSH_SCP_REMOTE_RE.fullmatch(val) or val.lower().startswith("ssh://"):
+        host = val.split("@", 1)[1].split(":", 1)[0] if _SSH_SCP_REMOTE_RE.fullmatch(val) else (urllib.parse.urlsplit(val).hostname or "")
+        low = host.strip().lower()
+        if not low or low in ("localhost", "localhost.localdomain") or low.endswith(".local"):
+            raise ValueError("Refusing local SSH remote.")
+        try:
+            ip = ipaddress.ip_address(low)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                raise ValueError("Refusing private or loopback SSH remote.")
+        except ValueError as exc:
+            if "Refusing" in str(exc):
+                raise
+        return val
+    if allow_local_remote:
+        return val
+    raise ValueError("Only public https:// or host SSH Git remotes are supported.")
+
+
+def _github_compare_url(remote_url: str, branch: str, default_branch: str = "main") -> str:
+    clean = _sanitize_remote_url(remote_url)
+    if not clean or not branch or branch == default_branch:
+        return ""
+    m = re.search(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$", clean, re.IGNORECASE)
+    if not m:
+        return ""
+    slug = m.group(1)
+    return f"https://github.com/{slug}/compare/{urllib.parse.quote(branch, safe='/')}?expand=1"
+
+
+@contextlib.contextmanager
+def _ephemeral_git_env(token: str = "") -> Iterator[Tuple[Dict[str, str], Any]]:
+    """Build a non-interactive Git env using a diskless-token ephemeral GIT_ASKPASS helper."""
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    clean_tok = str(token or "").strip()
+    if clean_tok and any(ch in clean_tok for ch in ("\n", "\r", "\0")):
+        raise ValueError("Invalid Git token.")
+
+    def _scrub(text: str) -> str:
+        out = str(text or "")
+        if clean_tok:
+            out = out.replace(clean_tok, "[REDACTED]")
+            enc = urllib.parse.quote(clean_tok, safe="")
+            if enc != clean_tok:
+                out = out.replace(enc, "[REDACTED]")
+        return out
+
+    if not clean_tok:
+        yield env, _scrub
+        return
+
+    tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix=".foundry-askpass-"))
+    try:
+        if os.name == "posix":
+            os.chmod(tmp_dir, 0o700)
+            script = tmp_dir / "askpass.sh"
+            script.write_text(
+                "#!/bin/sh\n"
+                "case \"$1\" in\n"
+                "  *Username*|*username*) printf '%s\\n' \"$DARKBOX_GIT_USER\" ;;\n"
+                "  *) printf '%s\\n' \"$DARKBOX_GIT_TOKEN\" ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            os.chmod(script, stat.S_IRUSR | stat.S_IXUSR)
+        else:
+            script = tmp_dir / "askpass.cmd"
+            script.write_text(
+                "@echo off\r\n"
+                "echo %~1 | findstr /I \"Username\" >nul\r\n"
+                "if %errorlevel%==0 (\r\n"
+                "  echo %DARKBOX_GIT_USER%\r\n"
+                ") else (\r\n"
+                "  echo %DARKBOX_GIT_TOKEN%\r\n"
+                ")\r\n",
+                encoding="utf-8",
+            )
+        env["GIT_ASKPASS"] = str(script)
+        env["DARKBOX_GIT_USER"] = "x-access-token"
+        env["DARKBOX_GIT_TOKEN"] = clean_tok
+        yield env, _scrub
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _classify_dirty_files(workspace_dir: pathlib.Path) -> Tuple[List[str], List[str]]:
+    res = _git(workspace_dir, "status", "--porcelain", capture_output=True, text=True, check=False)
+    code_dirty: List[str] = []
+    runtime_dirty: List[str] = []
+    if res.returncode != 0:
+        return code_dirty, runtime_dirty
+    for raw in res.stdout.splitlines():
+        if len(raw) < 4:
+            continue
+        rel = raw[3:].strip().strip('"')
+        if " -> " in rel:
+            rel = rel.split(" -> ", 1)[1].strip().strip('"')
+        top = rel.split("/", 1)[0]
+        if top in _RUNTIME_ONLY_TOP or rel in _RUNTIME_ONLY_TOP:
+            runtime_dirty.append(rel)
+        else:
+            code_dirty.append(rel)
+    return code_dirty, runtime_dirty
+
+
+def workspace_git_status(workspace_dir: pathlib.Path) -> Dict[str, Any]:
+    """Inspect active workspace Git branch, remote, ahead/behind counts, and dirty file summary."""
+    is_repo = workspace_dir.is_dir() and (workspace_dir / ".git").is_dir()
+    now_tag = dt.datetime.now().strftime("%Y%m%d-%H%M")
+    suggested = f"darkbox/sync-{now_tag}"
+    if not is_repo:
+        return {
+            "ok": True,
+            "is_repo": False,
+            "branch": "",
+            "head": "",
+            "head_subject": "",
+            "remote_name": "",
+            "remote_url": "",
+            "has_remote": False,
+            "upstream": "",
+            "ahead": 0,
+            "behind": 0,
+            "dirty_code_files": [],
+            "dirty_runtime_files": [],
+            "recent_commits": [],
+            "suggested_branch": suggested,
+        }
+
+    def _out(*args: str) -> str:
+        r = _git(workspace_dir, *args, capture_output=True, text=True, check=False)
+        return r.stdout.strip() if r.returncode == 0 else ""
+
+    branch = _out("symbolic-ref", "--short", "HEAD")
+    head = _out("rev-parse", "--short", "HEAD")
+    head_subject = _out("log", "-1", "--pretty=%s")[:120]
+    remote_raw = _out("remote", "get-url", "origin")
+    remote_url = _sanitize_remote_url(remote_raw)
+    upstream = _out("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    ahead, behind = 0, 0
+    if upstream:
+        counts = _out("rev-list", "--left-right", "--count", f"{upstream}...HEAD").split()
+        if len(counts) == 2 and counts[0].isdigit() and counts[1].isdigit():
+            behind, ahead = int(counts[0]), int(counts[1])
+    log_out = _out("log", "-5", "--oneline")
+    recent = [ln.strip() for ln in log_out.splitlines() if ln.strip()][:5]
+    code_dirty, runtime_dirty = _classify_dirty_files(workspace_dir)
+    return {
+        "ok": True,
+        "is_repo": True,
+        "branch": branch,
+        "head": head,
+        "head_subject": head_subject,
+        "remote_name": "origin" if remote_raw else "",
+        "remote_url": remote_url,
+        "has_remote": bool(remote_raw),
+        "upstream": upstream,
+        "ahead": ahead,
+        "behind": behind,
+        "dirty_code_files": code_dirty[:40],
+        "dirty_runtime_files": runtime_dirty[:20],
+        "recent_commits": recent,
+        "suggested_branch": suggested,
+    }
+
+
+def git_pull_workspace(
+    workspace_dir: pathlib.Path,
+    *,
+    branch: str = "",
+    token: str = "",
+    allow_local_remote: bool = False,
+) -> Dict[str, Any]:
+    """Safely fast-forward active workspace from `origin` and record `[GIT SYNC]` in `BOARD.md`."""
+    if not (workspace_dir / ".git").is_dir():
+        raise ValueError("Active workspace is not a Git repository.")
+    rem = _git(workspace_dir, "remote", "get-url", "origin", capture_output=True, text=True, check=False)
+    remote_raw = rem.stdout.strip() if rem.returncode == 0 else ""
+    _validate_existing_remote_url(remote_raw, allow_local_remote=allow_local_remote)
+
+    code_dirty, _ = _classify_dirty_files(workspace_dir)
+    if code_dirty:
+        sample = ", ".join(code_dirty[:4])
+        raise ValueError(
+            f"Workspace has {len(code_dirty)} uncommitted code file(s) ({sample}). "
+            "Commit or Push/Export your work before pulling from Git."
+        )
+
+    cur_branch_res = _git(workspace_dir, "symbolic-ref", "--short", "HEAD", capture_output=True, text=True, check=False)
+    cur_branch = cur_branch_res.stdout.strip() if cur_branch_res.returncode == 0 else ""
+    target_branch = _validate_git_branch(branch) if branch.strip() else (cur_branch or "main")
+    old_head_res = _git(workspace_dir, "rev-parse", "--short", "HEAD", capture_output=True, text=True, check=False)
+    old_head = old_head_res.stdout.strip() if old_head_res.returncode == 0 else ""
+
+    with _ephemeral_git_env(token) as (env, scrub):
+        fetch = _git(
+            workspace_dir, "fetch", "--prune", "origin",
+            capture_output=True, text=True, timeout=60, env=env, check=False,
+        )
+        if fetch.returncode != 0:
+            err = scrub(((fetch.stderr or fetch.stdout or "").strip().splitlines() or ["git fetch failed"])[-1])[:220]
+            raise ValueError(f"Git fetch failed: {err}")
+
+        # Verify remote ref exists before merging.
+        ref_check = _git(
+            workspace_dir, "rev-parse", "--verify", f"origin/{target_branch}",
+            capture_output=True, text=True, check=False,
+        )
+        if ref_check.returncode != 0:
+            raise ValueError(f"Remote branch `origin/{target_branch}` not found.")
+
+        merge = _git(
+            workspace_dir, "merge", "--ff-only", f"origin/{target_branch}",
+            capture_output=True, text=True, timeout=30, env=env, check=False,
+        )
+        if merge.returncode != 0:
+            err = scrub(((merge.stderr or merge.stdout or "").strip().splitlines() or ["git merge --ff-only failed"])[-1])[:220]
+            raise ValueError(
+                f"Cannot fast-forward cleanly ({err}). Push your local branch or start a New Project from GitHub instead."
+            )
+
+    new_head_res = _git(workspace_dir, "rev-parse", "--short", "HEAD", capture_output=True, text=True, check=False)
+    new_head = new_head_res.stdout.strip() if new_head_res.returncode == 0 else ""
+    commits: List[str] = []
+    if old_head and new_head and old_head != new_head:
+        clog = _git(workspace_dir, "log", "--oneline", f"{old_head}..{new_head}", capture_output=True, text=True, check=False)
+        commits = [ln.strip() for ln in clog.stdout.splitlines() if ln.strip()][:15]
+        summary_lines = "\n".join(f"- `{c}`" for c in commits[:8])
+        inject_board_note(
+            workspace_dir,
+            "GIT SYNC",
+            f"Pulled latest commits from `origin/{target_branch}` (`{old_head}` -> `{new_head}`, {len(commits)} commit(s)):\n{summary_lines}",
+        )
+
+    return {
+        "ok": True,
+        "updated": bool(old_head != new_head),
+        "branch": target_branch,
+        "old_head": old_head,
+        "new_head": new_head,
+        "commits": commits,
+        "status": workspace_git_status(workspace_dir),
+    }
+
+
+def git_push_workspace(
+    workspace_dir: pathlib.Path,
+    *,
+    target_branch: str = "",
+    remote_url: str = "",
+    commit_message: str = "",
+    token: str = "",
+    include_runtime_files: bool = False,
+    allow_local_remote: bool = False,
+) -> Dict[str, Any]:
+    """Safely commit code changes (with secret-hygiene gate) and push non-force to Git remote."""
+    from .judge import scan_secret_hygiene
+
+    if not workspace_dir.is_dir():
+        raise ValueError("Workspace directory not found.")
+    if not (workspace_dir / ".git").is_dir():
+        _git(workspace_dir, "init", "-q", check=False)
+
+    hygiene = scan_secret_hygiene(workspace_dir, check_private_ips=False)
+    if not hygiene.get("clean"):
+        hits = hygiene.get("hits") or []
+        sample = "; ".join(
+            f"{h.get('file')}:{h.get('rule')}" if isinstance(h, dict) else str(h)
+            for h in hits[:3]
+        )
+        raise ValueError(f"Secret hygiene check blocked push ({len(hits)} hit(s): {sample}). Remove secrets first.")
+
+    clean_remote_arg = str(remote_url or "").strip()
+    existing = _git(workspace_dir, "remote", "get-url", "origin", capture_output=True, text=True, check=False)
+    existing_raw = existing.stdout.strip() if existing.returncode == 0 else ""
+    if clean_remote_arg and clean_remote_arg != _sanitize_remote_url(existing_raw):
+        validated_url = (
+            _validate_existing_remote_url(clean_remote_arg, allow_local_remote=allow_local_remote)
+            if allow_local_remote
+            else _validate_git_url(clean_remote_arg)
+        )
+        if existing.returncode == 0:
+            _git(workspace_dir, "remote", "set-url", "origin", validated_url, check=True)
+        else:
+            _git(workspace_dir, "remote", "add", "origin", validated_url, check=True)
+        remote_raw = validated_url
+    else:
+        remote_raw = existing_raw
+        _validate_existing_remote_url(remote_raw, allow_local_remote=allow_local_remote)
+
+    cur_branch_res = _git(workspace_dir, "symbolic-ref", "--short", "HEAD", capture_output=True, text=True, check=False)
+    cur_branch = cur_branch_res.stdout.strip() if cur_branch_res.returncode == 0 else "main"
+    eff_branch = _validate_git_branch(target_branch) if target_branch.strip() else f"darkbox/sync-{dt.datetime.now().strftime('%Y%m%d-%H%M')}"
+
+    has_head = _git(workspace_dir, "rev-parse", "--verify", "HEAD", capture_output=True, text=True, check=False).returncode == 0
+    # Stage workspace changes, excluding untracked runtime files and .env secrets.
+    tracked_runtime = set()
+    if not include_runtime_files and has_head:
+        for rt in _RUNTIME_ONLY_TOP:
+            chk = _git(workspace_dir, "ls-files", "--error-unmatch", rt, capture_output=True, text=True, check=False)
+            if chk.returncode == 0:
+                tracked_runtime.add(rt)
+
+    _git(workspace_dir, "add", "-A", check=False)
+    unstage_paths: List[str] = list(_SKIP_SECRET_FILES)
+    if not include_runtime_files:
+        for rt in _RUNTIME_ONLY_TOP:
+            if rt not in tracked_runtime:
+                unstage_paths.append(rt)
+    for rel_path in unstage_paths:
+        if has_head:
+            _git(workspace_dir, "reset", "-q", "HEAD", "--", rel_path, check=False)
+        else:
+            _git(workspace_dir, "rm", "-q", "--cached", "-r", "--ignore-unmatch", "--", rel_path, check=False)
+
+    staged_diff = (
+        _git(workspace_dir, "diff", "--cached", "--quiet", check=False).returncode != 0
+        if has_head
+        else bool(_git(workspace_dir, "ls-files", "--cached", capture_output=True, text=True, check=False).stdout.strip())
+    )
+    committed = False
+    if staged_diff or not has_head:
+        msg = str(commit_message or "").strip()[:160] or f"DarkBox Foundry AI update ({eff_branch})"
+        c_res = _git(workspace_dir, "commit", "-q", "-m", msg, capture_output=True, text=True, check=False)
+        if c_res.returncode == 0:
+            committed = True
+        elif not has_head:
+            raise ValueError("Nothing to commit in workspace before pushing.")
+
+    with _ephemeral_git_env(token) as (env, scrub):
+        push = _git(
+            workspace_dir, "push", "origin", f"HEAD:refs/heads/{eff_branch}",
+            capture_output=True, text=True, timeout=90, env=env, check=False,
+        )
+        if push.returncode != 0:
+            err = scrub(((push.stderr or push.stdout or "").strip().splitlines() or ["git push failed"])[-1])[:220]
+            raise ValueError(f"Git push failed: {err}")
+
+    head = _git(workspace_dir, "rev-parse", "--short", "HEAD", capture_output=True, text=True, check=False).stdout.strip()
+    safe_remote = _sanitize_remote_url(remote_raw)
+    pr_url = _github_compare_url(safe_remote, eff_branch, default_branch=cur_branch or "main")
+    inject_board_note(
+        workspace_dir,
+        "GIT PUSH",
+        f"Pushed commit `{head}` to `origin/{eff_branch}` (`{safe_remote}`).",
+    )
+    return {
+        "ok": True,
+        "branch": eff_branch,
+        "head": head,
+        "committed": committed,
+        "remote_url": safe_remote,
+        "pr_url": pr_url,
+        "status": workspace_git_status(workspace_dir),
+    }
+
+
+def export_workspace_zip(workspace_dir: pathlib.Path, *, max_bytes: int = 80 * 1024 * 1024) -> bytes:
+    """Package active workspace files into a clean .zip archive (skipping .git, caches, symlinks, and .env secrets)."""
+    if not workspace_dir.is_dir():
+        raise ValueError("Workspace directory not found.")
+    buf = io.BytesIO()
+    total = 0
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for root_s, dirs, files in os.walk(workspace_dir, followlinks=False):
+            root_p = pathlib.Path(root_s)
+            rel_root = root_p.relative_to(workspace_dir)
+            keep_dirs = []
+            for d in sorted(dirs):
+                dp = root_p / d
+                if d == ".git" or d in IMPORT_SKIP_DIRS or dp.is_symlink():
+                    continue
+                if rel_root.parts == ("inbox",) and d == "_merged":
+                    continue
+                keep_dirs.append(d)
+            dirs[:] = keep_dirs
+            for name in sorted(files):
+                fp = root_p / name
+                if fp.is_symlink() or name in _SKIP_SECRET_FILES or not fp.is_file():
+                    continue
+                try:
+                    size = fp.stat().st_size
+                except OSError:
+                    continue
+                total += size
+                if total > max_bytes:
+                    raise ValueError("Workspace exceeds 80 MB export limit.")
+                arcname = (rel_root / name).as_posix()
+                zf.write(fp, arcname)
+    return buf.getvalue()

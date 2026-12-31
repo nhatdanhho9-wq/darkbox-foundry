@@ -41,6 +41,9 @@ from .separate_box import SeparateBoxManager
 from .ssh_backend import SSHConfig
 from .workspace import (
     ensure_arsenal,
+    export_workspace_zip,
+    git_pull_workspace,
+    git_push_workspace,
     import_project,
     import_uploaded_project,
     init_workspace,
@@ -49,6 +52,7 @@ from .workspace import (
     prepare_separate_box,
     resolve_archived_run,
     switch_run,
+    workspace_git_status,
 )
 
 SKIP_DIRS = {".git", "node_modules", "target", ".venvs", "venv", "__pycache__"}
@@ -795,6 +799,48 @@ def create_hud_server(
                     payload["session"] = session_view
                 self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
+            if parsed.path == "/api/git/status":
+                if backend == "demo":
+                    payload = {
+                        "ok": True,
+                        "demo": True,
+                        "is_repo": True,
+                        "branch": "main",
+                        "head": "demo000",
+                        "head_subject": "Demo preview workspace",
+                        "remote_name": "origin",
+                        "remote_url": "https://github.com/example/pulse-monitor.git",
+                        "has_remote": True,
+                        "upstream": "origin/main",
+                        "ahead": 0,
+                        "behind": 0,
+                        "dirty_code_files": [],
+                        "dirty_runtime_files": [],
+                        "recent_commits": ["demo000 Demo preview workspace"],
+                        "suggested_branch": "darkbox/demo-sync",
+                        "running": _running(),
+                    }
+                else:
+                    payload = workspace_git_status(workspace_dir)
+                    payload["demo"] = False
+                    payload["running"] = _running()
+                self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if parsed.path == "/api/workspace/download.zip":
+                try:
+                    raw_zip = export_workspace_zip(workspace_dir)
+                except (ValueError, OSError) as exc:
+                    self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
+                    return
+                slug = _infer_current_slug() or "workspace"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{slug}.zip"')
+                self.send_header("Content-Length", str(len(raw_zip)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw_zip)
+                return
             if parsed.path == "/api/file":
                 rel = (urllib.parse.parse_qs(parsed.query).get("path") or [""])[0]
                 fp = _safe_workspace_path(workspace_dir, rel)
@@ -986,6 +1032,44 @@ def create_hud_server(
                 return
             if parsed.path == "/api/accounts/save":
                 self._handle_accounts_save(body)
+                return
+            if parsed.path in ("/api/git/pull", "/api/git/push"):
+                if backend == "demo":
+                    self._send(400, b'{"ok":false,"error":"Git pull/push is disabled in demo mode."}', "application/json")
+                    return
+                with worker_lock:
+                    if _running():
+                        self._send(409, b'{"ok":false,"error":"Wait for the current run to finish."}', "application/json")
+                        return
+                    try:
+                        if parsed.path == "/api/git/pull":
+                            res = git_pull_workspace(
+                                workspace_dir,
+                                branch=str(body.get("branch") or ""),
+                                token=str(body.get("token") or ""),
+                            )
+                            res["message"] = (
+                                f"Pulled {len(res['commits'])} commit(s) ({res['old_head']} -> {res['new_head']}) and logged [GIT SYNC] to BOARD.md."
+                                if res["updated"]
+                                else f"Already up to date on {res['branch']} ({res['new_head']})."
+                            )
+                        else:
+                            res = git_push_workspace(
+                                workspace_dir,
+                                target_branch=str(body.get("branch") or ""),
+                                remote_url=str(body.get("remote_url") or ""),
+                                commit_message=str(body.get("commit_message") or ""),
+                                token=str(body.get("token") or ""),
+                                include_runtime_files=bool(body.get("include_runtime_files", False)),
+                            )
+                            res["message"] = f"Pushed {res['head']} to origin/{res['branch']}."
+                    except ValueError as exc:
+                        self._send(400, json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False).encode("utf-8"), "application/json")
+                        return
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        self._send(500, json.dumps({"ok": False, "error": f"Git operation failed ({type(exc).__name__})."}).encode("utf-8"), "application/json")
+                        return
+                self._send(200, json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if parsed.path in ("/api/switch", "/api/switch-run"):
                 self._handle_switch(body)

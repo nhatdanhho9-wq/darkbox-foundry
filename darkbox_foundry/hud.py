@@ -603,15 +603,15 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #simulateLive[aria-pressed=true]:before{background:#140c03;animation:pulseRing 1.4s ease-out infinite}
 #newBtn,button.primary{background:linear-gradient(180deg,#fbbf24 0%,#f59e0b 52%,#ea580c 100%);color:#130b03;font-weight:700;border-color:#fcd34d;box-shadow:inset 0 1px #fef3c785,0 3px 14px rgba(245,158,11,.30)}
 #preview,#pauseBtn.is-paused{color:#6ee7b7;background:linear-gradient(180deg,#123e30,#0c2820);border-color:#10b981;box-shadow:inset 0 1px rgba(167,243,208,.2),0 0 14px rgba(16,185,129,.20)}
-#mcpBtn,[data-open="mcpBtn"],#probeBtn{color:#7dd3fc;background:linear-gradient(180deg,#13364b,#0d2434);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.2),0 0 12px rgba(56,189,248,.16)}
+#mcpBtn,[data-open="mcpBtn"],#probeBtn,#gitBtn{color:#7dd3fc;background:linear-gradient(180deg,#13364b,#0d2434);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.2),0 0 12px rgba(56,189,248,.16)}
 #switchBtn{color:#bae6fd;background:linear-gradient(180deg,#172d44,#0f1f30);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.16),0 0 10px rgba(56,189,248,.14)}
 #accountsBtn,[data-open="accountsBtn"]{color:#fde68a;background:linear-gradient(180deg,#443217,#2c1f0c);border-color:#fbbf24;box-shadow:inset 0 1px rgba(254,240,138,.2),0 0 12px rgba(251,191,36,.16)}
 [data-open="attachBtn"]{color:#fcd34d;background:linear-gradient(180deg,#3d260b,#261807);border-color:#f59e0b}
 #stopSwitch,#pauseBtn.is-live{color:#fca5a5;background:linear-gradient(180deg,#4a1e24,#2e1217);border-color:#ef4444;box-shadow:inset 0 1px rgba(254,202,202,.16),0 0 12px rgba(239,68,68,.18)}
 #pauseBtn:disabled{opacity:.48;color:#8e929c;background:#15171c;border-color:#353842;box-shadow:none;cursor:not-allowed}
 [data-remove]:hover:not(:disabled){border-color:#ef4444;color:#fca5a5;background:#341319}
-:is(#newBtn,#preview,#mcpBtn,[data-open="mcpBtn"],#switchBtn,#probeBtn,#accountsBtn,[data-open="accountsBtn"],[data-open="attachBtn"],#pauseBtn,#stopSwitch,#spawnSeparate,#simulateLive,button.primary):hover:not(:disabled){filter:brightness(1.13);transform:translateY(-1px)}
-:is(#newBtn,#preview,#mcpBtn,[data-open="mcpBtn"],#switchBtn,#probeBtn,#accountsBtn,[data-open="accountsBtn"],[data-open="attachBtn"],#pauseBtn,#stopSwitch,#spawnSeparate,#simulateLive,button.primary):active:not(:disabled){filter:brightness(.97);transform:translateY(1px)}
+:is(#newBtn,#preview,#mcpBtn,[data-open="mcpBtn"],#switchBtn,#probeBtn,#gitBtn,#accountsBtn,[data-open="accountsBtn"],[data-open="attachBtn"],#pauseBtn,#stopSwitch,#spawnSeparate,#simulateLive,button.primary):hover:not(:disabled){filter:brightness(1.13);transform:translateY(-1px)}
+:is(#newBtn,#preview,#mcpBtn,[data-open="mcpBtn"],#switchBtn,#probeBtn,#gitBtn,#accountsBtn,[data-open="accountsBtn"],[data-open="attachBtn"],#pauseBtn,#stopSwitch,#spawnSeparate,#simulateLive,button.primary):active:not(:disabled){filter:brightness(.97);transform:translateY(1px)}
 #separateBoxes{display:flex;flex-wrap:wrap;gap:7px;margin-top:7px}
 #separateBoxes:empty{display:none}
 .sep-box-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 10px;border-radius:999px;border:1px solid #10b981;background:linear-gradient(180deg,#0f3b2d,#09241c);box-shadow:0 0 12px rgba(16,185,129,.22)}
@@ -665,8 +665,17 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  #savedLabel{grid-column:1/-1;grid-row:1;width:100%;justify-content:space-between}
  #runSelect{flex:1;max-width:none}
  .project .flex{grid-template-columns:1fr 1fr}
+ #gitBtn{grid-column:1/-1}
  .project-title-row{justify-content:space-between;gap:8px}
 }
+#gitModal{width:min(620px,95vw);padding:20px}
+.git-card{padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--sink);display:grid;gap:8px;margin-top:12px}
+.git-meta{display:flex;flex-wrap:wrap;gap:6px 12px;font:12px/1.4 var(--mono);color:#cbd5e1}
+.git-meta code{color:#7dd3fc}
+.git-commits{margin:0;padding-left:18px;font:11.5px/1.45 var(--mono);color:var(--muted)}
+.git-branch-presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+#gitPrLink{display:inline-flex;align-items:center;gap:6px;color:var(--mint);font-weight:700;text-decoration:none}
+#gitPrLink:hover{text-decoration:underline}
 @media(max-width:460px){
  #simulateLive{min-height:28px;padding:0 9px;font-size:11.5px}
  .gauge svg{width:38px;height:38px}
@@ -690,6 +699,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
   <svg id="forge" viewBox="0 0 560 110" aria-hidden="true" fill="none" stroke="#ff903c"></svg>
   <div class="flex">
    <label id="savedLabel">Saved Projects <select id="runSelect" aria-label="Saved Projects"></select></label>
+   <button id="gitBtn" type="button" title="Pull latest code from Git, push AI changes back, or download .zip">Git Sync</button>
    <button id="startRunBtn" type="button" title="Start AI team rounds on the current project"><i data-icon="play"></i><span>Start Run</span></button>
    <button id="newBtn">+ New Project</button>
   </div>
@@ -820,6 +830,42 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  <button id="cancelSwitch" autofocus>Cancel</button>
 </dialog>
 <dialog id="fileModal" ><div class="spread"><h2 id="modalTitle">File</h2><button id="closeBtn">Close</button></div><pre id="modalContent"></pre></dialog>
+<dialog id="gitModal" aria-labelledby="gitTitle">
+ <div class="spread"><h2 id="gitTitle">Git Sync &amp; Push</h2><button type="button" id="closeGitBtn">Close</button></div>
+ <p class="sub">Pull your latest GitHub commits into the active workspace, push AI team changes to a safe branch, or download the source as .zip.</p>
+ <div id="gitBanner" class="acc-banner" hidden role="status"></div>
+ <a id="gitPrLink" hidden target="_blank" rel="noopener noreferrer">Open Pull Request ↗</a>
+ <div class="git-card" id="gitStatusCard">
+  <div class="spread"><b>Workspace Repository</b><button type="button" class="acc-mini" id="gitRefreshBtn">Refresh</button></div>
+  <div class="git-meta" id="gitMeta">Loading…</div>
+  <ul class="git-commits" id="gitCommits"></ul>
+ </div>
+ <div class="git-card">
+  <b>1. Pull latest from Git</b>
+  <p class="sub">Fast-forwards clean commits from origin and logs [GIT SYNC] to BOARD.md so Builders and Command Advisor see updates immediately.</p>
+  <div class="flex"><button type="button" id="gitPullBtn">Pull Latest from Git</button></div>
+ </div>
+ <form id="gitPushForm" class="git-card">
+  <b>2. Push AI work to Git</b>
+  <p class="sub">Runs secret-hygiene check before pushing. Never force-pushes and never saves your token to disk.</p>
+  <label for="gitRemoteUrl">Remote HTTPS URL (optional if origin is already set)</label>
+  <input id="gitRemoteUrl" maxlength="512" placeholder="https://github.com/org/repo.git">
+  <label for="gitPushBranch">Target branch</label>
+  <input id="gitPushBranch" required maxlength="120" placeholder="darkbox/sync-branch">
+  <div class="git-branch-presets">
+   <button type="button" class="acc-mini" id="gitUsePrBranch">Use safe PR branch</button>
+   <button type="button" class="acc-mini" id="gitUseCurBranch">Use current branch</button>
+  </div>
+  <label for="gitCommitMsg">Commit message (if workspace has new changes)</label>
+  <input id="gitCommitMsg" maxlength="160" placeholder="DarkBox AI team update">
+  <label for="gitToken">One-time GitHub Token / PAT (optional — leave blank to use host SSH or gh login)</label>
+  <input id="gitToken" type="password" autocomplete="off" placeholder="ghp_... (memory-only, never stored)">
+  <div class="flex">
+   <button type="submit" class="primary" id="gitPushBtn">Push to Git</button>
+   <a class="acc-mini" id="gitDownloadZip" href="/api/workspace/download.zip" download style="display:inline-flex;align-items:center;text-decoration:none;border:1px solid #707177;border-radius:6px;background:#1c1f26;color:#f8f9fb">Download .zip</a>
+  </div>
+ </form>
+</dialog>
 <dialog id="accountsModal" aria-labelledby="accountsModalTitle">
  <div class="acc-wrap">
   <div class="acc-head spread">
@@ -1354,6 +1400,7 @@ function render(d){
   }
   $('switchRunning').hidden=!d.running;
   $('newBtn').disabled=d.running;
+  $('gitBtn').disabled=false;
   $('startRunBtn').disabled=!!d.running;
   const runState=d.running?'run':'idle';
   if($('startRunBtn').dataset.runState!==runState){
@@ -1456,6 +1503,8 @@ async function post(path,data={}){
     if($('accountsModal').open){
       showAccBanner(e.message,'warn');
       $('accountsBanner').scrollIntoView({block:'nearest'});
+    }else if($('gitModal').open){
+      showGitBanner(e.message,'warn');
     }else if($('switchModal').open)$('switchError').textContent=e.message;
     else if($('toolModal').open)$('toolError').textContent=e.message;
     else if($('projectModal').open)$('projectError').textContent=e.message;
@@ -1566,6 +1615,94 @@ $('newBtn').onclick=()=>{
 };
 $('cancelBtn').onclick=()=>$('projectModal').close();
 $('closeBtn').onclick=()=>$('fileModal').close();
+let lastGitStatus=null;
+function showGitBanner(msg,tone=''){
+  const el=$('gitBanner');
+  el.hidden=!msg;
+  el.className='acc-banner'+(tone?' '+tone:'');
+  el.textContent=msg||'';
+}
+function renderGitStatus(st){
+  lastGitStatus=st;
+  const bits=[];
+  if(st.is_repo){
+    bits.push(`<span>Branch: <code>${esc(st.branch||'(detached)')}</code></span>`);
+    if(st.head)bits.push(`<span>HEAD: <code>${esc(st.head)}</code></span>`);
+    bits.push(`<span>Remote: <code>${esc(st.remote_url||'none')}</code></span>`);
+    if(st.ahead||st.behind)bits.push(`<span>+${st.ahead} / -${st.behind}</span>`);
+    bits.push(`<span>Modified: <code>${(st.dirty_code_files||[]).length}</code></span>`);
+  }else{
+    bits.push('<span>Not a Git repository yet (will initialize on Push).</span>');
+  }
+  $('gitMeta').innerHTML=bits.join('');
+  $('gitCommits').innerHTML=(st.recent_commits||[]).map(c=>`<li>${esc(c)}</li>`).join('');
+  if(!$('gitRemoteUrl').value.trim()&&st.remote_url)$('gitRemoteUrl').value=st.remote_url;
+  if(!$('gitPushBranch').value.trim())$('gitPushBranch').value=st.suggested_branch||st.branch||'darkbox/sync';
+  const busy=Boolean(st.running||latest.running||st.demo);
+  $('gitPullBtn').disabled=busy||!st.has_remote;
+  $('gitPushBtn').disabled=busy;
+  if(st.demo)showGitBanner('Demo preview: Git pull and push are disabled (Download .zip still works).','');
+  else if(st.running||latest.running)showGitBanner('Wait for the current run to finish before pulling or pushing.','warn');
+}
+async function loadGitStatus(){
+  $('gitMeta').textContent=tr('Loading…');
+  try{
+    const r=await fetch('/api/git/status',{cache:'no-store'});
+    const data=await r.json();
+    if(!data.ok)throw Error(data.error||r.statusText);
+    renderGitStatus(data);
+  }catch(e){showGitBanner('Failed to read Git status: '+e.message,'warn');}
+}
+$('gitBtn').onclick=async()=>{
+  showGitBanner('');
+  $('gitPrLink').hidden=true;
+  $('gitRemoteUrl').value='';
+  $('gitPushBranch').value='';
+  $('gitToken').value='';
+  $('gitModal').showModal();
+  await loadGitStatus();
+};
+$('closeGitBtn').onclick=()=>$('gitModal').close();
+$('gitRefreshBtn').onclick=()=>loadGitStatus();
+$('gitUsePrBranch').onclick=()=>{if(lastGitStatus)$('gitPushBranch').value=lastGitStatus.suggested_branch||'darkbox/sync';};
+$('gitUseCurBranch').onclick=()=>{if(lastGitStatus)$('gitPushBranch').value=lastGitStatus.branch||'main';};
+$('gitPullBtn').onclick=async()=>{
+  $('gitPullBtn').disabled=true;
+  $('gitPrLink').hidden=true;
+  showGitBanner('Pulling latest commits from origin…');
+  try{
+    const res=await post('/api/git/pull',{token:$('gitToken').value});
+    $('gitToken').value='';
+    if(res){
+      if(res.status)renderGitStatus(res.status);
+      showGitBanner(res.message||'Pulled latest commits.','good');
+    }
+  }finally{$('gitPullBtn').disabled=false;}
+};
+$('gitPushForm').onsubmit=async e=>{
+  e.preventDefault();
+  $('gitPushBtn').disabled=true;
+  $('gitPrLink').hidden=true;
+  showGitBanner('Checking secret hygiene and pushing to Git…');
+  try{
+    const remoteInput=$('gitRemoteUrl').value.trim();
+    const res=await post('/api/git/push',{
+      branch:$('gitPushBranch').value.trim(),
+      remote_url:remoteInput===(lastGitStatus?.remote_url||'')?'':remoteInput,
+      commit_message:$('gitCommitMsg').value.trim(),
+      token:$('gitToken').value,
+    });
+    $('gitToken').value='';
+    if(res){
+      if(res.status)renderGitStatus(res.status);
+      showGitBanner(res.message||'Pushed to Git.','good');
+      if(res.pr_url){
+        $('gitPrLink').href=res.pr_url;
+        $('gitPrLink').hidden=false;
+      }
+    }
+  }finally{$('gitPushBtn').disabled=false;}
+};
 $('projectForm').onsubmit=async e=>{
   e.preventDefault();
   const title=$('title').value.trim(), goal=$('goal').value.trim(), source=$('projectSource').value.trim(), vcmd=$('projectVerify').value.trim();
@@ -2378,7 +2515,7 @@ const vi={
  'Simulate Live':'Mô phỏng hoạt động','Stop simulation · Sample quota':'Dừng mô phỏng · Hạn mức mẫu',
  'WORKING':'ĐANG CHẠY','IDLE':'NGHỈ','COOLDOWN':'ĐANG CHỜ','429 · COOLDOWN':'429 · CHỜ HỒI','Cooling down':'Đang chờ','Vision':'Thị giác',
  'Unbound':'Chưa gán','Simulated advisor':'Cố vấn mô phỏng','Stop separate box':'Đóng hộp riêng','Separate box stopped.':'Đã đóng hộp riêng.',
- 'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','No archived projects':'Chưa có dự án lưu','Select saved project...':'Chọn dự án đã lưu...','Archived projects':'Dự án đã lưu',
+ 'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','Git Sync':'Đồng bộ Git','Git Sync & Push':'Đồng bộ & Đẩy Git','Pull latest code from Git, push AI changes back, or download .zip':'Kéo code mới từ Git, đẩy code AI lên Git hoặc tải tệp .zip','Pull your latest GitHub commits into the active workspace, push AI team changes to a safe branch, or download the source as .zip.':'Kéo commit mới từ GitHub vào dự án hiện tại, đẩy code đội AI lên nhánh an toàn hoặc tải mã nguồn .zip.','Workspace Repository':'Kho Git của dự án','Refresh':'Làm mới','1. Pull latest from Git':'1. Kéo bản mới nhất từ Git','Fast-forwards clean commits from origin and logs [GIT SYNC] to BOARD.md so Builders and Command Advisor see updates immediately.':'Tự kéo fast-forward an toàn từ origin và ghi [GIT SYNC] vào BOARD.md để đội AI và Cố vấn biết ngay có code mới.','Pull Latest from Git':'Kéo bản mới từ Git','2. Push AI work to Git':'2. Đẩy code đội AI lên Git','Runs secret-hygiene check before pushing. Never force-pushes and never saves your token to disk.':'Tự quét bí mật/API key trước khi đẩy. Không bao giờ force-push và không lưu token xuống đĩa.','Remote HTTPS URL (optional if origin is already set)':'URL GitHub HTTPS (bỏ trống nếu đã có origin)','Target branch':'Nhánh đích','Use safe PR branch':'Dùng nhánh PR an toàn','Use current branch':'Dùng nhánh hiện tại','Commit message (if workspace has new changes)':'Nội dung commit (nếu có thay đổi mới)','One-time GitHub Token / PAT (optional — leave blank to use host SSH or gh login)':'Token GitHub / PAT dùng một lần (tùy chọn — bỏ trống để dùng SSH hoặc gh đã đăng nhập trên máy chủ)','Push to Git':'Đẩy lên Git','Download .zip':'Tải .zip mã nguồn','Open Pull Request ↗':'Mở Pull Request trên GitHub ↗','Demo preview: Git pull and push are disabled (Download .zip still works).':'Bản mô phỏng: tắt kéo/đẩy Git (vẫn tải được .zip).','Wait for the current run to finish before pulling or pushing.':'Đợi lượt chạy hiện tại kết thúc rồi mới kéo hoặc đẩy Git.','Pulling latest commits from origin…':'Đang kéo commit mới từ origin…','Checking secret hygiene and pushing to Git…':'Đang quét bí mật và đẩy lên Git…','Git pull/push is disabled in demo mode.':'Chế độ mô phỏng không hỗ trợ kéo/đẩy Git.','No archived projects':'Chưa có dự án lưu','Select saved project...':'Chọn dự án đã lưu...','Archived projects':'Dự án đã lưu',
  'Final Score':'Điểm tổng','Tools':'Công cụ','AI Team':'Đội AI','Builders':'Nhóm xây dựng','Merge & Git':'Hợp nhất & Git','Layer 1 Gate':'Kiểm tra tầng 1','Zone 2 Council':'Hội đồng vùng 2',
  'Re-run Judge':'Chấm lại','Run Layer 1 + Zone 2 Judge Council without running Zone 1 Builders':'Chỉ chạy kiểm tra tầng 1 và hội đồng vùng 2, bỏ qua nhóm xây dựng',
  'Zone 2 Judge re-run started (Builders skipped).':'Hội đồng vùng 2 đang chấm lại. Đã bỏ qua nhóm xây dựng.','Demo Judge re-run started.':'Đã chạy lại vòng chấm mô phỏng.',
@@ -2466,6 +2603,12 @@ function tr(s){
     .replace(/^Copy login command for /,'Sao chép lệnh đăng nhập cho ')
     .replace(/^Copied login command for /,'Đã sao chép lệnh đăng nhập cho ')
     .replace(/^Builder for /,'Xây dựng với ').replace(/^Judge for /,'Giám khảo với ').replace(/^Advisor for /,'Cố vấn với ')
+    .replace(/^Pulled (\d+) commit\(s\) \((.+) -> (.+)\) and logged \[GIT SYNC\] to BOARD\.md\.$/,'Đã kéo $1 commit ($2 -> $3) và ghi [GIT SYNC] vào BOARD.md.')
+    .replace(/^Already up to date on (.+) \((.+)\)\.$/,'Nhánh $1 ($2) đã ở bản mới nhất.')
+    .replace(/^Pushed (.+) to origin\/(.+)\.$/,'Đã đẩy $1 lên origin/$2.')
+    .replace(/^Workspace has (\d+) uncommitted code file\(s\) \((.+)\)\. Commit or Push\/Export your work before pulling from Git\.$/,'Dự án còn $1 tệp mã nguồn chưa commit ($2). Hãy đẩy hoặc xuất code trước khi kéo từ Git.')
+    .replace(/^Cannot fast-forward cleanly \((.+)\)\. Push your local branch or start a New Project from GitHub instead\.$/,'Không thể kéo fast-forward tự động ($1). Hãy đẩy nhánh hiện tại hoặc tạo Dự án mới từ GitHub.')
+    .replace(/^Secret hygiene check blocked push \((\d+) hit\(s\): (.+)\)\. Remove secrets first\.$/,'Đã chặn đẩy Git vì phát hiện $1 bí mật/khóa ($2). Hãy xóa bí mật trước.')
     .replace(/^Device login exited with status (-?\d+): (.+)$/,'Đăng nhập thiết bị thất bại (mã $1): $2')
     .replace(/^Device login exited with status (.+)\.$/,'Đăng nhập thiết bị kết thúc với mã $1.').replace(/^Device login error /,'Lỗi đăng nhập thiết bị ')
     .replace(/^Failed to load accounts: /,'Không tải được tài khoản: ').replace(/CLI not on PATH · /,'Không tìm thấy CLI trên PATH · ').replace(/\$HOME session/,'Phiên $HOME')
@@ -2507,7 +2650,7 @@ const originals=new WeakMap();
 function translateNode(node){
   const el=node.nodeType===3?node.parentElement:node;
   if(el?.closest?.('#quotaDetails'))return;
-  if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub:not(.sample-summary),#mcpCode,#modalTitle,#actionList,.tool b,.tool p:not(.sample-description),#chainBox,#arsenalDetail,.role-card:not(.advisor-card) .role-top b,.vendor-row,#switchCurrent,#switchTarget,#separateBoxes small'))return;
+  if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub:not(.sample-summary),#mcpCode,#modalTitle,#actionList,.tool b,.tool p:not(.sample-description),#chainBox,#arsenalDetail,.role-card:not(.advisor-card) .role-top b,.vendor-row,#switchCurrent,#switchTarget,#separateBoxes small,#gitCommits'))return;
   // Preserve profile paths even if they happen to match a translated word, while translating quota chips.
   if(node.nodeType===3 && el.closest('.slot-pill') && !el.closest('.slot-q'))return;
   const saved=originals.get(node)||{};
