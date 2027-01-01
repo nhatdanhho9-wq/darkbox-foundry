@@ -1,0 +1,4 @@
+# Ignore all user-added private skills and custom rules inside this starter folder
+*
+!.gitignore
+!README.md
