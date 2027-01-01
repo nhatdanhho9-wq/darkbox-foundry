@@ -147,7 +147,7 @@ class TestCapabilitiesAndEnvironment(unittest.TestCase):
 
         srv = HTTPServer(("127.0.0.1", 0), OkHandler)
         port = srv.server_address[1]
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
         t.start()
         try:
             http_tool = ToolSpec(name="local-api", kind="http", endpoint=f"http://127.0.0.1:{port}/health")

@@ -10,7 +10,7 @@ DarkBox ships a zero-dependency JSON-RPC 2.0 MCP server with **12 tools** (`dark
 
 ### Option A — Local `stdio` (Same Machine: Antigravity, Claude Code, Cursor, Codex CLI, Grok CLI)
 
-Print a ready-to-paste config from your checkout:
+Run this in the checkout and copy the complete result. The generated entry uses the current Python executable and an absolute configuration path. Keep the generated `env.PYTHONPATH` when running from source so a GUI client can launch from its own directory. The shorter examples below assume the package is installed in the selected Python environment. For a separate disposable project use `python3 -m darkbox_foundry.cli mcp --demo --print-config`. To control an existing demo session, use its HTTP endpoint.
 
 ```bash
 python3 -m darkbox_foundry.cli mcp --print-config --config /absolute/path/to/foundry.toml
@@ -44,6 +44,8 @@ python3 -m darkbox_foundry.cli mcp --print-config --config /absolute/path/to/fou
 - **xAI Grok CLI / Any `stdio` MCP host:** Register the exact command `python3 -m darkbox_foundry.cli mcp --config /absolute/path/to/foundry.toml` as a `stdio` MCP server.
 
 ### Option B — Streamable HTTP `POST /mcp` + Built-in OAuth 2.1 DCR (Remote Server, Tailscale, or Web AI Clients)
+
+Before approving access, check the client name and callback host on the [desktop](../screenshots/oauth-consent-1440.png) or [mobile](../screenshots/oauth-consent-390.png) consent page. Choose **Deny** for any unexpected request. A Vietnamese browser or `lang=vi` on the authorization request displays the [Vietnamese desktop](../screenshots/oauth-consent-vi-1440.png) or [mobile](../screenshots/oauth-consent-vi-390.png) form.
 
 Start the HUD with an explicit Bearer token (or let DarkBox generate one at `ops_room_dir/mcp.token` with `0600` permissions):
 

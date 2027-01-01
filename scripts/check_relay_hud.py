@@ -7,12 +7,15 @@ import argparse
 import datetime as dt
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
+import time
 from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
-from darkbox_foundry.adapters import AgentSpec
+from darkbox_foundry.adapters import AgentSpec, ExecResult, run_with_failover
 from darkbox_foundry.quota import _atomic_write_json
 from scripts.check_hud_layout import fixture, serve
 
@@ -27,7 +30,7 @@ def balance(profile, remaining, *, limit="token_limit"):
     })
 
 
-def check(page, url, primary, backup):
+def check(page, url, primary, backup, output, relay):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
@@ -67,6 +70,10 @@ def check(page, url, primary, backup):
             if width >= 1440 and row.locator(".slot-pill").evaluate("el => el.clientHeight > 60"):
                 raise AssertionError("Relay balance wrapped onto another desktop row")
             expect(loc("#accountsModal")).to_contain_text("70.0M")
+            if output and lang == "vi" and width != 1920:
+                row.evaluate("el => el.scrollIntoView({block:'center'})")
+                expect(row).to_be_in_viewport(ratio=1)
+                page.screenshot(path=output / f"relay-balance-vi-{width}.png", animations="disabled")
             loc("#closeAccountsBtn").click()
             print(lang, width, "card and account", label, "overflow=0")
 
@@ -83,6 +90,25 @@ def check(page, url, primary, backup):
     balance(primary, 80_000_000, limit="balance_tokens")
     expect(loc("#quotaNotice")).to_be_hidden()
     check_balance(agent, "Còn 80.0M · Dùng 20.0M")
+    # Execute a local JSON validation on the slot selected by real failover.
+    def validate_snapshot(slot, prompt, cwd):
+        cmd = [sys.executable, "-m", "json.tool", str(Path(slot.profile_dir) / "quota_live.json")]
+        start = time.monotonic()
+        done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+        return ExecResult(done.returncode == 0, done.returncode, done.stdout, done.stderr,
+                          time.monotonic() - start, False, cmd)
+
+    balance(backup, 70_000_000)
+    balance(primary, 500)
+    result = run_with_failover(validate_snapshot, relay, "", primary.parent)
+    assert result.ok and relay.slots()["active_slot"] == 2, relay.slots()
+    expect(agent).to_contain_text("70.0M", timeout=10000)
+    if output:
+        for width, height in ((1440, 900), (390, 844)):
+            page.set_viewport_size({"width": width, "height": height})
+            agent.evaluate("el => el.scrollIntoView({block:'center'})")
+            expect(agent).to_be_in_viewport(ratio=1)
+            page.screenshot(path=output / f"relay-reserve-vi-{width}.png", animations="disabled")
     if errors:
         raise AssertionError(errors)
     print("Relay reserve, backup, bench and top-up OK, errors=[]")
@@ -92,7 +118,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--browser", help="Optional local Chromium executable")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.output:
+        args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder, patch.dict(
             os.environ, HOME=folder, USERPROFILE=folder, CODEX_HOME="",
             FOUNDRY_AGY_QUOTA_FILE="", FOUNDRY_GROK_QUOTA_FILE=""):
@@ -108,7 +137,7 @@ def main():
         config["builders"][0] = AgentSpec("Relay", "codex", profile_dirs=list(map(str, paths)), model="Demo")
         with sync_playwright() as pw, pw.chromium.launch(executable_path=args.browser) as browser:
             with serve(args.host, config) as url:
-                check(browser.new_page(), url, *paths)
+                check(browser.new_page(), url, *paths, args.output, config["builders"][0])
 
 
 if __name__ == "__main__":

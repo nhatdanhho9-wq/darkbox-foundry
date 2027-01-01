@@ -29,16 +29,16 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 class TestDoctorAndCliV03(unittest.TestCase):
     def test_version_bumped_to_0_4_0_and_zero_runtime_deps(self) -> None:
-        self.assertEqual(darkbox_foundry.__version__, "0.4.4")
+        self.assertEqual(darkbox_foundry.__version__, "0.4.5")
         pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyproject["project"]["version"], "0.4.4")
+        self.assertEqual(pyproject["project"]["version"], "0.4.5")
         self.assertEqual(pyproject["project"]["dependencies"], [])
 
         buf = io.StringIO()
         with self.assertRaises(SystemExit) as cm, contextlib.redirect_stdout(buf):
             cli.main(["--version"])
         self.assertEqual(cm.exception.code, 0)
-        self.assertIn("0.4.4", buf.getvalue())
+        self.assertIn("0.4.5", buf.getvalue())
 
     def test_doctor_detects_home_oauth_sessions_for_all_vendors(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -96,7 +96,7 @@ class TestDoctorAndCliV03(unittest.TestCase):
             # Local auto-config reuses $HOME OAuth sessions rather than empty profile dirs
             toml_local = generate_auto_config(rep, project_name="home-auth-test", backend="local")
             parsed = tomllib.loads(toml_local)
-            self.assertEqual(parsed["foundry"]["judge_timeout_sec"], 420)
+            self.assertEqual(parsed["foundry"]["judge_timeout_sec"], 960)
             self.assertEqual(len(parsed["builders"]), 5)
             for judge in parsed["judges"]:
                 self.assertEqual(pathlib.Path(judge["profile_dir"]), proot / (judge["adapter"] + "-judge"))

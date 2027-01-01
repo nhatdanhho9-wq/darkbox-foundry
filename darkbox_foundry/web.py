@@ -9,9 +9,10 @@ import mimetypes
 import os
 import pathlib
 import re
+import secrets
 import shlex
-import shutil
 import socket
+import stat
 import subprocess
 import threading
 import time
@@ -33,18 +34,22 @@ from .judge import (
     DEFAULT_VERIFY_TIMEOUT_SEC,
     detect_verify_cmd,
     format_board_verdict_note,
+    move_project_verdicts,
     normalize_judge_timeout,
     normalize_verify_timeout,
+    restore_council_feedback,
     run_hybrid_judge,
 )
-from .mcp_server import PROTOCOL_VERSIONS, validate_patch
+from .mcp_server import PROTOCOL_VERSIONS, stdio_entry, validate_patch
 from .sandbox import run_foundry_loop
 from .separate_box import SeparateBoxManager
 from .ssh_backend import SSHConfig, parse_ssh_config
 from .workspace import (
     GitHubDeviceLoginManager,
+    _private_name,
     ensure_arsenal,
     export_workspace_zip,
+    ZipSecretError,
     git_pull_workspace,
     git_push_workspace,
     host_git_auth_status,
@@ -74,16 +79,27 @@ def _public_environment(env: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _hud_visible(name: str) -> bool:
+    return not (name.startswith(".") or name in SKIP_DIRS or _private_name(name))
+
+
 def _safe_workspace_path(workspace_dir: pathlib.Path, rel: str) -> Optional[pathlib.Path]:
     try:
         root = workspace_dir.resolve()
-        target = (root / rel).resolve()
-        if target.is_relative_to(root) and target.is_file() and not any(
-            part.startswith(".") or part in SKIP_DIRS for part in target.relative_to(root).parts
-        ):
+        path = pathlib.Path(rel)
+        if path.anchor or not path.parts:
+            return None
+        target = root
+        for part in path.parts:
+            if not _hud_visible(part):
+                return None
+            target /= part
+            if target.is_symlink():
+                return None
+        if target.resolve().is_relative_to(root) and target.is_file():
             return target
-    except Exception:
-        pass
+    except (OSError, RuntimeError, ValueError):
+        return None
     return None
 
 
@@ -106,14 +122,21 @@ def _collect_workspace_state(
     if workspace_dir.is_dir():
         # A merge can move an inbox file between directory enumeration and stat.
         all_files = []
-        for path in workspace_dir.rglob("*"):
-            if any(part.startswith(".") or part in SKIP_DIRS for part in path.relative_to(workspace_dir).parts):
-                continue
-            try:
-                if path.is_file() and not path.is_symlink():
-                    all_files.append((path.stat().st_mtime, path))
-            except FileNotFoundError:
-                continue
+        # /api/live holds the project lock. Prune before descending so a large
+        # dependency tree or Git history cannot stall a pending switch.
+        for parent, dirs, names in os.walk(workspace_dir):
+            folder = pathlib.Path(parent)
+            dirs[:] = [d for d in dirs if _hud_visible(d) and not (folder / d).is_symlink()]
+            for name_in_dir in names:
+                if not _hud_visible(name_in_dir):
+                    continue
+                path = folder / name_in_dir
+                try:
+                    info = path.lstat()
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    all_files.append((info.st_mtime, path))
         for _, fp in sorted(all_files, reverse=True):
             rel = fp.relative_to(workspace_dir).as_posix()
             if rel.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
@@ -249,6 +272,7 @@ def create_hud_server(
                   judge_timeout_sec=normalize_judge_timeout(judge_timeout_sec),
                   verify_timeout_sec=normalize_verify_timeout(verify_timeout_sec))
     pause_file = ops_room_dir / "PAUSE_FOUNDRY"
+    switch_pause = "stop_and_switch\n"
     verify_override_file = ops_room_dir / "project_verify_cmd.json"
 
     def _effective_verify_cmd() -> Optional[List[str]]:
@@ -486,6 +510,8 @@ def create_hud_server(
         data.update(role_telemetry(cur_builders, cur_judges, cur_pilot))
         data.update(status)
         data["advisor"] = data["advisor_agent"]
+        data["docker_network"] = docker_network
+        data["allow_oauth_egress"] = allow_oauth_egress
         if trigger_auto_quota and backend != "demo" and not closed:
             for v in data.get("vendors") or []:
                 vad = str(v.get("adapter") or "")
@@ -556,7 +582,9 @@ def create_hud_server(
             return snapshot
 
     advisor_brief: Dict[str, Any] = {"text": "", "ts": "", "source_verdict_ts": "", "running": False, "error": ""}
-    project_epoch = 0
+    # Old tabs can survive a HUD restart on the same port. Keep the random
+    # starting point and subsequent increments exact in JavaScript numbers.
+    project_epoch = secrets.randbits(52)
 
     def _clear_advisor_brief() -> None:
         nonlocal project_epoch
@@ -587,6 +615,20 @@ def create_hud_server(
                 p = (dev_mgr.home_dir / raw_p[2:]) if str(raw_p).startswith("~/") else pathlib.Path(str(raw_p))
                 _schedule_quota_probe(ad, p, force=True)
 
+    def _publish_brief(epoch: int, context: dict, reply: str) -> bool:
+        # Project transitions and publication share the same lock. Never hold it during CLI I/O.
+        with worker_lock:
+            if epoch != project_epoch:
+                return False
+            advisor_brief.update({
+                "text": reply,
+                "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "source_verdict_ts": str((context.get("latest_verdict") or {}).get("ts") or ""),
+                "running": False,
+                "error": "",
+            })
+            return True
+
     def _trigger_auto_brief() -> None:
         """Synthesize a post-run executive brief automatically via Command Advisor in the background."""
         if closed or backend == "demo" or executor is not run_agent_local:
@@ -595,16 +637,19 @@ def create_hud_server(
             cur_pilot = pilot
         if not cur_pilot:
             return
-        if advisor_brief.get("running"):
-            return
-        brief_epoch = project_epoch
-        advisor_brief["running"] = True
-        advisor_brief["error"] = ""
+        with worker_lock:
+            if advisor_brief.get("running"):
+                return
+            brief_epoch = project_epoch
+            advisor_brief.update(running=True, error="")
 
         def _bg_brief() -> None:
             try:
                 with advice_lock:
-                    ctx = state()
+                    with worker_lock:
+                        if brief_epoch != project_epoch:
+                            return
+                        ctx = state()
                     ctx["copilot"] = cur_pilot.adapter
                     ctx["judge_backend"] = judge_backend
                     reply = advisor_api.advise(
@@ -615,40 +660,13 @@ def create_hud_server(
                         judge_backend=judge_backend, report_language=languages["report_language"],
                         allow_oauth_egress=allow_oauth_egress,
                     )
-                if brief_epoch != project_epoch:
-                    advisor_brief["running"] = False
-                    return
-                advisor_brief.update({
-                    "text": reply,
-                    "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "source_verdict_ts": str((ctx.get("latest_verdict") or {}).get("ts") or ""),
-                    "running": False,
-                    "error": "",
-                })
+                    _publish_brief(brief_epoch, ctx, reply)
             except Exception as exc:
-                if brief_epoch != project_epoch:
-                    advisor_brief["running"] = False
-                    return
-                advisor_brief["running"] = False
-                advisor_brief["error"] = f"Auto-brief skipped ({type(exc).__name__})."
+                with worker_lock:
+                    if brief_epoch == project_epoch:
+                        advisor_brief.update(running=False, error=f"Auto-brief skipped ({type(exc).__name__}).")
 
         threading.Thread(target=_bg_brief, daemon=True).start()
-
-    def _move_verdicts(archived_to: str, restore: str = "") -> None:
-        # Keep Council results in Zone 2 when switching projects.
-        worker_state["last_result"] = None
-        _clear_advisor_brief()
-        (ops_room_dir / "live_status.json").unlink(missing_ok=True)
-        (ops_room_dir / "COUNCIL_FEEDBACK.md").unlink(missing_ok=True)
-        archive = ops_room_dir / "project_verdicts"
-        active = ops_room_dir / "verdicts"
-        if archived_to and active.is_dir():
-            archive.mkdir(exist_ok=True)
-            shutil.move(str(active), str(archive / pathlib.Path(archived_to).name))
-        if restore:
-            saved = archive / pathlib.Path(restore).name
-            if saved.is_dir():
-                shutil.move(str(saved), str(active))
 
     def _running() -> bool:
         return bool(worker_state["running"] or (external_running and external_running.is_set()))
@@ -907,10 +925,13 @@ def create_hud_server(
                 # running=False never returns a torn pre-verdict board snapshot.
                 with worker_lock:
                     running_now = _running()
+                    active_epoch = project_epoch
+                    brief_snapshot = dict(advisor_brief)
                     preview_down = bool(preview.command and not preview.running())
                     preview_err = preview.error
                     worker_err = worker_state.get("error") or ""
-                data = state()
+                    # Keep the board, project title and brief on the same epoch.
+                    data = state()
                 sample = backend == "demo" and "pulse.png" in data["screenshots"]
                 data["preview_url"] = "" if preview_down else (
                     "/demo/pulse" if sample else advisor_api.preview(
@@ -920,7 +941,10 @@ def create_hud_server(
                 data["preview_error"] = preview_err
                 data["judge_backend"] = judge_backend
                 data["running"] = running_now
-                data["advisor_brief"] = dict(advisor_brief)
+                if self._trusted_operator():
+                    data["mcp_stdio"] = stdio_entry(config_path, demo=backend == "demo")
+                data["advisor_brief"] = brief_snapshot
+                data["project_epoch"] = active_epoch
                 data["separate_boxes"] = box_manager.list_boxes()
                 data["worker_error"] = worker_err or preview_err
                 data["isolation"] = describe_isolation(
@@ -971,6 +995,8 @@ def create_hud_server(
                 qs = urllib.parse.parse_qs(parsed.query)
                 gh_sid = (qs.get("session_id") or [""])[0].strip()
                 if backend == "demo":
+                    with worker_lock:
+                        git_epoch = project_epoch
                     payload = {
                         "ok": True,
                         "demo": True,
@@ -993,22 +1019,34 @@ def create_hud_server(
                         "running": _running(),
                     }
                 else:
-                    payload = workspace_git_status(workspace_dir)
+                    with worker_lock:
+                        git_epoch = project_epoch
+                        payload = workspace_git_status(workspace_dir)
                     payload["demo"] = False
                     payload["git_auth"] = host_git_auth_status(which_fn=dev_mgr.which_fn)
                     payload["github_login"] = (
                         gh_login_mgr.get_session(gh_sid) if gh_sid else gh_login_mgr.latest()
                     )
                     payload["running"] = _running()
+                payload["project_epoch"] = git_epoch
                 self._send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if parsed.path == "/api/workspace/download.zip":
+                qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
                 try:
-                    raw_zip = export_workspace_zip(workspace_dir)
+                    with worker_lock:
+                        if "project_epoch" in qs and qs["project_epoch"] != [str(project_epoch)]:
+                            self._send(409, b'{"ok":false,"error":"PROJECT_CHANGED"}', "application/json")
+                            return
+                        raw_zip = export_workspace_zip(workspace_dir)
+                        slug = _infer_current_slug() or "workspace"
+                except ZipSecretError as exc:
+                    self._send(400, json.dumps({"ok": False, "error": str(exc), "file": exc.filename,
+                                                "line": exc.line}).encode("utf-8"), "application/json")
+                    return
                 except (ValueError, OSError) as exc:
                     self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
                     return
-                slug = _infer_current_slug() or "workspace"
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header("Content-Disposition", f'attachment; filename="{slug}.zip"')
@@ -1056,7 +1094,7 @@ def create_hud_server(
             return bool(mcp.token and hmac.compare_digest(supplied, ("Bearer " + mcp.token).encode()))
 
         def _handle_settings(self, path, body):
-            nonlocal tools, env_config
+            nonlocal tools, env_config, judge_backend, docker_network, allow_oauth_egress
             persistent = backend != "demo" and config_path is not None
             if path == "/api/settings/language":
                 patch = {k: settings.language(body[k]) for k in languages if k in body}
@@ -1070,6 +1108,44 @@ def create_hud_server(
                     accounts.write_toml_atomic(config_path, settings.patch_table(text, "foundry", patch))
                 apply_settings(patch)
                 return dict(ok=True, saved_to_disk=persistent, **languages)
+            if path == "/api/settings/runtime":
+                if _running():
+                    raise ValueError("Wait for the current run to finish before changing runtime settings.")
+                patch: Dict[str, Any] = {}
+                new_judge_backend = judge_backend
+                new_docker_network = docker_network
+                new_allow_oauth_egress = allow_oauth_egress
+                if "judge_backend" in body:
+                    jb = str(body["judge_backend"]).strip().lower()
+                    if jb not in ("host", "docker"):
+                        raise ValueError("judge_backend must be 'host' or 'docker'.")
+                    new_judge_backend = jb
+                    patch["judge_backend"] = jb
+                if "docker_cloud_oauth" in body:
+                    val = body["docker_cloud_oauth"]
+                    if not isinstance(val, bool):
+                        raise ValueError("docker_cloud_oauth requires a boolean.")
+                    new_docker_network = "bridge" if val else "none"
+                    new_allow_oauth_egress = val
+                    patch["docker_network"] = new_docker_network
+                    patch["allow_oauth_egress"] = new_allow_oauth_egress
+                if not patch:
+                    raise ValueError("Choose judge_backend or docker_cloud_oauth.")
+                if persistent:
+                    text = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
+                    accounts.write_toml_atomic(config_path, settings.patch_table(text, "foundry", patch))
+                judge_backend = new_judge_backend
+                docker_network = new_docker_network
+                allow_oauth_egress = new_allow_oauth_egress
+                return dict(
+                    ok=True,
+                    saved_to_disk=persistent,
+                    judge_backend=judge_backend,
+                    docker_network=docker_network,
+                    allow_oauth_egress=allow_oauth_egress,
+                    docker_cloud_oauth=bool(allow_oauth_egress and docker_network == "bridge"),
+                    accounts=_accounts_state(trigger_auto_quota=False),
+                )
             if (workspace_dir / "CAPABILITY_MAP.md").is_symlink():
                 raise ValueError("Expected a regular capability map.")
             if path != "/api/capabilities/refresh":
@@ -1107,6 +1183,15 @@ def create_hud_server(
             return dict(ok=True, tools_online=caps["tools_online"], tools_total=caps["tools_total"],
                         saved_to_disk=persistent and path != "/api/capabilities/refresh")
 
+        def _current_project(self, body: dict) -> bool:
+            # Hold worker_lock from this check through the write. JSON booleans
+            # and floats compare equal to Python integers but are not epochs.
+            epoch = body.get("project_epoch")
+            if type(epoch) is int and epoch == project_epoch:
+                return True
+            self._send(409, b'{"ok":false,"error":"PROJECT_CHANGED"}', "application/json")
+            return False
+
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/mcp":
@@ -1134,15 +1219,21 @@ def create_hud_server(
             except (ValueError, TypeError, OverflowError):
                 self._send(400, b'{"ok":false,"error":"invalid_request"}', "application/json")
                 return
+            if parsed.path == "/api/operator/check":
+                if not self._trusted_operator():
+                    self._send(401, b'{"ok":false}', "application/json")
+                else:
+                    self._send(200, b'{"ok":true}', "application/json")
+                return
             if parsed.path == "/api/mcp/token":
                 if not self._trusted_operator():
                     self._send(401, b'{"ok":false,"error":"Open this HUD locally to reveal the token."}', "application/json")
                     return
                 self._send(200, json.dumps(dict(ok=True, token=mcp.token or "")).encode(), "application/json")
                 return
-            if parsed.path in {"/api/settings/language", "/api/tools/add", "/api/tools/remove",
+            if parsed.path in {"/api/settings/language", "/api/settings/runtime", "/api/tools/add", "/api/tools/remove",
                                "/api/capabilities/refresh"}:
-                if backend != "demo" and parsed.path.startswith("/api/tools/") and not self._trusted_operator():
+                if backend != "demo" and parsed.path in {"/api/tools/add", "/api/tools/remove", "/api/settings/runtime"} and not self._trusted_operator():
                     self._send(401, b'{"ok":false,"error":"Local access or a valid Bearer token required."}', "application/json")
                     return
                 try:
@@ -1158,6 +1249,12 @@ def create_hud_server(
                 return
             if parsed.path in ("/api/advisor", "/api/copilot", "/api/advisor/brief"):
                 is_brief = parsed.path == "/api/advisor/brief"
+                with worker_lock:
+                    # Legacy API clients can still request advice on the active
+                    # project. The HUD always supplies its displayed epoch.
+                    if "project_epoch" in body and not self._current_project(body):
+                        return
+                    request_epoch = project_epoch
                 raw_msg = body.get("message") or body.get("question")
                 message = (
                     str(raw_msg).strip() if isinstance(raw_msg, str) and raw_msg.strip()
@@ -1172,9 +1269,12 @@ def create_hud_server(
                     self._send(409, b'{"ok":false,"error":"Assign a Command Advisor in Accounts & Roles or connect an AI via MCP."}', "application/json")
                     return
                 try:
-                    brief_epoch = project_epoch
                     with advice_lock:
-                        context = state()
+                        with worker_lock:
+                            if request_epoch != project_epoch:
+                                self._send(409, b'{"ok":false,"error":"PROJECT_CHANGED"}', "application/json")
+                                return
+                            context = state()
                         if backend != "demo":
                             context["copilot"] = cur_pilot.adapter
                         context["judge_backend"] = judge_backend
@@ -1186,14 +1286,14 @@ def create_hud_server(
                             judge_backend=judge_backend, report_language=languages["report_language"],
                             allow_oauth_egress=allow_oauth_egress,
                         )
-                    if is_brief and brief_epoch == project_epoch:
-                        advisor_brief.update({
-                            "text": reply,
-                            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-                            "source_verdict_ts": str((context.get("latest_verdict") or {}).get("ts") or ""),
-                            "running": False,
-                            "error": "",
-                        })
+                        if is_brief:
+                            current = _publish_brief(request_epoch, context, reply)
+                        else:
+                            with worker_lock:
+                                current = request_epoch == project_epoch
+                    if not current:
+                        self._send(409, b'{"ok":false,"error":"PROJECT_CHANGED"}', "application/json")
+                        return
                     payload = dict(ok=True, reply=reply, label=context["copilot"], mode="executive_brief" if is_brief else "chat")
                     self._send(200, json.dumps(payload).encode(), "application/json")
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
@@ -1225,10 +1325,12 @@ def create_hud_server(
                 self._send(200, json.dumps({"ok": True, "session": sess}, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if parsed.path in ("/api/git/pull", "/api/git/push"):
-                if backend == "demo":
-                    self._send(400, b'{"ok":false,"error":"Git pull/push is disabled in demo mode."}', "application/json")
-                    return
                 with worker_lock:
+                    if not self._current_project(body):
+                        return
+                    if backend == "demo":
+                        self._send(400, b'{"ok":false,"error":"Git pull/push is disabled in demo mode."}', "application/json")
+                        return
                     if _running():
                         self._send(409, b'{"ok":false,"error":"Wait for the current run to finish."}', "application/json")
                         return
@@ -1281,6 +1383,18 @@ def create_hud_server(
                 )
                 return
             with worker_lock:
+                # Validate the displayed project before even flushing queued roles.
+                # Keep the lock through worker startup and pause-file changes.
+                if parsed.path in ("/api/start", "/api/judge", "/api/toggle-pause"):
+                    if not self._current_project(body):
+                        return
+                if parsed.path in ("/api/inject", "/api/new-project", "/api/new-project-upload"):
+                    check_epoch = parsed.path == "/api/inject" or body.get("update_mission") or "project_epoch" in body
+                    if check_epoch and not self._current_project(body):
+                        return
+                    if body.get("update_mission") and not self._trusted_operator():
+                        self._send(401, b'{"ok":false,"error":"Operator access required."}', "application/json")
+                        return
                 _flush_pending_roles()
                 if parsed.path in ("/api/new-project", "/api/new-project-upload", "/api/judge", "/api/start") and _running():
                     self._send(409, b'{"ok":false,"error":"Wait for the current run to finish."}', "application/json")
@@ -1862,7 +1976,9 @@ def create_hud_server(
                 )
                 return
 
-            if mode == "spawn_separate":
+            with worker_lock:
+                if not self._current_project(body):
+                    return
                 if resolve_archived_run(runs_archive_dir, rname) is None:
                     self._send(
                         404,
@@ -1870,41 +1986,60 @@ def create_hud_server(
                         "application/json",
                     )
                     return
-                if not box_manager.has_capacity():
-                    self._send(
-                        429,
-                        json.dumps({
-                            "ok": False,
-                            "error": "SEPARATE_BOX_LIMIT_REACHED",
-                            "message": "Maximum number of parallel separate boxes is already running.",
-                        }).encode("utf-8"),
-                        "application/json",
+                if mode == "spawn_separate":
+                    # Copy the selected archive and snapshot settings on the same epoch.
+                    if not box_manager.has_capacity():
+                        self._send(
+                            429,
+                            json.dumps({
+                                "ok": False,
+                                "error": "SEPARATE_BOX_LIMIT_REACHED",
+                                "message": "Maximum number of parallel separate boxes is already running.",
+                            }).encode("utf-8"),
+                            "application/json",
+                        )
+                        return
+                    box_info = prepare_separate_box(
+                        runs_archive_dir,
+                        rname,
+                        verdicts_archive_dir=ops_room_dir / "project_verdicts",
                     )
-                    return
-                box_info = prepare_separate_box(
-                    runs_archive_dir,
-                    rname,
-                    verdicts_archive_dir=ops_room_dir / "project_verdicts",
-                )
-                if not box_info.get("ok"):
-                    self._send(404, json.dumps(box_info, ensure_ascii=False).encode("utf-8"), "application/json")
-                    return
-                with worker_lock:
+                    if not box_info.get("ok"):
+                        self._send(404, json.dumps(box_info, ensure_ascii=False).encode("utf-8"), "application/json")
+                        return
                     cur_builders = list(builders_list)
                     cur_judges = list(judges_list)
                     cur_langs = dict(languages)
                     cur_tuning = dict(tuning)
                     cur_env = env_config
                     cur_tools = list(tools)
-                with pilot_lock:
-                    cur_advisor = dict(copilot_cfg) if copilot_cfg else None
+                    with pilot_lock:
+                        cur_advisor = dict(copilot_cfg) if copilot_cfg else None
+                    cur_judge_backend = judge_backend
+                    cur_oauth = allow_oauth_egress
+                    cur_network = docker_network
+                stopped_active = mode == "stop_and_switch" and _running()
+                if stopped_active:
+                    # A pre-existing operator pause also stops the worker. Never replace it.
+                    try:
+                        with pause_file.open("x", encoding="utf-8") as signal:
+                            signal.write(switch_pause)
+                    except FileExistsError:
+                        pass
+                    except OSError:
+                        self._send(500, b'{"ok":false,"error":"Cannot request a stop."}', "application/json")
+                        return
+
+            if mode == "spawn_separate":
+                # The child is now independent. Its startup must not stall the parent HUD.
+                restore_council_feedback(pathlib.Path(box_info["ops_room_dir"]))
                 try:
                     spawned = box_manager.spawn(
                         box_info=box_info,
                         host=host,
                         parent_port=int(self.server.server_port),
                         backend=backend,
-                        judge_backend=judge_backend,
+                        judge_backend=cur_judge_backend,
                         verify_cmd=verify_cmd,
                         pass_threshold=cur_tuning["pass_threshold"],
                         arsenal_dir=arsenal_dir,
@@ -1913,8 +2048,8 @@ def create_hud_server(
                         rules_file=rules_file,
                         skills_dir=skills_dir,
                         docker_image=docker_image,
-                        docker_network=docker_network,
-                        allow_oauth_egress=allow_oauth_egress,
+                        docker_network=cur_network,
+                        allow_oauth_egress=cur_oauth,
                         arsenal_writable=arsenal_writable,
                         env_config=cur_env,
                         tools=cur_tools,
@@ -1968,44 +2103,25 @@ def create_hud_server(
                 self._send(200, json.dumps(resp, ensure_ascii=False).encode("utf-8"), "application/json")
                 return
 
-            if _running() and not mode:
-                self._send(
-                    409,
-                    json.dumps({
-                        "ok": False,
-                        "running": True,
-                        "error": "ACTIVE_RUN_IN_PROGRESS",
-                        "message": "A build run is currently active. Choose stop_and_switch or spawn_separate.",
-                        "choices": ["stop_and_switch", "spawn_separate"],
-                    }).encode("utf-8"),
-                    "application/json",
-                )
-                return
-
-            if resolve_archived_run(runs_archive_dir, rname) is None:
-                self._send(
-                    404,
-                    json.dumps({"ok": False, "error": f"Archived run not found: {rname}"}).encode("utf-8"),
-                    "application/json",
-                )
-                return
-
-            stopped_active = False
-            if mode == "stop_and_switch" and _running():
+            if stopped_active:
+                # The worker needs worker_lock to finish. A competing tab can win while we wait.
                 try:
                     timeout_sec = float(body.get("stop_timeout_sec", 15.0))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     timeout_sec = 15.0
                 timeout_sec = max(0.2, min(timeout_sec, 60.0))
-                pause_file.write_text("stop_and_switch\n", encoding="utf-8")
                 deadline = time.monotonic() + timeout_sec
-                while _running() and time.monotonic() < deadline:
+                while project_epoch == body["project_epoch"] and _running() and time.monotonic() < deadline:
                     th = worker_state.get("thread")
                     if th is not None and th.is_alive():
                         th.join(timeout=min(0.05, max(0.01, deadline - time.monotonic())))
                     else:
                         time.sleep(min(0.05, max(0.01, deadline - time.monotonic())))
-                if _running():
+
+            with worker_lock:
+                if not self._current_project(body):
+                    return
+                if stopped_active and _running():
                     self._send(
                         409,
                         json.dumps({
@@ -2019,9 +2135,6 @@ def create_hud_server(
                         "application/json",
                     )
                     return
-                stopped_active = True
-
-            with worker_lock:
                 if _running():
                     self._send(
                         409,
@@ -2035,24 +2148,56 @@ def create_hud_server(
                         "application/json",
                     )
                     return
-                if stopped_active and pause_file.exists():
-                    try:
-                        if pause_file.read_text(encoding="utf-8", errors="ignore").strip() == "stop_and_switch":
-                            pause_file.unlink(missing_ok=True)
-                    except OSError:
-                        pass
                 preview.stop()
-                res = switch_run(workspace_dir, runs_archive_dir, rname, save_current_as=_infer_current_slug())
-                preview.start()
+                try:
+                    res = switch_run(workspace_dir, runs_archive_dir, rname, save_current_as=_infer_current_slug())
+                except OSError:
+                    preview.start()
+                    self._send(500, b'{"ok":false,"error":"Cannot activate saved project."}', "application/json")
+                    return
                 if res["ok"]:
-                    _set_project_verify_cmd(None)
-                    _move_verdicts(res["previous_saved_to"], rname)
-                    _capabilities(refresh=True)
+                    if not self._project_activated(res["previous_saved_to"], restore=rname):
+                        return
                     res["mode"] = mode or "stop_and_switch"
                     res["stopped_active_run"] = stopped_active
                     self._send(200, json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json")
                     return
+                preview.start()
                 self._send(404, json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json")
+
+        def _project_activated(self, archived_to: str, cmd=None, restore: str = "") -> bool:
+            # Under worker_lock, expire old tabs before any fallible post-switch I/O.
+            _clear_advisor_brief()
+            worker_state["last_result"] = None
+            try:
+                # A timed-out stop must remain effective until the worker exits. The
+                # successful activation may be a later request, including a retry.
+                if not pause_file.is_symlink() and pause_file.is_file():
+                    with pause_file.open(encoding="utf-8", errors="replace") as signal:
+                        owned = signal.read(len(switch_pause) + 1) == switch_pause
+                    if owned:
+                        pause_file.unlink(missing_ok=True)
+                _set_project_verify_cmd(cmd)
+                (ops_room_dir / "live_status.json").unlink(missing_ok=True)
+                move_project_verdicts(ops_room_dir, archived_to, restore)
+                capabilities = _capabilities(refresh=True)
+                if not restore:
+                    write_capability_map(workspace_dir, capabilities)
+            except OSError:
+                self._send(500, b'{"ok":false,"error":"Project changed, but setup failed. Reload before continuing."}', "application/json")
+                return False
+            if restore:
+                preview.start()
+            return True
+
+        def _save_mission(self, message: str) -> bool:
+            # The caller owns worker_lock through both mission and board writes.
+            try:
+                mcp.mission(message)
+            except (OSError, ValueError):
+                self._send(500, b'{"ok":false,"error":"Cannot save MISSION.md."}', "application/json")
+                return False
+            return True
 
         def _action(self, parsed: urllib.parse.ParseResult, body: dict, rounds: int) -> None:
             if parsed.path == "/api/inject":
@@ -2061,6 +2206,8 @@ def create_hud_server(
                     self._send(400, b'{"ok":false,"error":"empty_message"}', "application/json")
                     return
                 workspace_dir.mkdir(parents=True, exist_ok=True)
+                if body.get("update_mission") and not self._save_mission(msg):
+                    return
                 inject_board_note(workspace_dir, "HUMAN OPERATOR", msg)
                 started = _launch_background_rounds(rounds) if body.get("auto_run") else False
                 self._send(200, json.dumps({"ok": True, "engine_started": started}).encode("utf-8"), "application/json")
@@ -2133,7 +2280,7 @@ def create_hud_server(
                         preview.start()
                         self._send(400, json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False).encode("utf-8"), "application/json")
                         return
-                    except OSError as exc:
+                    except (OSError, subprocess.SubprocessError) as exc:
                         preview.start()
                         self._send(500, json.dumps({"ok": False, "error": f"Upload import failed ({type(exc).__name__})."}).encode("utf-8"), "application/json")
                         return
@@ -2162,14 +2309,24 @@ def create_hud_server(
                         return
                 else:
                     preview.stop()
-                    res = init_workspace(
-                        workspace_dir, runs_archive_dir, arsenal_dir,
-                        new_run=True, archive_label=_infer_current_slug(), run_title=title, agent_count=len(builders_list),
-                    )
-                _set_project_verify_cmd(parsed_vcmd)
-                _move_verdicts(res["archived_to"])
-                write_capability_map(workspace_dir, _capabilities(refresh=True))
+                    try:
+                        res = init_workspace(
+                            workspace_dir, runs_archive_dir, arsenal_dir, new_run=True,
+                            archive_label=_infer_current_slug(), run_title=title, agent_count=len(builders_list),
+                        )
+                    except ValueError as exc:
+                        preview.start()
+                        self._send(400, json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"), "application/json")
+                        return
+                    except (OSError, subprocess.SubprocessError):
+                        preview.start()
+                        self._send(500, b'{"ok":false,"error":"Cannot initialize project."}', "application/json")
+                        return
+                if not self._project_activated(res["archived_to"], parsed_vcmd):
+                    return
                 if goal:
+                    if body.get("update_mission") and not self._save_mission(goal):
+                        return
                     inject_board_note(workspace_dir, "HUMAN OPERATOR", f"NEW PROJECT GOAL ({title}):\n{goal}")
                 res["engine_started"] = _launch_background_rounds(rounds) if (body.get("auto_run") and goal) else False
                 self._send(200, json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json")
@@ -2183,10 +2340,17 @@ def create_hud_server(
                 self._send(200, json.dumps({"ok": True, "judge_started": started, "mode": jmode}).encode("utf-8"), "application/json")
                 return
             if parsed.path == "/api/toggle-pause":
-                if pause_file.exists():
-                    pause_file.unlink()
-                else:
+                # Explicit targets make simultaneous HUD and MCP commands
+                # idempotent. Legacy clients may still request a toggle.
+                paused = pause_file.exists()
+                target = body.get("paused", not paused)
+                if type(target) is not bool:
+                    self._send(400, b'{"ok":false,"error":"invalid_pause_state"}', "application/json")
+                    return
+                if target and not paused:
                     pause_file.write_text("paused_from_hud\n", encoding="utf-8")
+                elif paused and not target:
+                    pause_file.unlink()
                 self._send(200, json.dumps({"ok": True, "paused": pause_file.exists()}).encode("utf-8"), "application/json")
                 return
             self._send(404, b'{"ok":false}', "application/json")

@@ -33,7 +33,9 @@ from .judge import (
     DEFAULT_VERIFY_TIMEOUT_SEC,
     _snapshot_workspace,
     format_board_verdict_note,
+    move_project_verdicts,
     normalize_verify_timeout,
+    restore_council_feedback,
     run_hybrid_judge,
 )
 from .remote_workspace import download_round, sync_ssh_builder_profiles, upload_round
@@ -146,6 +148,8 @@ def run_foundry_loop(
         agent_count=len(builders),
     )
 
+    if new_run:
+        move_project_verdicts(ops_room_dir, init_res["archived_to"])
     eff_env_cfg = parse_environment_config(env_config)
     tool_specs = parse_tool_specs(tools)
     skill_roots = [p for p in (skills_dir, arsenal_dir / "skills") if p is not None]
@@ -182,8 +186,9 @@ def run_foundry_loop(
         board_text = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore")
         board_tail = board_text[-9000:]
         fb_file = ops_room_dir / "COUNCIL_FEEDBACK.md"
+        restore_council_feedback(ops_room_dir)
         council_feedback = (
-            fb_file.read_text(encoding="utf-8", errors="ignore")[-4500:]
+            fb_file.read_text(encoding="utf-8", errors="ignore")
             if fb_file.is_file() and not fb_file.is_symlink()
             else ""
         )

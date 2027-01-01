@@ -193,13 +193,14 @@ def check(browser, base, out, device, width, height):
         if not page.evaluate("window.sameDocument"):
             raise RuntimeError("Language change reloaded the HUD")
         loc("#unbound [data-open=mcpBtn]").click()
-        expect(loc("#mcpCode")).to_contain_text("foundry.toml")
+        expect(loc("#mcpCode")).to_contain_text("--demo")
         button("Copy MCP Config").click()
         expect(loc("#copyStatus")).to_have_text("Copied")
         if page.evaluate("window.isSecureContext"):
             copied = json.loads(page.evaluate("navigator.clipboard.readText()"))
-            if copied["mcpServers"]["darkbox"]["command"] != "foundry":
-                raise RuntimeError("Unexpected local MCP config")
+            stdio = copied["mcpServers"]["darkbox"]
+            if "darkbox_foundry.cli" not in stdio.get("args", []) or "--demo" not in stdio.get("args", []):
+                raise RuntimeError(f"Unexpected local MCP config: {stdio}")
         button("Remote HTTP").click()
         expect(loc("#mcpCode")).to_contain_text("/mcp")
         expect(loc("#mcpToken")).to_have_attribute("type", "password")
@@ -228,7 +229,7 @@ def check(browser, base, out, device, width, height):
         loc("#mcpModal [data-close]").click()
         button("+ Attach Tool / Device").click()
         loc("#toolForm [name=name]").fill("BrowserProbe")
-        loc("#toolForm [name=kind]").fill("cli")
+        loc("#toolForm [name=kind]").select_option("cli")
         loc("#toolForm [name=check_cmd]").fill("python3 --version")
         loc("#toolForm [name=usage_hint]").fill("Check the Python version")
         click("Attach tool", "tools/add")
@@ -350,7 +351,7 @@ def check(browser, base, out, device, width, height):
         expect(loc("#switchModal")).to_be_hidden()
         loc("#runSelect").select_option(value=Path(saved["archived_to"]).name)
         expect(loc("#switchModal")).to_be_visible()
-        click("Stop, Archive & Switch Here", "switch")
+        click("Archive & Switch Here", "switch")
         expect(loc("#foundryName")).to_have_text("Pulse Monitor")
         expect(loc("#councilBox")).to_contain_text("95.8")
         expect(button("pulse.py")).to_be_visible()
@@ -371,14 +372,23 @@ def check(browser, base, out, device, width, height):
         expect(loc("#accountsGuide")).to_contain_text("Command Advisor")
         expect(loc('[data-vendor="codex"] [data-import-one]')).to_contain_text("codex-main")
         expect(loc('[data-vendor="codex"] [data-copy-cmd]')).to_have_count(0)
-        for copy_button in loc("[data-copy-slot-cmd]").all():
-            command = copy_button.get_attribute("title")
-            expect(copy_button.locator("xpath=ancestor::div[contains(@class,'slot-row')]/following-sibling::span[1]/code")).to_have_text(command)
+        expect(loc("[data-copy-slot-cmd]")).to_have_count(0)
+        manual = loc('[data-vendor="claude"] [data-manual-slot]').first
+        expect(manual).to_be_visible()
+        manual.click()
+        code = modal.locator(".acc-cmd code").first
+        expect(code).to_be_visible()
+        expect(code).to_contain_text("claude login")
+        expect(code).to_have_css("font-size", "15px")
+        expect(loc("#copyManualCmdBtn")).to_be_visible()
+        expect(loc("#copyManualPsBtn")).to_be_visible()
+        expect(modal.locator(".acc-cmd code").nth(1)).to_contain_text("USERPROFILE")
+        loc("#closeDeviceBoxBtn").click()
+        expect(loc("#codexDeviceBox")).to_be_hidden()
         expect(loc("#profileStatus")).to_contain_text("selected profiles with login")
         expect(modal.locator("label").filter(has_text="No Advisor")).to_be_visible()
         expect(loc("#accountPill")).to_have_text("Demo only")
         expect(loc("#statusPill")).to_have_text("HUD idle")
-        expect(modal.locator(".acc-cmd code").first).to_have_css("font-size", "15px")
         loc('[data-vendor="agy"]').scroll_into_view_if_needed()
         fit = modal.evaluate("""() => {
           const card = document.querySelector('[data-vendor="agy"]');

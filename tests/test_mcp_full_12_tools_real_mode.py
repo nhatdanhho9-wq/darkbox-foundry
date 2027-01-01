@@ -133,7 +133,7 @@ class TestMCPFull12ToolsRealMode(unittest.TestCase):
             )
             port = srv.server_port
             base = f"http://127.0.0.1:{port}"
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
             t.start()
             try:
                 # Authenticate via FULL OAuth 2.1 DCR + PKCE S256

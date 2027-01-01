@@ -113,10 +113,12 @@ class JudgeOnlyReEvaluationTests(unittest.TestCase):
                 self.assertIn('id="judgeBtn"', html)
                 self.assertIn("Re-run Judge", html)
 
-                code, bad = self._post(base + "/api/judge", {"mode": "invalid"})
+                with urlopen(base + "/api/live", timeout=10) as response:
+                    epoch = json.load(response)["project_epoch"]
+                code, bad = self._post(base + "/api/judge", {"project_epoch": epoch, "mode": "invalid"})
                 self.assertEqual(code, 400, bad)
 
-                code, res = self._post(base + "/api/judge", {"mode": "council"})
+                code, res = self._post(base + "/api/judge", {"project_epoch": epoch, "mode": "council"})
                 self.assertEqual(code, 200, res)
                 self.assertTrue(res["judge_started"])
 
@@ -195,7 +197,9 @@ class JudgeOnlyReEvaluationTests(unittest.TestCase):
             t.start()
             try:
                 base = f"http://127.0.0.1:{srv.server_port}"
-                code, started = self._post(base + "/api/judge", {"mode": "council"})
+                with urlopen(base + "/api/live", timeout=10) as response:
+                    epoch = json.load(response)["project_epoch"]
+                code, started = self._post(base + "/api/judge", {"project_epoch": epoch, "mode": "council"})
                 self.assertEqual(code, 200, started)
                 self.assertTrue(started["judge_started"])
                 for _ in range(100):

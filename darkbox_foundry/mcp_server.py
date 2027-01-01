@@ -26,6 +26,17 @@ from .http_body import read_http_body
 PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 
 
+def stdio_entry(config_path=None, *, demo=False):
+    """Produce the same executable client entry for the CLI and a local HUD."""
+    args = ["-m", "darkbox_foundry.cli", "mcp"]
+    args.extend(["--demo"] if demo else ["--config", str(Path(config_path or "foundry.toml").expanduser().resolve())])
+    entry = {"command": sys.executable, "args": args}
+    source = Path(__file__).resolve().parents[1]
+    if (source / "pyproject.toml").is_file():
+        entry["env"] = {"PYTHONPATH": str(source)}
+    return entry
+
+
 def resolve_token(host, ops, token=None):
     explicit = (token or os.environ.get("FOUNDRY_MCP_TOKEN", "")).strip()
     if explicit:
@@ -418,22 +429,22 @@ class MCPServer:
             if not (int(action == "start") <= rounds <= 12):
                 raise ValueError("Round count outside limit")
             message = args.get("message", "Start requested by Commander.")
+            epoch = self.api("live")["project_epoch"]
             board = self.path("BOARD.md")
             if not message.strip() or (board.exists() and (not board.is_file() or board.stat().st_nlink != 1)):
                 raise ValueError("Invalid directive")
-            if args.get("update_mission"):
-                self.mission(message)
-            return self.api("inject", {"message": message, "auto_run": bool(rounds), "extra_rounds": rounds})
-        if name == "darkbox_run_control" and action == "judge":
-            jmode = args.get("mode", "council")
-            if jmode not in ("fast", "council"):
-                raise ValueError("Invalid judge mode")
-            return self.api("judge", {"mode": jmode})
+            return self.api("inject", {"message": message, "project_epoch": epoch,
+                                       "update_mission": bool(args.get("update_mission")),
+                                       "auto_run": bool(rounds), "extra_rounds": rounds})
         live = self.api("live")
         if name == "darkbox_run_control":
-            if live["paused"] == (action == "pause"):
-                return {"paused": live["paused"]}
-            return self.api("toggle-pause", {})
+            if action == "judge":
+                jmode = args.get("mode", "council")
+                if jmode not in ("fast", "council"):
+                    raise ValueError("Invalid judge mode")
+                return self.api("judge", {"mode": jmode, "project_epoch": live["project_epoch"]})
+            # Resolve repeated pause/resume commands under the HUD's worker lock.
+            return self.api("toggle-pause", {"project_epoch": live["project_epoch"], "paused": action == "pause"})
         if name == "darkbox_projects":
             if action == "stop_separate":
                 port = args.get("port")
@@ -444,7 +455,7 @@ class MCPServer:
                 run = args.get("run_name")
                 if not run or run not in [r["name"] for r in live["runs"]["archived_runs"]] or "/" in run or "\\" in run:
                     raise ValueError("Unknown archive")
-                payload = {"run_name": run}
+                payload = {"run_name": run, "project_epoch": live["project_epoch"]}
                 if "mode" in args:
                     payload["mode"] = args["mode"]
                 return self.api("switch", payload)
@@ -457,14 +468,13 @@ class MCPServer:
                     raise ValueError("title is required")
                 patch = {k: args[k] for k in (*COMMANDS, "report_language") if k in args}
                 validate_patch(patch)
-                payload = {"title": title, "goal": args.get("mission", "")}
+                payload = {"title": title, "goal": args.get("mission", ""),
+                           "update_mission": bool(args.get("mission")), "project_epoch": live["project_epoch"]}
                 if source:
                     payload["source"] = source
                 if args.get("auto_run"):
                     payload["auto_run"] = True
                 data = self.api("new-project", payload)
-                if args.get("mission"):
-                    self.mission(args["mission"])
                 if patch:
                     data.update(self.settings(patch))
                 return data

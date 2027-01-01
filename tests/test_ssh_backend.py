@@ -385,14 +385,15 @@ class TestSSHBackend(unittest.TestCase):
 
             directory = tempfile.TemporaryDirectory()
             self.addCleanup(directory.cleanup)
-            key = pathlib.Path(directory.name) / "id_ed25519"
-            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
-                           check=True, timeout=10)
+            # Dry runs only interpolate a public key. No private key or SSH client is needed.
+            key = pathlib.Path(directory.name) / "id_ed25519.pub"
+            public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB4dYBU01XAltRP2/gzyaO4t+PECNwTHyp35q952eX5j cloud-init-test"
+            key.write_text(public_key + "\n", encoding="ascii")
             dry_virt = subprocess.run(
                 [
                     "bash", str(kit / "create_kvm_vm.sh"),
                     "--base-image", "/tmp/ubuntu.img",
-                    "--ssh-pubkey", str(key.with_suffix(".pub")), "--work-dir", directory.name,
+                    "--ssh-pubkey", str(key), "--work-dir", directory.name,
                     "--runtime", "libvirt",
                     "--install-clis", "codex claude",
                     "--install-browser",
@@ -409,6 +410,7 @@ class TestSSHBackend(unittest.TestCase):
 
             user_data = key.parent / "user-data"
             ud_text = user_data.read_text(encoding="utf-8")
+            self.assertIn(public_key, ud_text)
             # Header comments must never receive multi-line runcmd substitution (YAML corruption guard)
             self.assertNotIn("  - ", ud_text.split("hostname:", 1)[0])
             self.assertIn("groups: []", ud_text)
@@ -424,7 +426,7 @@ class TestSSHBackend(unittest.TestCase):
                 [
                     "bash", str(kit / "create_kvm_vm.sh"),
                     "--base-image", "/tmp/ubuntu.img",
-                    "--ssh-pubkey", str(key.with_suffix(".pub")), "--work-dir", directory.name,
+                    "--ssh-pubkey", str(key), "--work-dir", directory.name,
                     "--runtime", "qemu", "--offline",
                     "--dry-run",
                 ],
@@ -441,7 +443,7 @@ class TestSSHBackend(unittest.TestCase):
                 [
                     "bash", str(kit / "create_kvm_vm.sh"),
                     "--base-image", "/tmp/ubuntu.img",
-                    "--ssh-pubkey", str(key.with_suffix(".pub")), "--work-dir", directory.name,
+                    "--ssh-pubkey", str(key), "--work-dir", directory.name,
                     "--offline", "--install-browser", "--dry-run",
                 ],
                 capture_output=True, text=True, timeout=15,

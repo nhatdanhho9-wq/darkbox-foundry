@@ -182,7 +182,7 @@ class ImportExistingProjectTests(unittest.TestCase):
                 workspace_dir=ws, runs_archive_dir=runs, arsenal_dir=ars, ops_room_dir=ops,
                 builders=[b1, b2], judges=[], mcp_token="test-token-1234567890abcdef1234567890abcd",
             )
-            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
             th.start()
             try:
                 port = srv.server_port
@@ -510,7 +510,7 @@ class QuotaAutoBenchAndUploadTests(unittest.TestCase):
                 builders=[b1, b2], judges=[],
                 executor=lambda *a, **k: ExecResult(True, 0, "done", "", 0.01, False, []),
             )
-            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
             th.start()
             try:
                 conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=15)
@@ -531,7 +531,10 @@ class QuotaAutoBenchAndUploadTests(unittest.TestCase):
 
                 # Now explicitly start via /api/start
                 conn2 = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=15)
-                conn2.request("POST", "/api/start", json.dumps({"extra_rounds": 1}), {"Content-Type": "application/json"})
+                conn2.request("GET", "/api/live")
+                epoch = json.load(conn2.getresponse())["project_epoch"]
+                conn2.request("POST", "/api/start", json.dumps({"project_epoch": epoch, "extra_rounds": 1}),
+                              {"Content-Type": "application/json"})
                 resp2 = conn2.getresponse()
                 data2 = json.loads(resp2.read().decode("utf-8"))
                 conn2.close()

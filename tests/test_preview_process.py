@@ -77,13 +77,13 @@ with HTTPServer(('127.0.0.1', 0), SimpleHTTPRequestHandler) as server:
     def test_app_survives_round_and_stops_on_project_change_and_close(self):
         server = self.serve("local")
         self.wait_for_app()
-        self.assertTrue(self.api("inject", message="Build", auto_run=True, extra_rounds=1)["engine_started"])
+        self.assertTrue(self.api("inject", project_epoch=self.api()["project_epoch"], message="Build", auto_run=True, extra_rounds=1)["engine_started"])
         url = self.wait_for_app()
         archived = self.api("new-project", title="Next")["archived_to"]
         self.assertFalse(self.api()["preview_url"])
         with self.assertRaises(OSError):
             urlopen(url, timeout=1)
-        self.api("switch-run", run_name=Path(archived).name)
+        self.api("switch-run", run_name=Path(archived).name, project_epoch=self.api()["project_epoch"])
         restored = self.wait_for_app()
         server.shutdown()
         server.server_close()

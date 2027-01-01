@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import sys
 import tempfile
 import threading
@@ -21,6 +20,7 @@ from playwright.sync_api import expect, sync_playwright
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from darkbox_foundry.accounts import DeviceLoginManager
 from darkbox_foundry.adapters import AgentSpec, ExecResult, run_with_failover
 from darkbox_foundry.demo import prepare_demo
 from darkbox_foundry.hud_address import hud_url
@@ -36,20 +36,21 @@ def write_quota(profile, hours, week):
     tmp.replace(profile / "quota_live.json")
 
 
-def gallery_demo(root):
-    config = prepare_demo(root)
-    # Serve distinct real browser captures through the normal workspace API.
-    archive = Path(__file__).resolve().parents[1] / "docs" / "assets" / "council-gaps"
-    images = sorted(archive.glob("*.png"))[:11]
-    if len(images) != 11:
-        raise AssertionError("Missing Council captures for the 12-image stress test")
-    for source in images:
-        shutil.copyfile(source, config["workspace_dir"] / source.name)
-    return config
+def add_pulse_gallery(browser, config):
+    """Use actual Pulse Monitor viewports in the product gallery."""
+    page = browser.new_page()
+    try:
+        page.goto((Path(__file__).resolve().parents[1] / "darkbox_foundry/pulse.html").as_uri())
+        expect(page.locator("main")).to_contain_text("75%")
+        for width in (360, 390, 414, 480, 640, 720, 768, 820, 1024, 1280, 1440):
+            page.set_viewport_size(dict(width=width, height=900))
+            page.locator("main").screenshot(path=config["workspace_dir"] / f"pulse-{width}.png")
+    finally:
+        page.close()
 
 
 def fixture(root):
-    config = gallery_demo(root)
+    config = prepare_demo(root)
     profiles = root / ".darkbox-profiles"
 
     def profile(name, vendor, hours, week):
@@ -96,7 +97,9 @@ def fixture(root):
 
     cfg_file = root / "foundry.toml"
     cfg_file.write_text('[foundry]\nname = "Pulse Monitor"\nbackend = "local"\njudge_backend = "host"\n', encoding="utf-8")
-    config.update(backend="local", home_dir=root, profiles_root=profiles,
+    # Keep vendor binaries out of the local fixture so its manual drawer is deterministic.
+    device_manager = DeviceLoginManager(home_dir=root, profiles_root=profiles, which_fn=lambda _: None)
+    config.update(backend="local", home_dir=root, profiles_root=profiles, device_manager=device_manager,
                   config_path=cfg_file, builders=builders, judges=judges, advisor=advisor)
     # Old round results stay on disk. Live quota must win after a reset.
     previous = Pipeline(config["ops_room_dir"])
@@ -156,6 +159,30 @@ def measure(page, count):
         if (max(metrics["left"], metrics["right"]) > 30 or abs(metrics["gap"]) > 1
                 or metrics["rows"] != 1 or min(metrics["panels"]) < .35 * metrics["width"]):
             raise AssertionError(metrics)
+
+
+def expect_row_login(row, page_loc, command=""):
+    """Sign-in is the row action. The shell command stays hidden until manual login opens."""
+    expect(row.locator("[data-copy-slot-cmd]")).to_have_count(0)
+    manual = row.locator("[data-manual-slot]")
+    if manual.count():
+        if command:
+            expect(manual).to_have_attribute("title", re.compile(re.escape(command)))
+        manual.click()
+        code = page_loc("#codexDeviceBox .acc-cmd code").first
+        expect(code).to_be_visible()
+        if command:
+            expect(code).to_contain_text(command)
+        expect(page_loc("#copyManualCmdBtn")).to_be_visible()
+        expect(page_loc("#copyManualPsBtn")).to_be_visible()
+        expect(page_loc("#codexDeviceBox .acc-cmd code").nth(1)).to_contain_text("USERPROFILE")
+        page_loc("#closeDeviceBoxBtn").click()
+        expect(page_loc("#codexDeviceBox")).to_be_hidden()
+        return
+    expect(row.locator("[data-device-slot]")).to_have_text(
+        re.compile(r"^(?:Sign in|Re-login|Đăng nhập|Đăng nhập lại)$")
+    )
+    expect(row.locator(".acc-cmd")).to_have_count(0)
 
 
 def check_project_placeholders(page):
@@ -277,8 +304,11 @@ def check(page, url, primary, backup):
     expect(loc("#accountsQuotaAlert")).not_to_contain_text(re.compile(r"\b(?:5h|7d|\d+h\d+m)\b"))
     expect(loc('[data-vendor="agy"] .acc-top .sub')).to_contain_text("2 xây dựng + 1 dự bị · 2 giám khảo")
     expect(loc('[data-vendor="agy"] select[data-kind="builder_backup"]')).to_have_attribute("title", "Dự bị cho agent-03")
-    expect(loc('[data-vendor="agy"] [data-copy-slot-cmd]').first).to_have_attribute(
-        "title", 'HOME="$HOME/.darkbox-profiles/agent-01" agy login')
+    expect_row_login(
+        loc('[data-vendor="agy"] .slot-row').filter(has_text="agent-01"),
+        loc,
+        'HOME="$HOME/.darkbox-profiles/agent-01" agy login --no-browser',
+    )
     expect(loc('[data-vendor="codex"] [data-import-one]')).to_contain_text("Nhập từ $HOME vào")
     expect(loc('[data-vendor="codex"] [data-import-one]')).to_contain_text("codex-main")
     expect(loc("#accountsModal")).not_to_contain_text("chính ·")
@@ -417,7 +447,11 @@ def check_demo_evidence(page, url, output, builder):
     expect(loc("#copilotNoneRadio")).to_be_disabled()
     expect(loc("#accountsSummary")).not_to_contain_text("Cố vấn: Không có")
     expect(loc('[data-vendor="codex"] [data-import-one]')).to_contain_text("Nhập từ $HOME vào ~/.darkbox-profiles/codex-main")
-    expect(loc('[data-vendor="agy"] .acc-cmd code')).to_have_text('HOME="$HOME/.darkbox-profiles/agy-main" agy login')
+    for vendor in ("codex", "grok", "agy", "opencode"):
+        card = loc(f'[data-vendor="{vendor}"]')
+        expect(card.locator("[data-device-slot]").first).to_be_visible()
+        expect(card.locator(".acc-cmd code")).to_have_count(0)
+    expect(loc("[data-clone-slot]").first).to_have_text("Nhân bản")
     for width, height in ((1440, 900), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
         expect(loc("#profileStatus")).to_have_text("Mô phỏng · 6/6 hồ sơ được chọn đã đăng nhập")
@@ -524,9 +558,11 @@ def main():
         config, primary, backup = fixture(Path(folder))
         with sync_playwright() as pw, pw.chromium.launch(executable_path=args.browser) as browser:
             print("Chromium", browser.version)
+            add_pulse_gallery(browser, config)
             with serve(args.host, config) as url:
                 check(browser.new_page(), url, primary, backup)
-            tour = gallery_demo(Path(folder) / "tour")
+            tour = prepare_demo(Path(folder) / "tour")
+            add_pulse_gallery(browser, tour)
             with serve(args.host, tour) as url:
                 check_demo_evidence(browser.new_page(), url, args.output, tour["builders"][-1])
 

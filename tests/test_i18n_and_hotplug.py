@@ -152,6 +152,7 @@ class TestI18nAdvisorAndHotplug(unittest.TestCase):
             return advisor.advise("Next?", state, self.root, None, "", "", report_language=language)
 
         self.assertIn("1/3 phiếu hợp lệ, 0 đồng ý, cần ít nhất 2", reply(gate + votes))
+        self.assertIn("1/3 phiếu hợp lệ, 0 đồng ý, cần ít nhất 2", reply(gate + votes + "\nVotes: Judge-Codex=80/100"))
         self.assertIn(votes, reply(gate + votes, "en"))
         self.assertIn(votes, reply(gate + votes + "\n\n## [HUMAN OPERATOR — 14:20]\n" + votes))
         self.assertIn("Bỏ qua hội đồng", reply(gate + "Council skipped (layer1_failed)"))

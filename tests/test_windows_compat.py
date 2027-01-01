@@ -119,7 +119,7 @@ class TestWindowsCompat(unittest.TestCase):
         repo = pathlib.Path(__file__).resolve().parent.parent
         for fname in ("start.sh", "start.bat"):
             txt = (repo / fname).read_text(encoding="utf-8")
-            self.assertIn("v0.4.4", txt, f"{fname} should carry v0.4.4 header")
+            self.assertIn("v0.4.5", txt, f"{fname} should carry v0.4.5 header")
 
 
 if __name__ == "__main__":

@@ -34,6 +34,11 @@ class CouncilGapShots(unittest.TestCase):
             view, attached, extra = _prepare_trial_view(Path(tmp), "Gallery", ROOT, primary)
             self.assertEqual(len(attached), 6)
             self.assertEqual((view / "README.md").read_bytes(), (ROOT / "README.md").read_bytes())
+            for screenshot in (ROOT / "screenshots").glob("*.png"):
+                rel = screenshot.relative_to(ROOT)
+                with self.subTest(screenshot=rel.name):
+                    self.assertIn(rel.as_posix(), extra)
+                    self.assertEqual((view / rel).read_bytes(), screenshot.read_bytes())
             for name in REQUIRED_SHOTS:
                 rel = Path("docs", "assets", "council-gaps", name)
                 with self.subTest(name=name):

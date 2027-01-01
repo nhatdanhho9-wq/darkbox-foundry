@@ -170,6 +170,7 @@ class TestInstallersAndFoundryUp(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as output,
                 mock.patch.dict(os.environ, HOME=td, USERPROFILE=td, DISPLAY="", CODEX_HOME=""),
                 mock.patch.object(cli, "run_doctor", return_value={"detected_slots": 0}),
+                mock.patch.object(cli, "discover_capabilities", wraps=cli.discover_capabilities) as probes,
                 mock.patch.object(ThreadingHTTPServer, "serve_forever", check_hud),
                 mock.patch("darkbox_foundry.demo.serve_demo", return_value=0) as demo,
             ):
@@ -183,6 +184,8 @@ class TestInstallersAndFoundryUp(unittest.TestCase):
                 self.assertEqual(cli.main(args), 0)
                 demo.assert_called_once_with("127.0.0.1", 0)
                 self.assertEqual(opened, [cfg.name, cfg.name])
+                self.assertEqual(probes.call_count, 3, "each up must probe configured tools only once")
+                self.assertTrue((cfg.parent / "workspace" / "CAPABILITY_MAP.md").is_file())
                 self.assertNotIn("ssh -L 0:", output.getvalue())
 
     def test_live_start_is_documented_and_excludes_prepare_only_mode(self) -> None:
@@ -236,7 +239,12 @@ class TestInstallersAndFoundryUp(unittest.TestCase):
             }
             calls = []
 
+            real_run = subprocess.run
+
             def fake_subproc_run(cmd, *args, **kwargs):
+                # Exercise the real index and NUL-delimited git diff in the temporary repository.
+                if cmd[0] == "git":
+                    return real_run(cmd, *args, **kwargs)
                 calls.append(list(cmd))
                 return subprocess.CompletedProcess(cmd, 0, "", "")
 

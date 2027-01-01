@@ -178,7 +178,8 @@ class GitSyncTests(unittest.TestCase):
             self.assertIn("pulse.py", zf.namelist())
 
         for endpoint in ("/api/git/pull", "/api/git/push", "/api/git/login"):
-            req = Request(base + endpoint, data=b"{}", headers={"Content-Type": "application/json"})
+            payload = json.dumps({"project_epoch": st["project_epoch"]}).encode()
+            req = Request(base + endpoint, data=payload, headers={"Content-Type": "application/json"})
             with self.assertRaises(HTTPError) as exc:
                 urlopen(req, timeout=10)
             self.assertEqual(exc.exception.code, 400)

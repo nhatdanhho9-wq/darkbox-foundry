@@ -38,6 +38,26 @@ def _docker_sandbox_ready() -> tuple[bool, str]:
 
 
 class TestDockerDualZone(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "POSIX file permissions")
+    def test_verify_copy_stays_private_and_preserves_script_execution(self):
+        from darkbox_foundry.judge import stage_docker_verify_tree
+
+        with tempfile.TemporaryDirectory() as root:
+            ws = pathlib.Path(root)
+            script = ws / "verify.sh"
+            script.write_text("#!/bin/sh\ntest -r data\n")
+            script.chmod(0o700)
+            data = ws / "data"
+            data.write_text("test")
+            data.chmod(0o600)
+            copy = stage_docker_verify_tree(ws)
+            self.addCleanup(shutil.rmtree, copy.parent)
+            self.assertEqual(copy.parent.stat().st_mode & 0o077, 0)
+            self.assertEqual((copy / script.name).stat().st_mode & 0o777, 0o755)
+            self.assertEqual((copy / data.name).stat().st_mode & 0o777, 0o644)
+            self.assertEqual(script.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(data.stat().st_mode & 0o777, 0o600)
+
     def test_docker_refuses_mounting_host_home_directly(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
@@ -480,6 +500,43 @@ else:
                 self.assertIn("uid=10001 CapEff=0 net=lo Read-only file system",
                               result["verification"]["stdout"])
                 self.assertFalse((self.ws / "forbidden").exists())
+
+    def test_docker_verifier_reads_owner_only_workspace(self):
+        """Mode 0700/0600 trees must still discover tests inside uid 10001."""
+        from darkbox_foundry.judge import run_layer1_checks
+        root = pathlib.Path(tempfile.mkdtemp(prefix="foundry-mode700-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        ws = root / "ws"
+        tests = ws / "tests"
+        tests.mkdir(parents=True)
+        init_py = tests / "__init__.py"
+        test_py = tests / "test_visible.py"
+        init_py.write_text("", encoding="utf-8")
+        test_py.write_text(
+            "import unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_ok(self):\n"
+            "        self.assertEqual(1, 1)\n",
+            encoding="utf-8",
+        )
+        for path in (ws, tests):
+            path.chmod(0o700)
+        for path in (init_py, test_py):
+            path.chmod(0o600)
+        result = run_layer1_checks(ws, judge_backend="docker", timeout_sec=60)
+        self.assertTrue(result["checks"]["verify_cmd_pass"], result.get("verify_tail"))
+        self.assertEqual(result["score"], 100)
+        self.assertEqual(ws.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(test_py.stat().st_mode & 0o777, 0o600)
+        self.assertFalse((ws / "forbidden").exists())
+
+        script = ws / "verify.sh"
+        script.write_bytes(b"#!/bin/sh\nset -eu\ntest ! -x tests/test_visible.py\nexec python3 -m unittest discover -s tests -q\n")
+        script.chmod(0o700)
+        result = run_layer1_checks(ws, ["./verify.sh"], judge_backend="docker", timeout_sec=60)
+        self.assertTrue(result["checks"]["verify_cmd_pass"], result["verify_tail"])
+        self.assertIn("Ran 1 test in", result["verification"]["stderr"])
+        self.assertEqual(script.stat().st_mode & 0o777, 0o700)
 
     def test_separate_docker_judges_read_only_mounts(self):
         from darkbox_foundry.judge import run_hybrid_judge

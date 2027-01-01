@@ -1,6 +1,6 @@
 """Environment diagnostics, OAuth session discovery & auto-config generator (`foundry doctor`).
 
-Core product principle (v0.4.4):
+Core product principle (v0.4.5):
   - DarkBox Foundry is a multi-agent Dual-Zone orchestrator requiring a **minimum
     of `>= 2` CLI slots** for real peer collaboration and independent adversarial
     judging (e.g., `2x agy`, `agy + codex`, `claude + codex`, `codex + grok`).
@@ -44,7 +44,7 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
         "auth_hint": ".codex/auth.json",
         "profile_auth_paths": ("auth.json", "credentials.json", ".codex/auth.json"),
         "home_auth_paths": (".codex/auth.json", ".codex/credentials.json", "auth.json"),
-        "login_cmd": "codex login",
+        "login_cmd": "codex login --device-auth",
         "install_hint": "npm install -g @openai/codex",
     },
     {
@@ -85,7 +85,7 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
             ".grok/credentials.json",
             ".config/grok/auth.json",
         ),
-        "login_cmd": "grok login",
+        "login_cmd": "grok login --device-auth",
         "install_hint": "Install Grok CLI from xAI CLI distribution",
     },
     {
@@ -112,7 +112,7 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
             ".gemini/oauth_creds.json",
             ".gemini/google_accounts.json",
         ),
-        "login_cmd": "agy login",
+        "login_cmd": "agy login --no-browser",
         "install_hint": "Install Google Antigravity CLI (`agy`)",
     },
     {
@@ -714,7 +714,7 @@ def generate_auto_config(
     judge_backend: str = "host",
     min_cli_slots: int = MIN_CLI_SLOTS,
 ) -> str:
-    """Render a runnable v0.4.4 `foundry.toml` enforcing the `>= 2` CLI slots architecture."""
+    """Render a runnable v0.4.5 `foundry.toml` enforcing the `>= 2` CLI slots architecture."""
     eff_backend = backend or str(doctor_report.get("recommended_backend") or "local")
     all_vendors = list(doctor_report.get("vendors") or [])
     if not all_vendors:
@@ -863,7 +863,7 @@ def generate_auto_config(
             f'model = "{v["default_model"]}"',
             f'focus = "{v["focus"]}"',
         ])
-        if ad == "codex":
+        if ad in ("codex", "grok"):
             lines.append('reasoning_effort = "high"')
         lines.append("")
 

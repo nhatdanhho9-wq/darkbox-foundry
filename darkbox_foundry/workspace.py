@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import errno
+import fnmatch
+import hashlib
 import io
 import ipaddress
 import os
@@ -31,19 +34,19 @@ import zipfile
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 
+def _git_command(workspace_dir: pathlib.Path, *args: str) -> List[str]:
+    return [
+        "git",
+        "-c", f"safe.directory={workspace_dir.resolve()}",
+        "-c", "user.name=darkbox-foundry",
+        "-c", "user.email=foundry@darkbox.local",
+        *args,
+    ]
+
+
 def _git(workspace_dir: pathlib.Path, *args: str, **kwargs: Any) -> subprocess.CompletedProcess:
     """Run git against workspace_dir safely even across Docker/host UID boundaries and unconfigured hosts."""
-    return subprocess.run(
-        [
-            "git",
-            "-c", f"safe.directory={workspace_dir.resolve()}",
-            "-c", "user.name=darkbox-foundry",
-            "-c", "user.email=foundry@darkbox.local",
-            *args,
-        ],
-        cwd=str(workspace_dir),
-        **kwargs,
-    )
+    return subprocess.run(_git_command(workspace_dir, *args), cwd=str(workspace_dir), **kwargs)
 
 
 def _safe_slug(raw: str, default: str = "prev_run") -> str:
@@ -85,18 +88,125 @@ def init_workspace(
     arsenal_info = ensure_arsenal(arsenal_dir)
     runs_archive_dir.mkdir(parents=True, exist_ok=True)
     archived_to = ""
+    if new_run:
+        workspace_dir.parent.mkdir(parents=True, exist_ok=True)
+        stage = pathlib.Path(tempfile.mkdtemp(prefix=".foundry-new-", dir=workspace_dir.parent))
+        try:
+            _initialize_project(stage / "proj", run_title, agent_count)
+            archived_to = _activate_project(stage / "proj", workspace_dir, runs_archive_dir, archive_label)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+    else:
+        _initialize_project(workspace_dir, run_title, agent_count)
+    return {"ok": True, "archived_to": archived_to, "workspace": str(workspace_dir), "arsenal": arsenal_info}
 
-    if new_run and workspace_dir.exists() and any(workspace_dir.iterdir()):
-        ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-        slug = _safe_slug(archive_label)
-        dst = runs_archive_dir / f"{ts}_{slug}"
+
+def _move_project(source: pathlib.Path, destination: pathlib.Path) -> None:
+    """Publish a whole tree. Even across volumes never copy into the live path."""
+    try:
+        source.rename(destination)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        temp = pathlib.Path(tempfile.mkdtemp(prefix=".foundry-move-", dir=destination.parent))
+        try:
+            shutil.copytree(source, temp / "proj", symlinks=True)
+            (temp / "proj").rename(destination)
+        finally:
+            shutil.rmtree(temp, ignore_errors=True)
+        # The complete copy is now authoritative. A cleanup failure must never
+        # report a failed activation after the new workspace is already visible.
+        shutil.rmtree(source, ignore_errors=True)
+
+
+def _activate_project(ready: pathlib.Path, workspace: pathlib.Path,
+                      archives: pathlib.Path, label: str) -> str:
+    """Archive only after successful preparation, and undo a failed publication."""
+    previous = None
+    existed = workspace.exists()
+    if existed and any(workspace.iterdir()):
+        stem = dt.datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + _safe_slug(label)
+        previous = archives / stem
         suffix = 1
-        while dst.exists():
-            dst = runs_archive_dir / f"{ts}_{slug}_{suffix}"
+        while previous.exists() or previous.is_symlink():
+            previous = archives / f"{stem}_{suffix}"
             suffix += 1
-        shutil.move(str(workspace_dir), str(dst))
-        archived_to = str(dst)
+        _move_project(workspace, previous)
+    elif existed:
+        workspace.rmdir()
+    try:
+        _move_project(ready, workspace)
+    except OSError:
+        if previous is not None:
+            _move_project(previous, workspace)
+        elif existed:
+            workspace.mkdir(exist_ok=True)
+        raise
+    return str(previous) if previous is not None else ""
 
+
+def _init_project_brain_text(run_title: str) -> str:
+    return (
+        f"# Project Brain — {run_title}\n\n"
+        "Keep this file concise and factual so every new round or Commander AI inherits verified state.\n\n"
+        "## Verified Implemented Features\n"
+        "- *(Pending initial build and verification)*\n\n"
+        "## Canonical Patterns & Do-Not-Copy Legacy\n"
+        "- *(Record the single preferred API/error/test pattern here and flag any legacy workarounds or dead code not to imitate)*\n\n"
+        "## Known Limits & Open Blockers\n"
+        "- *(None recorded yet)*\n\n"
+        "## Architecture Decisions & Next Steps\n"
+        "- Read `BOARD.md` and `CAPABILITY_MAP.md`, claim a non-overlapping slice, and verify with real tests.\n"
+    )
+
+
+def _import_project_brain_text(title: str, origin: str, source_kind: str, imported_files: int) -> str:
+    return (
+        f"# Project Brain — {title}\n\n"
+        f"Imported from {origin} {source_kind} project (`{imported_files}` files). "
+        "Audit existing architecture and tests before changing code.\n\n"
+        "## Verified Implemented Features\n"
+        "- *(Audit existing repository modules and record verified behavior here)*\n\n"
+        "## Canonical Patterns & Do-Not-Copy Legacy\n"
+        "- *(Lock the single preferred API/form/error/test pattern before editing; flag stale comments, dead code, or legacy workarounds not to copy)*\n\n"
+        "## Known Limits & Open Blockers\n"
+        "- *(None recorded yet)*\n\n"
+        "## Architecture Decisions & Next Steps\n"
+        "- Run existing test suite first, record baseline output, then execute requested changes surgically.\n"
+    )
+
+
+def _mark_generated_brain(workspace_dir: pathlib.Path) -> None:
+    """Remember the scaffold hash inside .git so a later edit still blocks pull."""
+    git_dir = workspace_dir / ".git"
+    path = workspace_dir / "PROJECT_BRAIN.md"
+    if not git_dir.is_dir() or git_dir.is_symlink() or path.is_symlink() or not path.is_file():
+        return
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    (git_dir / "foundry-brain-scaffold").write_text(digest + "\n", encoding="ascii")
+
+
+def _untracked_generated_brain(workspace_dir: pathlib.Path) -> bool:
+    """An untracked scaffold is not a user change until its bytes differ."""
+    path = workspace_dir / "PROJECT_BRAIN.md"
+    marker = workspace_dir / ".git" / "foundry-brain-scaffold"
+    if path.is_symlink() or marker.is_symlink() or not path.is_file() or not marker.is_file():
+        return False
+    tracked = _git(
+        workspace_dir, "ls-files", "--error-unmatch", "--", "PROJECT_BRAIN.md",
+        capture_output=True, check=False,
+    )
+    if tracked.returncode == 0:
+        return False
+    try:
+        current = hashlib.sha256(path.read_bytes()).hexdigest()
+        expected = marker.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return False
+    return bool(expected) and current == expected
+
+
+def _initialize_project(workspace_dir: pathlib.Path, run_title: str, agent_count: int) -> None:
     workspace_dir.mkdir(parents=True, exist_ok=True)
     (workspace_dir / "inbox").mkdir(exist_ok=True)
     (workspace_dir / "outbox").mkdir(exist_ok=True)
@@ -115,28 +225,21 @@ def init_workspace(
 
     brain = workspace_dir / "PROJECT_BRAIN.md"
     if not brain.is_file():
-        brain.write_text(
-            f"# Project Brain — {run_title}\n\n"
-            "Keep this file concise and factual so every new round or Commander AI inherits verified state.\n\n"
-            "## Verified Implemented Features\n"
-            "- *(Pending initial build and verification)*\n\n"
-            "## Canonical Patterns & Do-Not-Copy Legacy\n"
-            "- *(Record the single preferred API/error/test pattern here and flag any legacy workarounds or dead code not to imitate)*\n\n"
-            "## Known Limits & Open Blockers\n"
-            "- *(None recorded yet)*\n\n"
-            "## Architecture Decisions & Next Steps\n"
-            "- Read `BOARD.md` and `CAPABILITY_MAP.md`, claim a non-overlapping slice, and verify with real tests.\n",
-            encoding="utf-8",
-        )
+        brain.write_text(_init_project_brain_text(run_title), encoding="utf-8")
+        _mark_generated_brain(workspace_dir)
 
-    if not (workspace_dir / ".git").is_dir():
-        _git(workspace_dir, "init", "-q", check=False)
-        _git(workspace_dir, "config", "user.email", "foundry@darkbox.local", check=False)
-        _git(workspace_dir, "config", "user.name", "darkbox-foundry", check=False)
-        _git(workspace_dir, "add", "-A", check=False)
-        _git(workspace_dir, "commit", "-q", "-m", "init workspace", check=False)
+    _initialize_git(workspace_dir, "init workspace")
 
-    return {"ok": True, "archived_to": archived_to, "workspace": str(workspace_dir), "arsenal": arsenal_info}
+
+def _initialize_git(root: pathlib.Path, message: str) -> None:
+    if (root / ".git").is_dir():
+        return
+    for args in (("init", "-q"), ("config", "user.email", "foundry@darkbox.local"),
+                 ("config", "user.name", "darkbox-foundry")):
+        result = _git(root, *args, capture_output=True, check=False)
+        if result.returncode:
+            raise ValueError(f"Git {args[0]} failed (exit {result.returncode}).")
+    _commit_workspace(root, message)
 
 
 IMPORT_SKIP_DIRS = frozenset({
@@ -145,7 +248,62 @@ IMPORT_SKIP_DIRS = frozenset({
     "dist", "build", "target", ".tox",
 })
 _FORBIDDEN_IMPORT_NAMES = frozenset({".ssh", ".aws", ".gnupg", ".darkbox-profiles", ".kube", ".docker"})
-_SKIP_SECRET_FILES = frozenset({".env", ".env.local", ".env.production", ".env.prod"})
+_RUNTIME_ONLY_TOP = frozenset({"BOARD.md", "CAPABILITY_MAP.md", "inbox", "outbox"})
+_SECRET_GLOBS = (".env*", "*.pem", "*.key", *sorted(_FORBIDDEN_IMPORT_NAMES))
+
+
+def _private_name(name: str) -> bool:
+    return any(fnmatch.fnmatchcase(name.lower(), pattern) for pattern in _SECRET_GLOBS)
+
+
+def _nested_patterns(names: Sequence[str]) -> List[str]:
+    return [pattern for name in names for pattern in (f"**/{name}", f"**/{name}/**")]
+
+
+def _protected_patterns(include_runtime_files: bool) -> List[str]:
+    patterns = _nested_patterns(_SECRET_GLOBS)
+    if not include_runtime_files:
+        patterns.extend(sorted(_RUNTIME_ONLY_TOP))
+    return patterns
+
+
+def _check_profile_history(root: pathlib.Path, *, commit: str = "") -> None:
+    """Filtering a checkout cannot remove credentials already stored in Git objects."""
+    paths = [f":(top,glob,icase){p}" for p in _nested_patterns(sorted(_FORBIDDEN_IMPORT_NAMES))]
+    if not commit:
+        # Local imports preserve the index, including changes not committed yet.
+        staged = _git(root, "ls-files", "-z", "--", *paths, capture_output=True, check=False)
+        if staged.returncode or staged.stdout:
+            raise ValueError("Check Git index for credential or profile directories before importing.")
+    history = _git(root, "log", "--full-history", "-1", "--format=%H", commit or "--all", "--", *paths,
+                   capture_output=True, check=False)
+    if history.returncode or history.stdout.strip():
+        raise ValueError("Check Git history for credential or profile directories before importing or publishing.")
+
+
+def _commit_workspace(workspace_dir: pathlib.Path, message: str, *, include_runtime_files: bool = False,
+                      for_push: bool = False) -> int:
+    """Commit only deliverable changes, returning the number of staged paths."""
+    # Match at every depth, including an unborn branch and already staged entries.
+    patterns = _protected_patterns(include_runtime_files)
+
+    def run(*args: str) -> bytes:
+        result = _git(workspace_dir, *args, capture_output=True, check=False)
+        if result.returncode:
+            # Hook output can contain private data. Keep it out of HTTP responses.
+            raise ValueError(f"Git {args[0]} failed (exit {result.returncode}). Check the local repository and hooks.")
+        return result.stdout
+
+    run("reset", "-q", "--", *(f":(top,glob,icase){p}" for p in patterns))
+    run("add", "-A", "--", ".", *(f":(top,glob,icase,exclude){p}" for p in patterns))
+    count = run("diff", "--cached", "--name-only", "-z").count(b"\0")
+    if count:
+        if for_push:
+            # Also cover tracked build outputs and clean-filter results before
+            # creating a local commit that would prevent a simple clean retry.
+            _check_push_objects(workspace_dir, run("write-tree").strip().decode("ascii"))
+        run("commit", "-q", "-m", message)
+    return count
 
 
 def _validate_git_url(raw: str) -> str:
@@ -189,7 +347,7 @@ def _validate_local_import_dir(
     home = pathlib.Path.home().resolve()
     if resolved == resolved.parent or resolved == home:
         raise ValueError("Refusing to import filesystem root or $HOME directly.")
-    if any(part in _FORBIDDEN_IMPORT_NAMES for part in resolved.parts):
+    if any(part.lower() in _FORBIDDEN_IMPORT_NAMES for part in resolved.parts):
         raise ValueError("Refusing to import credential or profile directories.")
     for blocked in (workspace_dir.resolve(), runs_archive_dir.resolve(), arsenal_dir.resolve()):
         if resolved == blocked or blocked.is_relative_to(resolved):
@@ -208,7 +366,7 @@ def _copy_import_tree(src: pathlib.Path, dst: pathlib.Path) -> Tuple[int, List[s
         keep_dirs: List[str] = []
         for d in sorted(dirs):
             dp = root_p / d
-            if d in IMPORT_SKIP_DIRS or dp.is_symlink():
+            if d in IMPORT_SKIP_DIRS or _private_name(d) or dp.is_symlink():
                 skipped.append((rel_root / d).as_posix() + "/")
                 continue
             keep_dirs.append(d)
@@ -221,7 +379,7 @@ def _copy_import_tree(src: pathlib.Path, dst: pathlib.Path) -> Tuple[int, List[s
             if fp.is_symlink():
                 skipped.append(rel)
                 continue
-            if name in _SKIP_SECRET_FILES or (rel_root.parts[:1] == (".git",) and "hooks" in rel_root.parts):
+            if (_private_name(name) and name != ".env.example") or (rel_root.parts[:1] == (".git",) and "hooks" in rel_root.parts):
                 skipped.append(rel)
                 continue
             try:
@@ -231,6 +389,38 @@ def _copy_import_tree(src: pathlib.Path, dst: pathlib.Path) -> Tuple[int, List[s
             except OSError:
                 skipped.append(rel)
     return copied, skipped
+
+
+def _prepare_import(workspace_dir: pathlib.Path, eff_title: str, agent_count: int,
+                    source_kind: str, src_note: str, imported_files: int, skipped: int) -> None:
+    """Finish all fallible initialization inside the disposable staging directory."""
+    origin = "uploaded" if source_kind in ("zip", "folder_upload") else "existing"
+    (workspace_dir / "inbox").mkdir(exist_ok=True)
+    (workspace_dir / "outbox").mkdir(exist_ok=True)
+
+    board = workspace_dir / "BOARD.md"
+    if not board.is_file():
+        now_s = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        skip_note = f" Skipped {skipped} cache/symlink/secret entries." if skipped else ""
+        board.write_text(
+            f"# Shared Message Board — {eff_title}\n"
+            f"- Imported ({source_kind}): {src_note} at `{now_s}` ({imported_files} files).{skip_note}\n\n"
+            f"## [Round 000]\n"
+            f"Existing project imported into workspace. All {agent_count} peer agents share this workspace, `BOARD.md`, `PROJECT_BRAIN.md`, and `$EVO_ARSENAL`.\n"
+            f"Read existing code, `PROJECT_BRAIN.md`, and tests FIRST before making surgical edits.\n"
+            f"Write your round update to `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` after each round).\n\n",
+            encoding="utf-8",
+        )
+
+    brain = workspace_dir / "PROJECT_BRAIN.md"
+    if not brain.is_file():
+        brain.write_text(
+            _import_project_brain_text(eff_title, origin, source_kind, imported_files),
+            encoding="utf-8",
+        )
+        _mark_generated_brain(workspace_dir)
+
+    _initialize_git(workspace_dir, f"import {eff_title}")
 
 
 def import_project(
@@ -281,7 +471,7 @@ def import_project(
             if r.returncode != 0:
                 err_tail = ((r.stderr or r.stdout or "").strip().splitlines() or ["git clone failed"])[-1][:180]
                 raise ValueError(f"Git clone failed: {err_tail}")
-            # Remove any symlinks or cache directories pulled in by git clone
+            # Remove symlinks from the checkout. Check tracked profile paths below.
             for p in list(stage_dir.rglob("*")):
                 if p.is_symlink():
                     skipped.append(p.relative_to(stage_dir).as_posix())
@@ -294,65 +484,16 @@ def import_project(
             inferred_name = src_dir.name
             imported_files, skipped = _copy_import_tree(src_dir, stage_dir)
 
-        eff_title = (run_title or "").strip() or inferred_name or "Imported Project"
-        archived_to = ""
-        if workspace_dir.exists() and any(workspace_dir.iterdir()):
-            ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-            slug = _safe_slug(archive_label)
-            dst = runs_archive_dir / f"{ts}_{slug}"
-            suffix = 1
-            while dst.exists():
-                dst = runs_archive_dir / f"{ts}_{slug}_{suffix}"
-                suffix += 1
-            shutil.move(str(workspace_dir), str(dst))
-            archived_to = str(dst)
-        elif workspace_dir.exists():
-            shutil.rmtree(workspace_dir)
+        if (stage_dir / ".git").is_dir():
+            # Preserve history only when the import can safely keep it intact.
+            _check_profile_history(stage_dir)
 
-        shutil.move(str(stage_dir), str(workspace_dir))
+        eff_title = (run_title or "").strip() or inferred_name or "Imported Project"
+        src_note = raw if source_kind == "git" else pathlib.Path(raw).name
+        _prepare_import(stage_dir, eff_title, agent_count, source_kind, f"`{src_note}`", imported_files, len(skipped))
+        archived_to = _activate_project(stage_dir, workspace_dir, runs_archive_dir, archive_label)
     finally:
         shutil.rmtree(stage_root, ignore_errors=True)
-
-    (workspace_dir / "inbox").mkdir(exist_ok=True)
-    (workspace_dir / "outbox").mkdir(exist_ok=True)
-
-    board = workspace_dir / "BOARD.md"
-    if not board.is_file():
-        now_s = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        src_note = raw if source_kind == "git" else pathlib.Path(raw).name
-        skip_note = f" Skipped {len(skipped)} cache/symlink/secret entries." if skipped else ""
-        board.write_text(
-            f"# Shared Message Board — {eff_title}\n"
-            f"- Imported ({source_kind}): `{src_note}` at `{now_s}` ({imported_files} files).{skip_note}\n\n"
-            f"## [Round 000]\n"
-            f"Existing project imported into workspace. All {agent_count} peer agents share this workspace, `BOARD.md`, `PROJECT_BRAIN.md`, and `$EVO_ARSENAL`.\n"
-            f"Read existing code, `PROJECT_BRAIN.md`, and tests FIRST before making surgical edits.\n"
-            f"Write your round update to `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` after each round).\n\n",
-            encoding="utf-8",
-        )
-
-    brain = workspace_dir / "PROJECT_BRAIN.md"
-    if not brain.is_file():
-        brain.write_text(
-            f"# Project Brain — {eff_title}\n\n"
-            f"Imported from existing {source_kind} project (`{imported_files}` files). Audit existing architecture and tests before changing code.\n\n"
-            "## Verified Implemented Features\n"
-            "- *(Audit existing repository modules and record verified behavior here)*\n\n"
-            "## Canonical Patterns & Do-Not-Copy Legacy\n"
-            "- *(Lock the single preferred API/form/error/test pattern before editing; flag stale comments, dead code, or legacy workarounds not to copy)*\n\n"
-            "## Known Limits & Open Blockers\n"
-            "- *(None recorded yet)*\n\n"
-            "## Architecture Decisions & Next Steps\n"
-            "- Run existing test suite first, record baseline output, then execute requested changes surgically.\n",
-            encoding="utf-8",
-        )
-
-    if not (workspace_dir / ".git").is_dir():
-        _git(workspace_dir, "init", "-q", check=False)
-        _git(workspace_dir, "config", "user.email", "foundry@darkbox.local", check=False)
-        _git(workspace_dir, "config", "user.name", "darkbox-foundry", check=False)
-        _git(workspace_dir, "add", "-A", check=False)
-        _git(workspace_dir, "commit", "-q", "-m", f"import {eff_title}", check=False)
 
     return {
         "ok": True,
@@ -376,9 +517,9 @@ def _safe_upload_relpath(raw: str) -> Optional[pathlib.PurePosixPath]:
     parts = [p for p in clean.split("/") if p and p != "."]
     if not parts or any(p == ".." for p in parts):
         return None
-    if any(p in IMPORT_SKIP_DIRS or p == ".git" for p in parts[:-1]):
+    if any(p in IMPORT_SKIP_DIRS or p == ".git" or _private_name(p) for p in parts[:-1]):
         return None
-    if parts[-1] in _SKIP_SECRET_FILES or parts[-1] in IMPORT_SKIP_DIRS:
+    if (_private_name(parts[-1]) and parts[-1] != ".env.example") or parts[-1] in IMPORT_SKIP_DIRS:
         return None
     return pathlib.PurePosixPath(*parts)
 
@@ -456,8 +597,8 @@ def import_uploaded_project(
     parent.mkdir(parents=True, exist_ok=True)
     stage_root = pathlib.Path(tempfile.mkdtemp(prefix=".foundry-upload-", dir=str(parent)))
     stage_dir = stage_root / "proj"
-    stage_dir.mkdir(parents=True, exist_ok=True)
     try:
+        stage_dir.mkdir(parents=True, exist_ok=True)
         stage_resolved = stage_dir.resolve()
         for rel_s, data in raw_entries:
             dest = (stage_dir / rel_s).resolve()
@@ -468,61 +609,11 @@ def import_uploaded_project(
             dest.write_bytes(data)
 
         eff_title = (run_title or "").strip() or inferred_name or "Uploaded Project"
-        archived_to = ""
-        if workspace_dir.exists() and any(workspace_dir.iterdir()):
-            ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-            slug = _safe_slug(archive_label)
-            dst = runs_archive_dir / f"{ts}_{slug}"
-            suffix = 1
-            while dst.exists():
-                dst = runs_archive_dir / f"{ts}_{slug}_{suffix}"
-                suffix += 1
-            shutil.move(str(workspace_dir), str(dst))
-            archived_to = str(dst)
-        elif workspace_dir.exists():
-            shutil.rmtree(workspace_dir)
-
-        shutil.move(str(stage_dir), str(workspace_dir))
+        source_kind = "zip" if zip_bytes is not None else "folder_upload"
+        _prepare_import(stage_dir, eff_title, agent_count, source_kind, "browser upload", len(raw_entries), skipped)
+        archived_to = _activate_project(stage_dir, workspace_dir, runs_archive_dir, archive_label)
     finally:
         shutil.rmtree(stage_root, ignore_errors=True)
-
-    (workspace_dir / "inbox").mkdir(exist_ok=True)
-    (workspace_dir / "outbox").mkdir(exist_ok=True)
-    source_kind = "zip" if zip_bytes is not None else "folder_upload"
-    board = workspace_dir / "BOARD.md"
-    if not board.is_file():
-        now_s = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        skip_note = f" Skipped {skipped} cache/symlink/secret entries." if skipped else ""
-        board.write_text(
-            f"# Shared Message Board — {eff_title}\n"
-            f"- Imported ({source_kind}): browser upload at `{now_s}` ({len(raw_entries)} files).{skip_note}\n\n"
-            f"## [Round 000]\n"
-            f"Existing project imported into workspace. All {agent_count} peer agents share this workspace, `BOARD.md`, `PROJECT_BRAIN.md`, and `$EVO_ARSENAL`.\n"
-            f"Read existing code, `PROJECT_BRAIN.md`, and tests FIRST before making surgical edits.\n"
-            f"Write your round update to `inbox/r<ROUND>_<agent_id>.md` (merged into `BOARD.md` after each round).\n\n",
-            encoding="utf-8",
-        )
-    brain = workspace_dir / "PROJECT_BRAIN.md"
-    if not brain.is_file():
-        brain.write_text(
-            f"# Project Brain — {eff_title}\n\n"
-            f"Imported from uploaded {source_kind} project (`{len(raw_entries)}` files). Audit existing architecture and tests before changing code.\n\n"
-            "## Verified Implemented Features\n"
-            "- *(Audit existing repository modules and record verified behavior here)*\n\n"
-            "## Canonical Patterns & Do-Not-Copy Legacy\n"
-            "- *(Lock the single preferred API/form/error/test pattern before editing; flag stale comments, dead code, or legacy workarounds not to copy)*\n\n"
-            "## Known Limits & Open Blockers\n"
-            "- *(None recorded yet)*\n\n"
-            "## Architecture Decisions & Next Steps\n"
-            "- Run existing test suite first, record baseline output, then execute requested changes surgically.\n",
-            encoding="utf-8",
-        )
-
-    _git(workspace_dir, "init", "-q", check=False)
-    _git(workspace_dir, "config", "user.email", "foundry@darkbox.local", check=False)
-    _git(workspace_dir, "config", "user.name", "darkbox-foundry", check=False)
-    _git(workspace_dir, "add", "-A", check=False)
-    _git(workspace_dir, "commit", "-q", "-m", f"import {eff_title}", check=False)
 
     return {
         "ok": True,
@@ -595,20 +686,7 @@ def switch_run(
     target = resolve_archived_run(runs_archive_dir, run_name)
     if target is None:
         return {"ok": False, "error": f"Archived run not found: {run_name}"}
-    saved_to = ""
-    if workspace_dir.exists() and any(workspace_dir.iterdir()):
-        ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-        slug = _safe_slug(save_current_as)
-        dst = runs_archive_dir / f"{ts}_{slug}"
-        suffix = 1
-        while dst.exists():
-            dst = runs_archive_dir / f"{ts}_{slug}_{suffix}"
-            suffix += 1
-        shutil.move(str(workspace_dir), str(dst))
-        saved_to = str(dst)
-    elif workspace_dir.exists():
-        shutil.rmtree(workspace_dir)
-    shutil.move(str(target), str(workspace_dir))
+    saved_to = _activate_project(target, workspace_dir, runs_archive_dir, save_current_as)
     return {"ok": True, "activated": run_name, "previous_saved_to": saved_to}
 
 
@@ -703,15 +781,7 @@ def merge_inbox_and_commit(workspace_dir: pathlib.Path, round_num: int) -> Dict[
             with board.open("a", encoding="utf-8") as fh:
                 fh.write("\n".join(parts) + "\n")
 
-    st = _git(workspace_dir, "status", "--porcelain", capture_output=True, text=True).stdout
-    code_changes = 0
-    for ln in st.splitlines():
-        rel = ln[3:].strip().strip('"')
-        if rel and rel not in ("BOARD.md", "CAPABILITY_MAP.md") and not rel.startswith("inbox/"):
-            code_changes += 1
-
-    _git(workspace_dir, "add", "-A", check=False)
-    _git(workspace_dir, "commit", "-q", "-m", f"round {round_num:03d}", check=False)
+    code_changes = _commit_workspace(workspace_dir, f"round {round_num:03d}")
     return {
         "ok": True,
         "merged_count": len(merged),
@@ -721,7 +791,6 @@ def merge_inbox_and_commit(workspace_dir: pathlib.Path, round_num: int) -> Dict[
     }
 
 
-_RUNTIME_ONLY_TOP = frozenset({"BOARD.md", "CAPABILITY_MAP.md", "inbox", "outbox"})
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
 _SSH_SCP_REMOTE_RE = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._/@-]+$")
 
@@ -1110,12 +1179,15 @@ def _classify_dirty_files(workspace_dir: pathlib.Path) -> Tuple[List[str], List[
     runtime_dirty: List[str] = []
     if res.returncode != 0:
         return code_dirty, runtime_dirty
+    skip_brain = _untracked_generated_brain(workspace_dir)
     for raw in res.stdout.splitlines():
         if len(raw) < 4:
             continue
         rel = raw[3:].strip().strip('"')
         if " -> " in rel:
             rel = rel.split(" -> ", 1)[1].strip().strip('"')
+        if skip_brain and rel == "PROJECT_BRAIN.md":
+            continue
         top = rel.split("/", 1)[0]
         if top in _RUNTIME_ONLY_TOP or rel in _RUNTIME_ONLY_TOP:
             runtime_dirty.append(rel)
@@ -1231,15 +1303,26 @@ def git_pull_workspace(
         if ref_check.returncode != 0:
             raise ValueError(f"Remote branch `origin/{target_branch}` not found.")
 
-        merge = _git(
-            workspace_dir, "merge", "--ff-only", f"origin/{target_branch}",
-            capture_output=True, text=True, timeout=30, env=env, check=False,
-        )
-        if merge.returncode != 0:
-            err = scrub(((merge.stderr or merge.stdout or "").strip().splitlines() or ["git merge --ff-only failed"])[-1])[:220]
-            raise ValueError(
-                f"Cannot fast-forward cleanly ({err}). Push your local branch or start a New Project from GitHub instead."
+        # Park only the untouched scaffold. A remote PROJECT_BRAIN.md must be
+        # able to land; any other uncommitted path already blocked this pull.
+        brain_path = workspace_dir / "PROJECT_BRAIN.md"
+        parked_brain: Optional[str] = None
+        try:
+            if _untracked_generated_brain(workspace_dir):
+                parked_brain = brain_path.read_text(encoding="utf-8")
+                brain_path.unlink()
+            merge = _git(
+                workspace_dir, "merge", "--ff-only", f"origin/{target_branch}",
+                capture_output=True, text=True, timeout=30, env=env, check=False,
             )
+            if merge.returncode != 0:
+                err = scrub(((merge.stderr or merge.stdout or "").strip().splitlines() or ["git merge --ff-only failed"])[-1])[:220]
+                raise ValueError(
+                    f"Cannot fast-forward cleanly ({err}). Push your local branch or start a New Project from GitHub instead."
+                )
+        finally:
+            if parked_brain is not None and not brain_path.exists():
+                brain_path.write_text(parked_brain, encoding="utf-8")
 
     new_head_res = _git(workspace_dir, "rev-parse", "--short", "HEAD", capture_output=True, text=True, check=False)
     new_head = new_head_res.stdout.strip() if new_head_res.returncode == 0 else ""
@@ -1265,6 +1348,38 @@ def git_pull_workspace(
     }
 
 
+def _check_push_objects(root: pathlib.Path, commit_id: str) -> None:
+    """Scan every unique reachable object, even if origin tracking refs are stale."""
+    from .judge import scan_secret_stream
+
+    error = "Secret hygiene check blocked push. Could not verify Git history."
+    # Only object IDs cross this pipe. Never parse filenames as line delimiters.
+    listing = _git_command(root, "--no-replace-objects", "rev-list", "--objects", "--no-object-names", commit_id)
+    batch = _git_command(root, "--no-replace-objects", "cat-file", "--batch")
+    try:
+        with subprocess.Popen(listing, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as ids:
+            with subprocess.Popen(batch, cwd=root, stdin=ids.stdout, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL) as reader:
+                ids.stdout.close()
+                stream = reader.stdout
+                count = 0
+                while header := stream.readline(128):
+                    fields = header.split()
+                    if len(fields) != 3 or not fields[2].isdigit() or (not count and fields[0] != commit_id.encode()):
+                        raise ValueError(error)
+                    labels = scan_secret_stream(stream, int(fields[2]))
+                    if stream.read(1) != b"\n":
+                        raise ValueError(error)
+                    if labels:
+                        oid = fields[0][:12].decode("ascii")
+                        raise ValueError(f"Secret hygiene check blocked push ({labels[0]} in Git history, object {oid}).")
+                    count += 1
+                if not count or reader.wait() or ids.wait():
+                    raise ValueError(error)
+    except (EOFError, OSError) as exc:
+        raise ValueError(error) from exc
+
+
 def git_push_workspace(
     workspace_dir: pathlib.Path,
     *,
@@ -1276,7 +1391,7 @@ def git_push_workspace(
     allow_local_remote: bool = False,
 ) -> Dict[str, Any]:
     """Safely commit code changes (with secret-hygiene gate) and push non-force to Git remote."""
-    from .judge import scan_secret_hygiene
+    from .judge import SECRET_PATTERNS, scan_secret_hygiene
 
     if not workspace_dir.is_dir():
         raise ValueError("Workspace directory not found.")
@@ -1314,52 +1429,41 @@ def git_push_workspace(
     cur_branch = cur_branch_res.stdout.strip() if cur_branch_res.returncode == 0 else "main"
     eff_branch = _validate_git_branch(target_branch) if target_branch.strip() else f"darkbox/sync-{dt.datetime.now().strftime('%Y%m%d-%H%M')}"
 
-    has_head = _git(workspace_dir, "rev-parse", "--verify", "HEAD", capture_output=True, text=True, check=False).returncode == 0
-    # Stage workspace changes, excluding untracked runtime files and .env secrets.
-    tracked_runtime = set()
-    if not include_runtime_files and has_head:
-        for rt in _RUNTIME_ONLY_TOP:
-            chk = _git(workspace_dir, "ls-files", "--error-unmatch", rt, capture_output=True, text=True, check=False)
-            if chk.returncode == 0:
-                tracked_runtime.add(rt)
+    msg = str(commit_message or "").strip()[:160] or f"DarkBox Foundry AI update ({eff_branch})"
+    if any(pattern.search(value) for _, pattern in SECRET_PATTERNS for value in (msg, eff_branch)):
+        raise ValueError("Secret hygiene check blocked push. Check the branch and commit message.")
+    committed = bool(_commit_workspace(workspace_dir, msg, include_runtime_files=include_runtime_files, for_push=True))
+    revision = _git(workspace_dir, "rev-parse", "--verify", "HEAD", capture_output=True, text=True)
+    if revision.returncode:
+        raise ValueError("Nothing to commit in workspace before pushing.")
+    commit_id = revision.stdout.strip()
 
-    _git(workspace_dir, "add", "-A", check=False)
-    unstage_paths: List[str] = list(_SKIP_SECRET_FILES)
-    if not include_runtime_files:
-        for rt in _RUNTIME_ONLY_TOP:
-            if rt not in tracked_runtime:
-                unstage_paths.append(rt)
-    for rel_path in unstage_paths:
-        if has_head:
-            _git(workspace_dir, "reset", "-q", "HEAD", "--", rel_path, check=False)
-        else:
-            _git(workspace_dir, "rm", "-q", "--cached", "-r", "--ignore-unmatch", "--", rel_path, check=False)
-
-    staged_diff = (
-        _git(workspace_dir, "diff", "--cached", "--quiet", check=False).returncode != 0
-        if has_head
-        else bool(_git(workspace_dir, "ls-files", "--cached", capture_output=True, text=True, check=False).stdout.strip())
+    # A file deleted from the working tree may still be in an older local
+    # snapshot. Never publish that history or rewrite it on the user's behalf.
+    history = _git(
+        workspace_dir, "log", "--full-history", "-1", "--format=%H", commit_id,
+        "--not", "--remotes=origin", "--",
+        *(f":(top,glob,icase){p}" for p in _protected_patterns(include_runtime_files)),
+        ":(top,glob,exclude)**/.env.example", capture_output=True, check=False,
     )
-    committed = False
-    if staged_diff or not has_head:
-        msg = str(commit_message or "").strip()[:160] or f"DarkBox Foundry AI update ({eff_branch})"
-        c_res = _git(workspace_dir, "commit", "-q", "-m", msg, capture_output=True, text=True, check=False)
-        if c_res.returncode == 0:
-            committed = True
-        elif not has_head:
-            raise ValueError("Nothing to commit in workspace before pushing.")
+    if history.returncode or history.stdout.strip():
+        raise ValueError("Git push blocked. Check local history for private or runtime files before publishing.")
 
+    # Even an existing remote ref or a template called .env.example must
+    # never exempt a credential directory from the history check.
+    _check_profile_history(workspace_dir, commit=commit_id)
+    _check_push_objects(workspace_dir, commit_id)
     gh_args = _gh_credential_git_args(remote_raw, token)
     with _ephemeral_git_env(token) as (env, scrub):
         push = _git(
-            workspace_dir, *gh_args, "push", "origin", f"HEAD:refs/heads/{eff_branch}",
+            workspace_dir, *gh_args, "push", "--no-follow-tags", "origin", f"{commit_id}:refs/heads/{eff_branch}",
             capture_output=True, text=True, timeout=90, env=env, check=False,
         )
         if push.returncode != 0:
             err = scrub(((push.stderr or push.stdout or "").strip().splitlines() or ["git push failed"])[-1])[:220]
             raise ValueError(f"Git push failed: {err}")
 
-    head = _git(workspace_dir, "rev-parse", "--short", "HEAD", capture_output=True, text=True, check=False).stdout.strip()
+    head = _git(workspace_dir, "rev-parse", "--short", commit_id, capture_output=True, text=True, check=True).stdout.strip()
     safe_remote = _sanitize_remote_url(remote_raw)
     pr_url = _github_compare_url(safe_remote, eff_branch, default_branch=cur_branch or "main")
     inject_board_note(
@@ -1378,8 +1482,19 @@ def git_push_workspace(
     }
 
 
+class ZipSecretError(ValueError):
+    """Expose only a relative filename and line, never the matching text."""
+
+    def __init__(self, filename: str, line: int, label: str):
+        super().__init__(f"Secret hygiene check blocked ZIP export ({label}). Remove secrets first.")
+        self.filename = filename
+        self.line = line
+
+
 def export_workspace_zip(workspace_dir: pathlib.Path, *, max_bytes: int = 80 * 1024 * 1024) -> bytes:
-    """Package active workspace files into a clean .zip archive (skipping .git, caches, symlinks, and .env secrets)."""
+    """Filter paths, then check the exact bytes archived against the shared secret rules."""
+    from .judge import SECRET_PATTERNS, redact_secret_patterns
+
     if not workspace_dir.is_dir():
         raise ValueError("Workspace directory not found.")
     buf = io.BytesIO()
@@ -1391,23 +1506,35 @@ def export_workspace_zip(workspace_dir: pathlib.Path, *, max_bytes: int = 80 * 1
             keep_dirs = []
             for d in sorted(dirs):
                 dp = root_p / d
-                if d == ".git" or d in IMPORT_SKIP_DIRS or dp.is_symlink():
+                if d == ".git" or d in IMPORT_SKIP_DIRS or _private_name(d) or dp.is_symlink():
                     continue
-                if rel_root.parts == ("inbox",) and d == "_merged":
+                if not rel_root.parts and d in _RUNTIME_ONLY_TOP:
                     continue
                 keep_dirs.append(d)
             dirs[:] = keep_dirs
             for name in sorted(files):
                 fp = root_p / name
-                if fp.is_symlink() or name in _SKIP_SECRET_FILES or not fp.is_file():
+                if not rel_root.parts and name in _RUNTIME_ONLY_TOP:
                     continue
-                try:
-                    size = fp.stat().st_size
-                except OSError:
+                if fp.is_symlink() or _private_name(name) or not fp.is_file():
                     continue
-                total += size
+                arcname = (rel_root / name).as_posix()
+                info = zipfile.ZipInfo.from_file(fp, arcname, strict_timestamps=False)
+                remaining = max_bytes - total
+                if info.file_size > remaining:
+                    raise ValueError("Workspace exceeds 80 MB export limit.")
+                # No extension or small-file cutoff here. Archive the checked
+                # buffer rather than reopening the path after the scan.
+                with fp.open("rb") as stream:
+                    payload = stream.read(remaining + 1)
+                total += len(payload)
                 if total > max_bytes:
                     raise ValueError("Workspace exceeds 80 MB export limit.")
-                arcname = (rel_root / name).as_posix()
-                zf.write(fp, arcname)
+                text = payload.decode("utf-8", errors="replace")
+                for label, pattern in SECRET_PATTERNS:
+                    match = pattern.search(text)
+                    if match:
+                        safe_name = redact_secret_patterns(arcname)
+                        raise ZipSecretError(safe_name, text.count("\n", 0, match.start()) + 1, label)
+                zf.writestr(info, payload, compress_type=zipfile.ZIP_DEFLATED)
     return buf.getvalue()

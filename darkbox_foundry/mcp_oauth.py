@@ -29,17 +29,20 @@ from .http_body import read_http_body
 
 
 _CONSENT_HTML = """<!doctype html>
-<html lang="en">
+<html lang="{lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Authorize MCP Client — DarkBox Foundry</title>
+<title>{page_title}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23ff6b2c' d='M2 5h32l-5 7H7zM8 15h20l-5 7h-2v9h-6v-9h-2z'/%3E%3C/svg%3E">
 <style>
   :root{{color-scheme:dark}}
-  body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0e11;color:#f5f2eb;font:14px/1.5 "Segoe UI",system-ui,sans-serif;padding:20px}}
-  .card{{width:min(440px,100%);background:#15171c;border:1px solid #353841;border-top:3px solid #f59e0b;border-radius:12px;padding:24px;box-shadow:0 24px 64px rgba(0,0,0,.6)}}
+  body{{margin:0;min-height:100vh;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;background:#0d0e11;color:#f5f2eb;font:14px/1.5 "Segoe UI",system-ui,sans-serif;padding:20px}}
+  .card{{box-sizing:border-box;width:min(550px,100%);background:#15171c;border:1px solid #353841;border-top:3px solid #f59e0b;border-radius:12px;padding:24px;box-shadow:0 24px 64px rgba(0,0,0,.6)}}
   h1{{margin:0 0 6px;font-size:20px;color:#fff}}
   .sub{{margin:0 0 16px;color:#b4b7c0;font-size:13px}}
+  .hint{{margin:6px 0 0;color:#b4b7c0;font-size:12.5px;line-height:1.45}}
+  .hint code{{white-space:nowrap;font:.92em ui-monospace,monospace;color:#ffbf65;background:#27282a;padding:1px 4px;border-radius:4px}}
   .meta{{background:#0d0e11;border:1px solid #2a2d36;border-radius:8px;padding:12px;margin-bottom:16px;font-size:13px}}
   .meta div{{margin:4px 0;word-break:break-all}}
   .meta b{{color:#ffb34d}}
@@ -48,31 +51,74 @@ _CONSENT_HTML = """<!doctype html>
   .err{{margin:10px 0 0;padding:8px 10px;border-radius:8px;background:#2f1318;border:1px solid #ef4444;color:#fecaca;font-size:13px}}
   .row{{display:flex;gap:10px;margin-top:16px}}
   button{{flex:1;padding:10px 14px;border-radius:8px;border:1px solid #454a57;font-weight:700;cursor:pointer;font-size:14px}}
-  .approve{{background:linear-gradient(#ffba51,#f59e0b);border-color:#ffc16b;color:#181006}}
+  .approve{{flex:1.6;background:linear-gradient(#ffba51,#f59e0b);border-color:#ffc16b;color:#181006}}
+  @media(max-width:360px){{.row{{flex-direction:column}}}}
   .deny{{background:#1c1f26;color:#d5d7dc}}
 </style>
 </head>
 <body>
 <form class="card" method="POST" action="/oauth/authorize">
-  <h1>DarkBox Foundry MCP Access</h1>
-  <p class="sub">An external AI client is requesting access to your 12 DarkBox MCP tools (projects, runs, verdicts, screenshots).</p>
+  <h1>{heading}</h1>
+  <p class="sub">{subtitle}</p>
   <div class="meta">
-    <div><b>Client:</b> {client_name}</div>
-    <div><b>Callback host:</b> {redirect_host}</div>
-    <div><b>Scope:</b> {scope}</div>
+    <div><b>{client_label}</b> {client_name}</div>
+    <div><b>{callback_label}</b> {redirect_host}</div>
+    <div><b>{scope_label}</b> {scope}</div>
   </div>
   {hidden_fields}
-  <label for="operator_token">Enter your DarkBox MCP Token to approve</label>
-  <input id="operator_token" name="operator_token" type="password" autocomplete="off" required autofocus placeholder="Paste DarkBox MCP token">
+  <label for="operator_token">{token_label}</label>
+  <input id="operator_token" name="operator_token" type="password" autocomplete="off" required autofocus placeholder="{token_placeholder}">
+  <p class="hint">{token_hint}</p>
   {error_block}
   <div class="row">
-    <button class="deny" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
-    <button class="approve" type="submit" name="decision" value="approve">Authorize &amp; Connect</button>
+    <button class="deny" type="submit" name="decision" value="deny" formnovalidate>{deny_label}</button>
+    <button class="approve" type="submit" name="decision" value="approve">{approve_label}</button>
   </div>
 </form>
 </body>
 </html>
 """
+
+_CONSENT_COPY = {
+    "en": {
+        "page_title": "Authorize MCP Client — DarkBox Foundry",
+        "heading": "DarkBox Foundry MCP Access",
+        "subtitle": "An external AI client is requesting access to your 12 DarkBox MCP tools (projects, runs, verdicts, screenshots).",
+        "client_label": "Client:",
+        "callback_label": "Callback host:",
+        "scope_label": "Scope:",
+        "token_label": "Enter your DarkBox MCP Token to approve",
+        "token_placeholder": "Paste DarkBox MCP token",
+        "token_hint": "Find this token in <code>ops_room/mcp.token</code> or <code>FOUNDRY_MCP_TOKEN</code> / <code>--mcp-token</code> on the DarkBox host.",
+        "deny_label": "Deny",
+        "approve_label": "Authorize &amp; Connect",
+        "invalid_token": "Invalid DarkBox MCP token.",
+    },
+    "vi": {
+        "page_title": "Cấp quyền máy khách MCP — DarkBox Foundry",
+        "heading": "Cấp quyền truy cập MCP DarkBox Foundry",
+        "subtitle": "Một ứng dụng AI bên ngoài đang xin quyền truy cập 12 công cụ MCP của DarkBox (dự án, lượt chạy, biên bản chấm, ảnh chụp).",
+        "client_label": "Ứng dụng:",
+        "callback_label": "Máy chủ gọi lại:",
+        "scope_label": "Phạm vi:",
+        "token_label": "Nhập mã MCP DarkBox để phê duyệt",
+        "token_placeholder": "Dán mã MCP DarkBox",
+        "token_hint": "Lấy mã tại <code>ops_room/mcp.token</code> hoặc biến <code>FOUNDRY_MCP_TOKEN</code> / <code>--mcp-token</code> trên máy chạy DarkBox.",
+        "deny_label": "Từ chối",
+        "approve_label": "Cấp quyền &amp; Kết nối",
+        "invalid_token": "Mã MCP DarkBox không hợp lệ.",
+    },
+}
+
+
+def _consent_lang(handler: Any, params: Dict[str, str]) -> str:
+    raw = str(params.get("lang") or "").strip().lower()
+    if raw in ("vi", "en"):
+        return raw
+    accept = str(handler.headers.get("Accept-Language") or "").lower()
+    if accept.startswith("vi") or ",vi" in accept:
+        return "vi"
+    return "en"
 
 
 def _is_valid_redirect_uri(uri: str) -> bool:
@@ -297,8 +343,10 @@ class MCPOAuthProvider:
         if err or client is None:
             _send_html(handler, 400, f"<h1>Invalid OAuth request</h1><p>{html.escape(err or 'Bad request')}</p>")
             return
+        lang = _consent_lang(handler, params)
+        copy = _CONSENT_COPY[lang]
         keep_keys = ("client_id", "redirect_uri", "response_type", "scope", "state",
-                     "code_challenge", "code_challenge_method", "resource")
+                     "code_challenge", "code_challenge_method", "resource", "lang")
         hidden = "\n".join(
             f'<input type="hidden" name="{html.escape(k)}" value="{html.escape(params.get(k, ""))}">'
             for k in keep_keys if params.get(k)
@@ -306,11 +354,13 @@ class MCPOAuthProvider:
         redirect_host = urllib.parse.urlsplit(params.get("redirect_uri", "")).netloc
         error_block = f'<div class="err">{html.escape(error_msg)}</div>' if error_msg else ""
         page = _CONSENT_HTML.format(
+            lang=lang,
             client_name=html.escape(str(client.get("client_name") or client["client_id"])),
             redirect_host=html.escape(redirect_host),
             scope=html.escape(params.get("scope") or "mcp"),
             hidden_fields=hidden,
             error_block=error_block,
+            **copy,
         )
         _send_html(handler, status, page)
 
@@ -335,7 +385,8 @@ class MCPOAuthProvider:
             return
         supplied = params.get("operator_token", "").strip()
         if not self.master_token or not secrets.compare_digest(supplied.encode("utf-8"), self.master_token.encode("utf-8")):
-            self._render_authorize(handler, params, error_msg="Invalid DarkBox MCP token.", status=403)
+            lang = _consent_lang(handler, params)
+            self._render_authorize(handler, params, error_msg=_CONSENT_COPY[lang]["invalid_token"], status=403)
             return
         code = secrets.token_urlsafe(32)
         with self._lock:

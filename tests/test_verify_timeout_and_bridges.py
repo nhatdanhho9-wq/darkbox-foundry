@@ -96,5 +96,20 @@ class VerifyTimeoutActionDedupAndBridgesTests(unittest.TestCase):
         self.assertFalse(mod.validate_adb_args(["shell", "su -c id"])[0])
 
 
+    def test_hud_completion_toasts_and_failed_worker_badge(self) -> None:
+        from darkbox_foundry.hud import HUD_HTML
+
+        for marker in (
+            "#agents .failed .role-state",
+            "r.status==='failed'",
+            "'FAILED':'LỖI'",
+            "prevRunningState===true&&!d.running",
+            "Council review finished",
+            "Command Advisor updated the recommended plan.",
+            "Hội đồng đã chấm xong ($1) — Cố Vấn đang tổng hợp đề xuất mới…",
+            "Cố Vấn Điều Hành đã cập nhật đề xuất mới.",
+        ):
+            self.assertIn(marker, HUD_HTML, f"Missing HUD UX marker: {marker!r}")
+
 if __name__ == "__main__":
     unittest.main()

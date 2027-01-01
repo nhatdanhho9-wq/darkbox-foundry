@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.4.4 — AI Bootstrap Playbook
+# DarkBox Foundry v0.4.5 — AI Bootstrap Playbook
 
 > **Audience:** Developers or operators handing this repo to an AI assistant (`agy`, `claude`, `codex`, `grok`, or `opencode`) to audit the host, configure `>= 2` CLI slots, attach custom tools/environments, and run a verified loop.
 > **Zero external Python runtime deps** (`Python >= 3.11` stdlib, Apache-2.0). **BYOS:** users remain responsible for vendor CLI Terms of Service and rate limits. **Shared Arsenal:** `arsenal_dir` (default `./evo-arsenal`, mounted at `/arsenal` in Docker, exported as `$EVO_ARSENAL`) stores persistent local `bin/`, `lib/`, and `skills/`.
@@ -25,7 +25,7 @@ DarkBox Foundry is a **Dual-Zone Multi-CLI Agent Factory** with explicit, audite
    - **`--backend local`:** NOT a filesystem or network sandbox — isolates `HOME`/`CODEX_HOME` only and shares the host filesystem and network.
 3. **Zone 2 (Host Verification & Judge Council — `judge.py`, `doctor.py`):** Set `[foundry].judge_backend = "docker"` to run each reviewer with read-only workspace, Arsenal and Judge profile mounts. OpenCode is supported in that mode. Verification uses offline Docker unless both local builders and host review are selected. Host technical Judges start in the workspace with vendor read-only modes (`codex -s read-only`, `claude`/`grok --permission-mode plan`, `agy --mode plan`). **`opencode` lacks a native read-only CLI flag and is refused fail-closed on host Zone 2** (`ValueError` in `adapters.py`, `UNSAFE_ZONE2_JUDGE_ADAPTER` in `judge.py`, omitted from `[[judges]]` in `doctor.py`).
    - **Layer 1 (0 tokens):** Scans `/workspace` + `/arsenal` for PEM keys, API/GitHub/AWS/Slack/Google tokens, private RFC 1918/6598 IPs, and exact/encoded/SHA-256 profile-secret fingerprints (forcing `score = 0` on any hit); runs `--verify-cmd` capturing `status`, `exit_code`, and redacted `stdout`/`stderr` (unconfigured verify caps at `50/100` and cannot pass alone). Records `builders_ready = "<ok>/<total>"`: when `>= 1` builder succeeds and `verify_cmd` passes while a peer fails transiently, attaches `PARTIAL_BUILDER_PARTICIPATION` for Zone 2 Judges (still fail-closed at `0/100` on `0` successful builders or `rc=42` staging refusal).
-   - **Layer 2 (AI Council + Blind End-User Trialist):** `[foundry].judge_timeout_sec` sets the deadline for each attempt (default 420 seconds, range 60 to 1200). Parallel Judges audit `BOARD.md`, `CAPABILITY_MAP.md`, workspace files, and up to 6 screenshots (`-i` on Codex); Judges with `focus = "blind_user_trial"` evaluate strictly as a first-time non-author user. Their working directory contains only `README.md` and screenshots (no source tree, board, or gate spoilers). `final_score = 0.30*L1 + 0.70*CouncilAvg`. Loop auto-stops on `HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, or `PAUSED_BY_OPERATOR`.
+   - **Layer 2 (AI Council + Blind End-User Trialist):** `[foundry].judge_timeout_sec` sets the deadline for each attempt (default 960 seconds, range 60 to 1200). Parallel Judges audit `BOARD.md`, `CAPABILITY_MAP.md`, workspace files, and up to 6 screenshots (`-i` on Codex); Judges with `focus = "blind_user_trial"` evaluate strictly as a first-time non-author user. Their working directory contains only `README.md` and screenshots (no source tree, board, or gate spoilers). `final_score = 0.30*L1 + 0.70*CouncilAvg`. Loop auto-stops on `HYBRID_JUDGE_PASSED`, `STAGNATION_AUTO_STOP`, or `PAUSED_BY_OPERATOR`.
 4. **Pluggable Environments & Custom Tools (`capabilities.py`, `packs/`):** `[environment]` sets `gpu` (`--gpus all`), `extra_mounts`, `extra_ports`, `extra_hosts`, `extra_env`, `extra_skill_dirs`; `[[tools]]` probes `online`/`offline` via `check_cmd` into `/workspace/CAPABILITY_MAP.md`, agent/judge prompts, and `/api/live`.
 5. **Archive-First Workspace + Shared Arsenal (`workspace.py`, `skill_sync.py`):** `--new-run` / HUD `+ New Project` atomically archives into `darkbox-runs/` (zero `rm -rf`; `<0.1s` restore via `switch-run`), keeping Shared Arsenal (`arsenal_dir` / `$EVO_ARSENAL`) intact and auto-syncing rules/skills across all 5 vendor CLIs.
 6. **Repository Module Map:**
@@ -110,7 +110,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 **Gate Criteria:**
-- Version prints `darkbox-foundry 0.4.4`.
+- Version prints `darkbox-foundry 0.4.5`.
 - `py_compile` exits `0`.
 - `unittest` passes all tests with `0` failures and `0` errors.
 

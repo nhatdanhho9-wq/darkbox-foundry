@@ -86,7 +86,9 @@ print(json.dumps({'pass': True, 'score': 96, 'summary': 'Reviewed'}))
 
     def test_hud_inject_runs_both_peers_and_publishes_verdict(self):
         with live_fixture("127.0.0.1") as (url, ws):
-            with urlopen(url + "/api/inject", json.dumps(dict(message="Check both peers",
+            with urlopen(url + "/api/live", timeout=5) as live:
+                epoch = json.load(live)["project_epoch"]
+            with urlopen(url + "/api/inject", json.dumps(dict(message="Check both peers", project_epoch=epoch,
                          auto_run=True, extra_rounds=1)).encode(), timeout=5) as response:
                 self.assertTrue(json.load(response)["engine_started"])
             deadline = time.monotonic() + 25

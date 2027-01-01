@@ -41,7 +41,7 @@ from .doctor import (
     seed_profiles_from_home,
     validate_cli_slots,
 )
-from .judge import normalize_judge_timeout, normalize_verify_timeout, run_hybrid_judge
+from .judge import move_project_verdicts, normalize_judge_timeout, normalize_verify_timeout, run_hybrid_judge
 from .quota import (
     collect_quota_report,
     probe_configured_grok_quotas,
@@ -225,7 +225,8 @@ def _up(args: argparse.Namespace) -> int:
             stream.write(generate_auto_config(report))
         print(f"Created {config}")
     prefix = ["--config", str(config)]
-    for command in ("init", "sync-skills", "capabilities"):
+    # init already probes configured tools and writes CAPABILITY_MAP.md.
+    for command in ("init", "sync-skills"):
         print(f"Running foundry {command}", flush=True)
         with contextlib.redirect_stdout(io.StringIO()) as output:
             result = main(prefix + [command])
@@ -362,9 +363,9 @@ def main(argv: List[str] | None = None) -> int:
     args.config = args.config or "foundry.toml"
     if args.cmd == "mcp":
         if args.print_config:
-            print(json.dumps({"mcpServers": {"darkbox": {"command": sys.executable, "args": [
-                "-m", "darkbox_foundry.cli", "mcp", "--config", str(pathlib.Path(args.config).expanduser().resolve())
-            ]}}}, indent=2))
+            from .mcp_server import stdio_entry
+
+            print(json.dumps({"mcpServers": {"darkbox": stdio_entry(args.config, demo=args.demo)}}, indent=2))
             return 0
         args.host, args.port = "127.0.0.1", 0
         default_cfg = pathlib.Path(args.config).expanduser().resolve()
@@ -583,6 +584,8 @@ def main(argv: List[str] | None = None) -> int:
                 run_title=args.title,
                 agent_count=len(builders),
             )
+        if args.new_run or args.import_from:
+            move_project_verdicts(paths["ops_room_dir"], res["archived_to"])
         caps = discover_capabilities(
             workspace_dir=paths["workspace_dir"],
             arsenal_dir=paths["arsenal_dir"],
@@ -678,6 +681,8 @@ def main(argv: List[str] | None = None) -> int:
             args.run_name,
             save_current_as=args.save_current_as,
         )
+        if res["ok"]:
+            move_project_verdicts(paths["ops_room_dir"], res["previous_saved_to"], args.run_name)
     elif args.cmd == "run":
         slot_check = validate_cli_slots(builders, judges, judge_backend=judge_backend)
         if not slot_check["ok"] and not args.allow_single_slot:

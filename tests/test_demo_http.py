@@ -29,6 +29,8 @@ class DemoHTTP(unittest.TestCase):
         self.addCleanup(server.shutdown)
 
     def api(self, action="live", body=None):
+        if action == "inject" and "project_epoch" not in body:
+            body = dict(body, project_epoch=self.api()["project_epoch"])
         req = Request(self.base + action, headers={"Content-Type": "application/json"},
                       data=None if body is None else json.dumps(body).encode())
         with urlopen(req, timeout=15) as response:
@@ -70,7 +72,8 @@ class DemoHTTP(unittest.TestCase):
         self.assertIn("CAPABILITY_MAP.md", active["files"])
         self.assertNotIn("pulse.py", active["files"])
         self.api("inject", {"message": "Second project note"})
-        restored = self.api("switch-run", {"run_name": Path(created["archived_to"]).name})
+        restored = self.api("switch-run", {
+            "run_name": Path(created["archived_to"]).name, "project_epoch": active["project_epoch"]})
         self.assertTrue(restored["ok"])
         current = self.api()
         self.assertEqual(current["latest_verdict"], original["latest_verdict"])

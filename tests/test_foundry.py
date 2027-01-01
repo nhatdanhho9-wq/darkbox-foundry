@@ -255,7 +255,7 @@ class TestDarkBoxFoundry(unittest.TestCase):
                 executor=fake_bg_exec,
             )
             port = srv.server_address[1]
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
             t.start()
             try:
                 base = f"http://127.0.0.1:{port}"
@@ -283,9 +283,11 @@ class TestDarkBoxFoundry(unittest.TestCase):
 
                 # 2. Switch back to archived project one -> hello.py restored
                 archived_name = pathlib.Path(np_res["archived_to"]).name
+                with urllib.request.urlopen(f"{base}/api/live", timeout=5) as current:
+                    epoch = json.load(current)["project_epoch"]
                 sw_req = urllib.request.Request(
                     f"{base}/api/switch-run",
-                    data=json.dumps({"run_name": archived_name}).encode("utf-8"),
+                    data=json.dumps({"run_name": archived_name, "project_epoch": epoch}).encode("utf-8"),
                     headers={"Content-Type": "application/json"},
                 )
                 sw_res = json.loads(urllib.request.urlopen(sw_req, timeout=5).read().decode("utf-8"))
@@ -293,23 +295,36 @@ class TestDarkBoxFoundry(unittest.TestCase):
                 self.assertTrue((ws / "hello.py").is_file())
 
                 # 3. Send instruction with auto_run=True -> wakes background AI loop immediately!
+                with urllib.request.urlopen(f"{base}/api/live", timeout=5) as live:
+                    epoch = json.load(live)["project_epoch"]
                 req = urllib.request.Request(
                     f"{base}/api/inject",
-                    data=json.dumps({"message": "Operator steering test", "auto_run": True, "extra_rounds": 1}).encode("utf-8"),
+                    data=json.dumps({"project_epoch": epoch, "message": "Operator steering test", "auto_run": True, "extra_rounds": 1}).encode("utf-8"),
                     headers={"Content-Type": "application/json"},
                 )
                 inj_res = json.loads(urllib.request.urlopen(req, timeout=5).read().decode("utf-8"))
                 self.assertTrue(inj_res["ok"])
                 self.assertTrue(inj_res["engine_started"])
                 import time
-                for _ in range(40):
-                    if (ws / "auto_resumed.txt").is_file():
+                # The builder writes its marker before the merge and Git commit.
+                # Wait for the HUD worker before disposing of its workspace.
+                deadline = time.monotonic() + 15
+                while True:
+                    with urllib.request.urlopen(f"{base}/api/live", timeout=5) as response:
+                        state = json.load(response)
+                    if not state["running"]:
                         break
+                    self.assertLess(time.monotonic(), deadline, "HUD worker did not finish")
                     time.sleep(0.05)
+                self.assertFalse(state["worker_error"])
+                self.assertIn("HOST GATE VERDICT", state["board_md"])
                 self.assertTrue((ws / "auto_resumed.txt").is_file())
                 self.assertIn("Operator steering test", (ws / "BOARD.md").read_text(encoding="utf-8"))
 
-                p_req = urllib.request.Request(f"{base}/api/toggle-pause", data=b"{}", headers={"Content-Type": "application/json"})
+                p_req = urllib.request.Request(
+                    f"{base}/api/toggle-pause", data=json.dumps({"project_epoch": epoch}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
                 self.assertTrue(json.loads(urllib.request.urlopen(p_req, timeout=5).read().decode("utf-8"))["paused"])
 
                 f_res = json.loads(urllib.request.urlopen(f"{base}/api/file?path=hello.py", timeout=5).read().decode("utf-8"))

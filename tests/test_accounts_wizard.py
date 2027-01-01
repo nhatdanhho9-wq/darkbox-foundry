@@ -113,7 +113,7 @@ class AccountsWizard(unittest.TestCase):
                   "slot_assignments": {"~/one": "builder_primary", "~/two": "builder_primary",
                                        "~/review": "judge_primary", "~/advice": "advisor"}}
         try:
-            code, result = self.call(base, endpoint, {})
+            code, result = self.call(base, endpoint, {"project_epoch": before["project_epoch"]})
             self.assertEqual(code, 200, result)
             self.assertTrue(entered.wait(6), result)
             for model in ("first", "last"):
@@ -842,6 +842,11 @@ class AccountsWizard(unittest.TestCase):
             '{"https://auth.x.ai::cid":{"key":"tok","email":"owner@example.com"}}',
             encoding="utf-8",
         )
+        # This test exercises profile discovery. Provide quota telemetry so an
+        # installed Grok CLI cannot start writing a cache during tempdir cleanup.
+        (shared_root / "grok-prem1" / "quota_live.json").write_text(
+            json.dumps({"h5_pct": 72, "week_pct": 65}), encoding="utf-8"
+        )
         builders = [AgentSpec("Agent-Grok", "grok", str(shared_root / "grok-prem1"))]
         res_root, disp_root = accounts.infer_profiles_root(
             builders, [], None, home_dir=service_home, explicit_profiles_root=None
@@ -865,6 +870,8 @@ class AccountsWizard(unittest.TestCase):
         code, acc = self.call(base, "/api/accounts")
         self.assertEqual(code, 200, acc)
         grok_v = next(v for v in acc["vendors"] if v["adapter"] == "grok")
+        slot = next(row for row in grok_v["slots"] if row["path"].endswith("grok-prem1"))
+        self.assertEqual(slot["quota"]["five_hour_pct"], 72)
         expected_prefix = shared_root.as_posix()
         self.assertTrue(grok_v["next_failover_slot"].startswith(expected_prefix + "/"), grok_v["next_failover_slot"])
         self.assertTrue(grok_v["default_slot"].startswith(expected_prefix + "/"), grok_v["default_slot"])

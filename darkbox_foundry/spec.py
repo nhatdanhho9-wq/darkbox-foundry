@@ -65,7 +65,7 @@ report_language = "en"       # "en" | "vi"
 rules_file = "./rules/AGENTS.example.md"
 skills_dir = "./skills"
 verify_cmd = ["python3", "-m", "unittest", "discover", "-v"]
-max_rounds = 6               # pass_threshold = 85, consensus_quorum = 2, round_timeout_sec = 900, judge_timeout_sec = 420, verify_timeout_sec = 300
+max_rounds = 6               # pass_threshold = 85, consensus_quorum = 2, round_timeout_sec = 900, judge_timeout_sec = 960, verify_timeout_sec = 300
 
 [environment]
 gpu = false                  # extra_mounts, extra_ports, extra_hosts, extra_devices, extra_skill_dirs, extra_env
@@ -101,7 +101,7 @@ Key workflows:
 """,
     "import": """# foundry spec import
 3 ways to load an existing codebase (Archive-First: current workspace is archived before swap; disabled in `demo`; folder/URL imports preserve `.git` & `PROJECT_BRAIN.md`):
-1. Web HUD: `+ New Project` -> `Upload Folder` or `Upload .zip` directly from the browser (works remotely; folder upload skips `.git`, common `.env`/key files & caches), or paste a local server folder path / public `https://` GitHub/GitLab URL (paste Bearer token under Capabilities & Tools when accessing remotely).
+1. Web HUD: `+ New Project` -> `Upload Folder` or `Upload .zip` directly from the browser (works remotely; folder upload skips `.git`, common `.env`/key files & caches), or paste a local server folder path / public `https://` GitHub/GitLab URL (when that server asks for a token, paste it in `+ New Project` or under Capabilities & Tools).
 2. CLI: `foundry -c foundry.toml init --new-run --title "<Name>" --from <folder-or-https-url>`
    (or copy clean folder into `darkbox-runs/<slug>/` and pick it in HUD Saved Projects).
 3. MCP: `darkbox_projects(action="import", title="<Name>", source="<folder-or-https-url>", mission="...")`.
@@ -127,7 +127,7 @@ Keep private org rules/skills outside public Git via `rules_file` and `[environm
 Zone 2 Hybrid 2-Layer Judge (strictly read-only):
 - Layer 1 (deterministic host gate): secret/private-IP/profile-leak scan + `verify_cmd` execution. Fails immediately on any leak or test exit != 0.
 - Layer 2 (independent multi-vendor AI Council): reads source, Layer 1 output, `CAPABILITY_MAP.md`, and real workspace PNGs (`-i` vision).
-  Per-judge timeout is `[foundry].judge_timeout_sec` (default `420`s, clamped `[60, 1200]`). Technical host judges inspect workspace read-only under `workspace_untouched` and receive prior blockers (`PREVIOUS COUNCIL CHECKLIST`); `focus = "blind_user_trial"` stays strictly isolated (`README.md` + screenshots only). Full deduplicated blockers persist to `ops_room/COUNCIL_FEEDBACK.md` for next-round Builders and `POST /api/advisor/brief`.
+  Per-judge timeout is `[foundry].judge_timeout_sec` (default `960`s, clamped `[60, 1200]`). Technical host judges inspect workspace read-only under `workspace_untouched` and receive prior blockers (`PREVIOUS COUNCIL CHECKLIST`); `focus = "blind_user_trial"` stays strictly isolated (`README.md` + screenshots only). Full deduplicated blockers persist to `ops_room/COUNCIL_FEEDBACK.md` for next-round Builders and `POST /api/advisor/brief`.
 - Trigger Judge-only (skipping Builders): CLI `foundry judge --mode council`, HUD `Re-run Judge`, or MCP `darkbox_run_control(action="judge", mode="council")`.
 """,
     "ssh": """# foundry spec ssh

@@ -31,7 +31,21 @@ SAFE_EMAIL_DOMAINS = (
 # Package scopes like @openai/codex or @anthropic-ai/claude-code are not emails; EMAIL_RE requires text before @.
 
 
+def email_candidates(text):
+    for match in EMAIL_RE.finditer(text):
+        # The SSH user in a GitHub SCP-style remote is not an email address.
+        if match.group() == "git" + "@github.com" and re.match(r":[\w.-]+/[\w.-]+", text[match.end():]):
+            continue
+        yield match.group()
+
+
 class TestJudgeAndHygiene(unittest.TestCase):
+    def test_ssh_remote_does_not_exempt_adjacent_email_addresses(self):
+        user = "git" + "@github.com"
+        personal = "person" + "@github.com"
+        text = f"{user}:example/pulse.git {user} {personal}:org/repo.git"
+        self.assertEqual([user, personal], list(email_candidates(text)))
+
     def test_hygiene_accepts_current_directory_and_string_paths(self):
         with tempfile.TemporaryDirectory() as td, contextlib.chdir(td):
             self.assertEqual(scan_secret_hygiene(check_private_ips=True), {"clean": True, "hits": []})
@@ -74,12 +88,14 @@ class TestJudgeAndHygiene(unittest.TestCase):
                 self.assertTrue(res_no_ip["clean"], f"Unexpected hits with check_private_ips=False: {res_no_ip['hits']}")
                 fp.unlink()
 
-    def test_secret_hygiene_blocks_extended_tokens_and_skips_binaries(self) -> None:
+    def test_secret_hygiene_blocks_extended_tokens_including_binary_and_large_files(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             ws = pathlib.Path(td)
-            # Write a binary PNG header + payload; must be skipped cleanly.
-            (ws / "preview.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"".join((b"ghp_", b"A" * 30)))
-            self.assertTrue(scan_secret_hygiene(ws)["clean"])
+            for name, prefix in (("preview.png", b"\x89PNG\r\n\x1a\n"), ("log.txt", b" " * 260000)):
+                path = ws / name
+                path.write_bytes(prefix + b"ghp_" + b"A" * 30)
+                self.assertEqual(["github_token:" + name], scan_secret_hygiene(ws)["hits"])
+                path.unlink()
 
             token_cases = [
                 ("ghpat.env", "".join(("github_", "pat_")) + "A" * 24, "github_token"),
@@ -120,6 +136,13 @@ class TestJudgeAndHygiene(unittest.TestCase):
             self.assertEqual(timed_out["score"], 50)
             self.assertFalse(timed_out["checks"]["verify_cmd_pass"])
             self.assertIn("timeout>1s", timed_out["verify_tail"])
+            import inspect
+            from darkbox_foundry.judge import DEFAULT_VERIFY_TIMEOUT_SEC
+            self.assertGreaterEqual(DEFAULT_VERIFY_TIMEOUT_SEC, 300)
+            self.assertGreaterEqual(
+                inspect.signature(run_layer1_checks).parameters["timeout_sec"].default,
+                300,
+            )
 
     def test_hybrid_judge_includes_capability_map_in_zone2_prompt(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -173,7 +196,7 @@ class TestJudgeAndHygiene(unittest.TestCase):
                 txt = fp.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            for m in EMAIL_RE.findall(txt):
+            for m in email_candidates(txt):
                 domain = m.rsplit("@", 1)[-1].lower()
                 if not any(domain == safe or domain.endswith("." + safe) for safe in SAFE_EMAIL_DOMAINS):
                     email_hits.append(f"{fp.relative_to(REPO_ROOT).as_posix()}:{m}")
@@ -418,7 +441,7 @@ class TestJudgeAndHygiene(unittest.TestCase):
 
             def inspect_source(spec, prompt, cwd, **options):
                 self.assertTrue(options["read_only"])
-                self.assertEqual(options["timeout_sec"], 420)
+                self.assertEqual(options["timeout_sec"], 960)
                 self.assertEqual(options["images"], [str(shot)] if spec.adapter == "codex" else [])
                 cmd, _ = build_command_and_env(spec, prompt, cwd, read_only=options["read_only"])
                 directory, mode, flag = (("-C", "-s", "read-only") if spec.adapter == "codex"
@@ -448,7 +471,7 @@ class TestJudgeAndHygiene(unittest.TestCase):
                 seen.append(options["timeout_sec"])
                 return ExecResult(True, 0, '{"score":95,"pass":true}', "", 0, False, [])
 
-            for value, expected in ((0, 60), (631, 631), (9999, 1200), ("bad", 420), (True, 420)):
+            for value, expected in ((0, 60), (631, 631), (9999, 1200), ("bad", 960), (True, 960)):
                 with self.subTest(value=value):
                     seen.clear()
                     run_hybrid_judge(ws, root / "ops", [judge], executor=review,

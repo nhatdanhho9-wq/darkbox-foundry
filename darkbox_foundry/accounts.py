@@ -44,6 +44,7 @@ PASTE_CODE_ADAPTERS = frozenset({"agy"})
 CODEX_DEVICE_URL = "https://auth.openai.com/codex/device"
 GROK_DEVICE_URL = "https://accounts.x.ai/oauth2/device"
 AGY_OAUTH_URL = "https://accounts.google.com/o/oauth2/auth"
+OPENCODE_DEVICE_URL = "https://opencode.ai/auth"
 
 VENDOR_META: Dict[str, Dict[str, Any]] = {
     str(v["adapter"]): dict(v) for v in VENDOR_CATALOG
@@ -519,25 +520,47 @@ def clone_isolated_profile(
     proot.mkdir(parents=True, exist_ok=True)
     if target_slot:
         dst_cand = resolve_isolated_slot_dir(target_slot, adapter=ad, profiles_root=proot, home_dir=home_res)
-        if dst_cand == src_cand:
-            raise ValueError("Target clone directory must differ from the source slot.")
-        if dst_cand.exists() and _check_adapter_auth(ad, dst_cand):
-            raise ValueError("Target slot is already authenticated; pick a new slot name.")
+        raw = target_slot.strip()
+        target = (home_res / raw[2:]) if raw.startswith("~/") else pathlib.Path(raw).expanduser()
+        if target.is_symlink() or dst_cand == src_cand or dst_cand.is_relative_to(src_cand):
+            raise ValueError("Target must be a new slot separate from the source profile.")
+        try:
+            dst_cand.mkdir(mode=0o700, parents=True)
+        except FileExistsError as exc:
+            raise ValueError("Target slot already exists. Pick a new slot name.") from exc
     else:
         n = 2
-        dst_cand = proot / f"{ad}-slot-{n}"
-        while dst_cand.exists():
-            n += 1
+        while True:
             dst_cand = proot / f"{ad}-slot-{n}"
+            try:
+                dst_cand.mkdir(mode=0o700)
+                break
+            except FileExistsError:
+                n += 1
 
-    created_dst = not dst_cand.exists()
-    dst_cand.mkdir(parents=True, exist_ok=True)
-    if os.name == "posix":
-        try:
-            os.chmod(dst_cand, 0o700)
-        except OSError:
-            pass
+    # Only a successful exclusive mkdir gives this invocation ownership of cleanup.
+    try:
+        copied = _copy_profile_files(ad, src_cand, dst_cand)
+        if not copied or not _check_adapter_auth(ad, dst_cand):
+            raise ValueError("No allowlisted OAuth credentials were found to clone.")
+    except Exception:
+        shutil.rmtree(dst_cand)
+        raise
 
+    disp_src = _display_slot_under_root(src_cand, profiles_root=proot, display_profiles_root=disp_root, home_dir=home_res)
+    disp_dst = _display_slot_under_root(dst_cand, profiles_root=proot, display_profiles_root=disp_root, home_dir=home_res)
+    return {
+        "ok": True,
+        "adapter": ad,
+        "source_slot": disp_src,
+        "target_slot": disp_dst,
+        "target_path": dst_cand,
+        "copied": copied,
+        "email": profile_email(ad, dst_cand, home_dir=home_res),
+    }
+
+
+def _copy_profile_files(ad: str, src_cand: pathlib.Path, dst_cand: pathlib.Path) -> List[str]:
     copied: List[str] = []
     for rel in _CLONE_ALLOWLIST[ad]:
         src_item = src_cand / rel
@@ -578,23 +601,7 @@ def clone_isolated_profile(
                     dst_fp.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(fp, dst_fp)
                     copied.append(sub_rel)
-
-    if not copied or not _check_adapter_auth(ad, dst_cand):
-        if created_dst:
-            shutil.rmtree(dst_cand, ignore_errors=True)
-        raise ValueError("No allowlisted OAuth credentials were found to clone.")
-
-    disp_src = _display_slot_under_root(src_cand, profiles_root=proot, display_profiles_root=disp_root, home_dir=home_res)
-    disp_dst = _display_slot_under_root(dst_cand, profiles_root=proot, display_profiles_root=disp_root, home_dir=home_res)
-    return {
-        "ok": True,
-        "adapter": ad,
-        "source_slot": disp_src,
-        "target_slot": disp_dst,
-        "target_path": dst_cand,
-        "copied": copied,
-        "email": profile_email(ad, dst_cand, home_dir=home_res),
-    }
+    return copied
 
 
 class DeviceLoginManager:
@@ -676,7 +683,10 @@ class DeviceLoginManager:
         display_slot = _validate_slot_string(slot_dir) if slot_dir else f"~/.darkbox-profiles/{ad}-main"
         sid = "demo-" + uuid.uuid4().hex[:10]
         is_paste = ad in PASTE_CODE_ADAPTERS
-        url = GROK_DEVICE_URL if ad == "grok" else (AGY_OAUTH_URL if ad == "agy" else CODEX_DEVICE_URL)
+        url = (
+            GROK_DEVICE_URL if ad == "grok"
+            else (AGY_OAUTH_URL if ad == "agy" else (OPENCODE_DEVICE_URL if ad == "opencode" else CODEX_DEVICE_URL))
+        )
         code = "" if is_paste else ("GROK-7X2P" if ad == "grok" else ("OPEN-4K9M" if ad == "opencode" else "DEMO-9K4X"))
         msg_map = {
             "grok": "Demo preview: real mode spawns `grok login --device-auth` with isolated HOME.",
@@ -734,7 +744,7 @@ class DeviceLoginManager:
         )
         label = self._adapter_label(ad)
         login_mode = "paste_code" if ad in PASTE_CODE_ADAPTERS else "device_code"
-        default_url = GROK_DEVICE_URL if ad == "grok" else ("" if ad == "agy" else CODEX_DEVICE_URL)
+        default_url = GROK_DEVICE_URL if ad == "grok" else (CODEX_DEVICE_URL if ad == "codex" else "")
 
         # Terminate any prior pending login targeting the same slot to prevent lock contention.
         with self._lock:
@@ -1338,8 +1348,8 @@ def collect_accounts_state(
 
         supports_judge = not (judge_backend == "host" and ad in UNSAFE_ZONE2_ADAPTERS)
         judge_warning = (
-            "OpenCode lacks a native read-only CLI flag and is disabled for Host Zone 2 Judges "
-            "(switch judge_backend to docker or pick another vendor)."
+            "OpenCode lacks a native read-only CLI flag and cannot run as a Host Zone 2 Judge. "
+            "Switch Zone 2 Judges to Docker below or pick another provider."
             if not supports_judge
             else ""
         )

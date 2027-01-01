@@ -187,11 +187,13 @@ def check(page, url: str, output: Path) -> None:
     expect(loc("#mcpModal")).to_be_visible()
     expect(loc("#mcpTitle")).to_have_text("Kết nối AI (MCP)")
     expect(loc("#copyConfig")).to_have_text("Sao chép cấu hình MCP")
-    expect(loc("#mcpCode")).to_contain_text("foundry.toml")
+    expect(loc("#mcpCode")).to_contain_text("--demo")
     loc("#copyConfig").click()
     expect(loc("#copyStatus")).to_have_text("Đã sao chép")
     shot("mcp-modal-vi-1440.png")
     page.set_viewport_size({"width": 390, "height": 844})
+    expect(loc("#copyConfig")).to_be_in_viewport(ratio=1)
+    expect(loc("#copyStatus")).to_be_in_viewport(ratio=1)
     shot("mcp-modal-vi-390.png")
     page.set_viewport_size({"width": 1440, "height": 900})
     loc("#mcpModal [data-close]").click()
@@ -329,8 +331,10 @@ def check_config(page, url: str, output: Path) -> None:
     loc("#accountsBtn").click()
     expect(loc("#accountsModeBadge")).to_have_text("Cấu hình thật")
     expect(loc("#saveAccountsBtn")).to_have_text("Lưu vai trò vào foundry.toml")
-    expect(loc("[data-device-slot]").first).to_have_text("Đăng nhập thiết bị")
-    expect(loc("[data-device-slot]").first).to_be_in_viewport(ratio=1)
+    login = loc('[data-vendor="codex"] .slot-login').first
+    expect(login).to_have_text("Đăng nhập")
+    expect(login).to_be_in_viewport(ratio=1)
+    expect(loc('[data-vendor="agy"] [data-clone-slot]').first).to_have_text("Nhân bản")
     expect(loc("#accountsBanner")).to_contain_text("Chưa chọn giám khảo")
     expect(loc("#accountsQuotaAlert")).to_contain_text("Đăng nhập vào hồ sơ đã chọn")
     expect(loc("#accountsQuotaAlert")).not_to_contain_text("Tạm rút")
@@ -365,7 +369,7 @@ def check_config(page, url: str, output: Path) -> None:
     expect(loc("#accountsModal")).to_be_hidden()
     page.reload()
     loc("#accountsBtn").click()
-    expect(pair).to_contain_text("Dự bị cho builder")
+    expect(backup_sel).to_have_attribute("title", "Dự bị cho builder")
     loc("#closeAccountsBtn").click()
     if errors:
         raise AssertionError(errors)
@@ -375,12 +379,232 @@ def re_class(token: str):
     return re.compile(rf"(?:^|\s){token}(?:\s|$)")
 
 
+FLOW_SIZES = ((1440, 900), (390, 844), (1920, 1080))
+FLOW_NAMES = ("github-login", "action-needed", "upload-folder", "upload-zip",
+              "project-change", "roles-queued", "council-brief", "separate-open")
+
+
+def flow_shots(page, output, language, name, focus, *controls):
+    from playwright.sync_api import expect
+
+    for width, height in FLOW_SIZES:
+        page.set_viewport_size(dict(width=width, height=height))
+        page.locator(focus).evaluate("el=>el.scrollIntoView({block:'center',behavior:'instant'})")
+        for selector in (focus, *controls):
+            item = page.locator(selector)
+            expect(item).to_be_in_viewport(ratio=1)
+            assert item.evaluate("""e => {
+                const r=e.getBoundingClientRect();
+                return e.scrollWidth<=e.clientWidth+1 &&
+                    e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            }"""), (name, language, width, selector)
+        if name == "github-login":
+            meta = page.locator("#gitMeta").inner_text()
+            assert ("Kho từ xa: chưa có" if language == "vi" else "Remote: none") in meta, meta
+            assert page.locator("#gitDeviceBox").evaluate("""box => {
+                const heading = box.querySelector('.device-box-head b');
+                const range = document.createRange();
+                range.selectNodeContents(heading);
+                const code = box.querySelector('.device-code strong').getBoundingClientRect();
+                const copy = box.querySelector('#copyGhCodeBtn').getBoundingClientRect();
+                return range.getClientRects().length === 1 && code.right < copy.left &&
+                    Math.abs(code.top + code.height / 2 - copy.top - copy.height / 2) < 1;
+            }"""), ("GitHub login layout", language, width)
+        capture(page, output, f"{name}-{language}-{width}.png")
+    print("FLOW_OK", language, name, flush=True)
+
+
+def check_imports(page, root, language, output):
+    """Exercise both native pickers and an old draft after the second tab imports."""
+    import zipfile
+    from playwright.sync_api import expect
+    from scripts.check_hud_layout import serve
+
+    options = config_fixture(root)
+    options.update(builders=[], judges=[], ui_language=language, name="Pulse")
+    workspace = options["workspace_dir"]
+    folder = root / "Atlas"
+    folder.mkdir()
+    (folder / "atlas.py").write_text("name = 'Atlas'\n")
+    (folder / ".env").write_text("private test data")
+    data = root / "Orbit.zip"
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("Orbit/orbit.py", "name = 'Orbit'\n")
+
+    # Feed a clearly fictitious code through the real device-output parser.
+    # The offline process never authenticates or contacts a provider.
+    gh = root / "gh"
+    gh.write_text("""#!/bin/sh
+[ "$1 $2" = "auth login" ] || exit 1
+echo "https://github.com/login/device DEMO-ONLY"
+exec sleep 60
+""")
+    gh.chmod(0o700)
+    loc = page.locator
+    with patch.dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                    GIT_CONFIG_NOSYSTEM="1"), serve("127.0.0.1", options) as url:
+        assert page.goto(url).ok
+        expect(loc("html")).to_have_attribute("lang", language)
+        expect(loc("#actionList")).not_to_be_empty()
+        flow_shots(page, output, language, "action-needed", "#actions", "#actionList")
+        loc("#gitBtn").click()
+        with page.expect_response("**/api/git/login") as login:
+            loc("#gitHubLoginBtn").click()
+        assert login.value.ok and login.value.json()["session"]["status"] == "awaiting_auth"
+        expect(loc("#gitDeviceBox strong")).to_have_text("DEMO-ONLY")
+        expect(loc("#gitDeviceBox a")).to_have_attribute("href", "https://github.com/login/device")
+        flow_shots(page, output, language, "github-login", "#gitDeviceBox", "#copyGhCodeBtn")
+        page.keyboard.press("Escape")
+        expect(loc("#gitModal")).to_be_hidden()
+        page.set_viewport_size(dict(width=1440, height=900))
+        peer = page.context.new_page()
+        try:
+            for tab, kind, path, file in ((page, "Folder", folder, "atlas.py"), (peer, "Zip", data, "orbit.py")):
+                if tab == peer:
+                    old_epoch = page.evaluate("latest.project_epoch")
+                    loc("#humanInput").fill("Kiểm tra Atlas" if language == "vi" else "Review Atlas")
+                    assert peer.goto(url).ok
+                tab.bring_to_front()
+                tab.locator("#newBtn").click()
+                with tab.expect_file_chooser() as chooser:
+                    tab.locator(f"#pick{kind}Btn").click()
+                chooser.value.set_files(path)
+                expect(tab.locator("#uploadLabel")).to_contain_text(path.name)
+                expect(tab.locator("#startImmediately")).not_to_be_checked()
+                flow_shots(tab, output, language, "upload-" + kind.lower(), "#uploadPicked",
+                           "#projectForm button.primary")
+                with tab.expect_response("**/api/new-project-upload") as response:
+                    tab.locator("#projectForm button.primary").click()
+                assert response.value.ok and response.value.json()["imported"]
+                expect(tab.locator("#projectModal")).to_be_hidden()
+                assert (workspace / file).read_text() == f"name = '{path.stem}'\n"
+                assert not (workspace / ".env").exists()
+        finally:
+            peer.close()
+        expect(loc("#foundryName")).to_have_text("Orbit")
+        expect(loc("#draftWarning")).to_be_visible()
+        assert page.evaluate("latest.builders.length === 0 && latest.judges.length === 0")
+        for selector in ("#startRunBtn", "#compose button.primary", "#judgeBtn"):
+            expect(loc(selector)).to_be_disabled()
+            expect(loc(selector)).to_have_css("background-image", "none")
+        expect(loc("#noteBtn")).to_be_enabled()
+        flow_shots(page, output, language, "project-change", "#compose", "#draftWarning", "#noteBtn",
+                   "#compose button.primary")
+        # An old draft must fail even though the note button stays usable.
+        stale = page.request.post(url.rstrip("/") + "/api/inject",
+                                  data=dict(message="Old Atlas", project_epoch=old_epoch, auto_run=False))
+        assert stale.status == 409 and stale.json()["error"] == "PROJECT_CHANGED"
+        loc("#humanInput").clear()
+        loc("#humanInput").fill("Orbit v2")
+        with page.expect_response("**/api/inject") as sent:
+            loc("#noteBtn").click()
+        assert sent.value.ok and not sent.value.json()["engine_started"]
+        board = (workspace / "BOARD.md").read_text()
+        assert "Orbit v2" in board and "Old Atlas" not in board
+        page.close()
+
+
+def check_queue(page, root, language, output):
+    import threading
+    import tomllib
+    from playwright.sync_api import expect
+    from scripts.check_hud_layout import serve
+
+    options = config_fixture(root)
+    running = threading.Event()
+    running.set()
+    options.update(ui_language=language, external_running=running)
+    config = options["config_path"]
+    before = config.read_bytes()
+    loc = page.locator
+    with serve("127.0.0.1", options) as url:
+        assert page.goto(url).ok
+        page.wait_for_function("latest.running")
+        loc("#accountsBtn").click()
+        reserve = loc('[data-vendor="agy"] select[data-kind="builder_backup"]')
+        reserve.select_option("builder_primary")
+        with page.expect_response("**/api/accounts/save") as saved:
+            loc("#saveAccountsBtn").click()
+        assert saved.value.ok and saved.value.json()["queued"]
+        assert not saved.value.json()["saved_to_disk"] and config.read_bytes() == before
+        expect(loc("#accountsModal")).to_be_hidden()
+        expect(loc("#rolesNotice")).to_contain_text("xếp hàng" if language == "vi" else "queued")
+        flow_shots(page, output, language, "roles-queued", "#rolesNotice")
+        running.clear()
+        page.wait_for_function("!latest.running && !latest.pending_roles_save")
+        expect(loc("#rolesNotice")).to_be_hidden()
+        assert len(tomllib.loads(config.read_text())["builders"]) == 3
+        page.close()
+
+
+def check_brief_and_box(page, root, language, output):
+    from playwright.sync_api import expect
+    from scripts.check_hud_layout import serve
+
+    options = prepare_demo(root)
+    options.update(ui_language=language, report_language=language)
+    loc = page.locator
+    with serve("127.0.0.1", options) as url:
+        assert page.goto(url).ok
+        expect(loc("#foundryName")).to_have_text("Pulse Monitor")
+        with page.expect_response("**/api/advisor/brief") as brief:
+            loc("#briefBtn").click()
+        answer = brief.value.json()["reply"]
+        assert brief.value.ok and ("Trạng thái" if language == "vi" else "Status") in answer
+        expect(loc("#answer")).to_have_text(answer)
+        flow_shots(page, output, language, "council-brief", "#pilot", "#briefBtn", "#plan", "#planRun")
+        loc("#runSelect").select_option("Status_page")
+        with page.expect_response("**/api/switch") as switch:
+            loc("#spawnSeparate").click()
+        result = switch.value.json()
+        assert switch.value.ok and result.get("isolated"), result
+        try:
+            link = loc("#separateLink")
+            expect(link).to_have_attribute("href", result["url"])
+            flow_shots(page, output, language, "separate-open", "#separateLink")
+            with page.expect_popup() as child:
+                link.click()
+            expect(child.value.locator("#foundryName")).to_be_visible()
+            assert child.value.url.rstrip("/") == result["url"].rstrip("/")
+            child.value.close()
+            expect(loc("#foundryName")).to_have_text("Pulse Monitor")
+        finally:
+            stopped = page.request.post(url.rstrip("/") + "/api/separate-boxes/stop", data={"port": result["port"]})
+            assert stopped.ok and stopped.json()["ok"]
+        page.close()
+
+
+def capture_flows(browser, root, output):
+    staged = root / "flows"
+    staged.mkdir()
+    for lang in ("en", "vi"):
+        for trial in (check_imports, check_queue, check_brief_and_box):
+            errors = []
+            with browser.new_context() as context:
+                context.on("page", lambda page: monitor(page, errors))
+                context.set_default_timeout(10000)
+                trial(context.new_page(), root / lang / trial.__name__, lang, staged)
+            assert not errors, errors
+    expected = {f"{name}-{lang}-{w}.png" for name in FLOW_NAMES
+                for lang in ("en", "vi") for w, _ in FLOW_SIZES}
+    assert {p.name for p in staged.iterdir()} == expected
+    output.mkdir(parents=True, exist_ok=True)
+    for name in sorted(expected):
+        temporary = output / f".{name}.tmp"
+        temporary.write_bytes((staged / name).read_bytes())
+        temporary.replace(output / name)
+    print("TRIAL_FLOWS_OK", len(expected), "shots errors=[]")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--output", type=Path, default=Path("docs/assets/council-gaps"))
     parser.add_argument("--browser", default="/opt/google/chrome/chrome")
+    parser.add_argument("--flows", action="store_true", help="Capture the bilingual interaction gallery only")
     args = parser.parse_args()
+    if args.flows and args.output == Path("docs/assets/council-gaps"):
+        args.output = Path("screenshots")
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder, patch.dict(
             os.environ, HOME=folder, USERPROFILE=folder, CODEX_HOME="",
@@ -392,8 +616,11 @@ def main() -> None:
         root = Path(folder)
         staged = root / "captures"
         staged.mkdir()
-        with sync_playwright() as pw, pw.chromium.launch(executable_path=args.browser) as browser:
+        with sync_playwright() as pw, pw.chromium.launch(executable_path=args.browser, args=["--window-size=1440,900"]) as browser:
             print("Chromium", browser.version)
+            if args.flows:
+                capture_flows(browser, root, args.output)
+                return
             for trial, options in ((check, prepare_demo(root / "demo")),
                                    (check_config, config_fixture(root / "local"))):
                 with serve(args.host, options) as url:

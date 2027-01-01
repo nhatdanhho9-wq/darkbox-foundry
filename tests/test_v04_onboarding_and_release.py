@@ -162,7 +162,12 @@ class TestV04OnboardingAndRelease(unittest.TestCase):
             launched = []
             real_main = cli.main
 
+            real_run = subprocess.run
+
             def fake_subproc_run(cmd, *a, **kw):
+                # Exercise the real index and NUL-delimited git diff in the temporary repository.
+                if cmd[0] == "git":
+                    return real_run(cmd, *a, **kw)
                 docker_calls.append(cmd)
                 return subprocess.CompletedProcess(cmd, 0)
 

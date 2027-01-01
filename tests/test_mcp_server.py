@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import base64
-import ipaddress
 import json
 import os
 import pathlib
-import socket
 import stat
 import subprocess
 import sys
@@ -14,6 +12,7 @@ import tempfile
 import threading
 import tomllib
 import unittest
+from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -21,20 +20,9 @@ from darkbox_foundry import __version__
 from darkbox_foundry.demo import prepare_demo
 from darkbox_foundry.mcp_server import TOOLS, resolve_token
 from darkbox_foundry.web import create_hud_server
+from scripts.mcp_fixture import remote_mcp_target
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-
-
-def routed_peer() -> str:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.connect(("192.0.2.1", 9))
-        host = sock.getsockname()[0]
-    finally:
-        sock.close()
-    if ipaddress.ip_address(host).is_loopback:
-        raise AssertionError("need a non-loopback route to prove remote MCP auth")
-    return host
 
 
 class TestMCPServerE2E(unittest.TestCase):
@@ -71,8 +59,8 @@ class TestMCPServerE2E(unittest.TestCase):
         return server
 
     def _post_mcp(self, port: int, payload: dict, *, token: str | None = None, origin: str | None = None,
-                  host: str = "127.0.0.1"):
-        headers = {"Content-Type": "application/json"}
+                  host: str = "127.0.0.1", extra_headers=None):
+        headers = {"Content-Type": "application/json", **(extra_headers or {})}
         if token is not None:
             headers["Authorization"] = f"Bearer {token}"
         if origin is not None:
@@ -94,6 +82,29 @@ class TestMCPServerE2E(unittest.TestCase):
             except json.JSONDecodeError:
                 body = {"raw": raw}
             return exc.code, body
+
+    def test_rejected_directive_does_not_write_mission_before_epoch_check(self):
+        from unittest.mock import patch
+
+        server = self._start_hud()
+        api = server.mcp.api
+        workspace = self.options["workspace_dir"]
+        mission = workspace / "MISSION.md"
+        mission.write_text("original", encoding="utf-8")
+
+        def switch_before_write(route, payload=None):
+            if route == "inject":
+                api("switch", {"run_name": "Status_page", "project_epoch": payload["project_epoch"]})
+            return api(route, payload)
+
+        with patch.object(server.mcp, "api", switch_before_write):
+            with self.assertRaisesRegex(ValueError, "PROJECT_CHANGED"):
+                server.mcp.call("darkbox_directive", {"message": "stale", "update_mission": True})
+        self.assertFalse(mission.exists())
+        archived = list(self.options["runs_archive_dir"].glob("*/MISSION.md"))
+        self.assertEqual([p.read_text(encoding="utf-8") for p in archived], ["original"])
+        server.mcp.call("darkbox_directive", {"message": "fresh", "update_mission": True})
+        self.assertEqual(mission.read_text(encoding="utf-8"), "fresh\n")
 
     def test_example_config_and_cli_print_config(self) -> None:
         example_path = REPO_ROOT / ".mcp.json.example"
@@ -145,8 +156,12 @@ class TestMCPServerE2E(unittest.TestCase):
             "method": "initialize",
             "params": {"protocolVersion": "2025-06-18"},
         }
-        peer = routed_peer()
-        code_no_auth, body_no_auth = self._post_mcp(port, init_req, host=peer)
+        # Exercise the TCP peer check independently of Host, even when
+        # the container only has a loopback network interface.
+        remote = SimpleNamespace(client_address=("192.0.2.2", 1234), headers={"Host": "127.0.0.1"})
+        self.assertFalse(server.mcp.authorized(remote))
+        peer, remote_headers = remote_mcp_target()
+        code_no_auth, body_no_auth = self._post_mcp(port, init_req, host=peer, extra_headers=remote_headers)
         self.assertEqual(code_no_auth, 401, body_no_auth)
 
         code_bad_auth, body_bad_auth = self._post_mcp(port, init_req, token="wrong-token-12345")
@@ -162,7 +177,7 @@ class TestMCPServerE2E(unittest.TestCase):
         self.assertEqual(code_local, 200, body_local)
         self.assertEqual(body_local["result"]["serverInfo"]["name"], "darkbox-foundry")
 
-        code_ok, body_ok = self._post_mcp(port, init_req, token=token, host=peer)
+        code_ok, body_ok = self._post_mcp(port, init_req, token=token, host=peer, extra_headers=remote_headers)
         self.assertEqual(code_ok, 200, body_ok)
         self.assertEqual(body_ok["result"]["serverInfo"]["name"], "darkbox-foundry")
         self.assertEqual(body_ok["result"]["serverInfo"]["version"], __version__)
@@ -527,9 +542,9 @@ class TestMCPServerE2E(unittest.TestCase):
 
         # Off-box GET /mcp without Bearer fails closed with 401.
         # A loopback peer is already authorized, so GET is 405 Method Not Allowed.
-        peer = routed_peer()
+        peer, remote_headers = remote_mcp_target()
         with self.assertRaises(HTTPError) as remote_get:
-            urlopen(Request(f"http://{peer}:{port}/mcp", method="GET"), timeout=10)
+            urlopen(Request(f"http://{peer}:{port}/mcp", headers=remote_headers, method="GET"), timeout=10)
         self.assertEqual(remote_get.exception.code, 401)
         with self.assertRaises(HTTPError) as no_auth:
             urlopen(Request(f"http://127.0.0.1:{port}/mcp", method="GET"), timeout=10)
@@ -555,7 +570,7 @@ class TestMCPServerE2E(unittest.TestCase):
 
         # DELETE is not a session terminator: 401 off-box without a token, 405 on loopback.
         with self.assertRaises(HTTPError) as delete_remote:
-            urlopen(Request(f"http://{peer}:{port}/mcp", method="DELETE"), timeout=10)
+            urlopen(Request(f"http://{peer}:{port}/mcp", headers=remote_headers, method="DELETE"), timeout=10)
         self.assertEqual(delete_remote.exception.code, 401)
         with self.assertRaises(HTTPError) as delete_anon:
             urlopen(Request(f"http://127.0.0.1:{port}/mcp", method="DELETE"), timeout=10)
@@ -585,7 +600,7 @@ class TestMCPServerE2E(unittest.TestCase):
         self.assertEqual(code, 200)
         cfg_settings = json.loads(cfg_read["result"]["content"][0]["text"])["settings"]
         self.assertNotEqual(cfg_settings.get("max_rounds"), 99)
-        self.assertEqual(cfg_settings.get("judge_timeout_sec"), 420)
+        self.assertEqual(cfg_settings.get("judge_timeout_sec"), 960)
 
         # darkbox_config allows judge_timeout_sec in [60, 1200] and rejects out-of-range values
         code, cfg_jt_ok = self._post_mcp(

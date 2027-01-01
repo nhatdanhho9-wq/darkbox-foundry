@@ -1,4 +1,4 @@
-"""End-to-end DarkBox Foundry v0.4.4 release contract, security & zero-leak audit tests."""
+"""End-to-end DarkBox Foundry v0.4.5 release contract, security & zero-leak audit tests."""
 from __future__ import annotations
 
 import json
@@ -32,9 +32,9 @@ REAL_SECRET_RE = re.compile(
 
 class TestReleaseV03Audit(unittest.TestCase):
     def test_version_041_parity_and_zero_runtime_deps(self) -> None:
-        self.assertEqual(__version__, "0.4.4")
+        self.assertEqual(__version__, "0.4.5")
         pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyproject["project"]["version"], "0.4.4")
+        self.assertEqual(pyproject["project"]["version"], "0.4.5")
         self.assertEqual(pyproject["project"]["dependencies"], [])
         self.assertEqual(pyproject["project"]["requires-python"], ">=3.11")
 
@@ -46,10 +46,10 @@ class TestReleaseV03Audit(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("0.4.4", proc.stdout)
+        self.assertIn("0.4.5", proc.stdout)
 
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("0.4.4", readme)
+        self.assertIn("0.4.5", readme)
 
     def test_all_shipped_packs_parse_and_merge_via_load_config(self) -> None:
         packs_dir = REPO_ROOT / "packs"
@@ -142,7 +142,7 @@ class TestReleaseV03Audit(unittest.TestCase):
             self.assertTrue((ws / "test_pulse.py").is_file())
 
             srv = create_hud_server(host="127.0.0.1", port=0, **opts)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
             t.start()
             try:
                 live = json.loads(
@@ -213,7 +213,7 @@ class TestReleaseV03Audit(unittest.TestCase):
         playbook_path = REPO_ROOT / "AI_BOOTSTRAP_PLAYBOOK.md"
         self.assertTrue(playbook_path.is_file(), "AI_BOOTSTRAP_PLAYBOOK.md must exist")
         playbook = playbook_path.read_text(encoding="utf-8")
-        for phrase in ("0.4.4", "foundry doctor", "foundry demo", "INSTALL_CLIS", "CAPABILITY_MAP.md", "--serve", "Terms of Service", "rate limits", "arsenal_dir"):
+        for phrase in ("0.4.5", "foundry doctor", "foundry demo", "INSTALL_CLIS", "CAPABILITY_MAP.md", "--serve", "Terms of Service", "rate limits", "arsenal_dir"):
             self.assertIn(phrase, playbook, f"AI_BOOTSTRAP_PLAYBOOK.md missing required reference: {phrase}")
 
         # Public-ship comms hygiene: zero informal "Custom Toys" phrasing anywhere in docs
@@ -243,7 +243,7 @@ class TestReleaseV03Audit(unittest.TestCase):
             active = threading.Event()
             active.set()
             srv = create_hud_server(host="127.0.0.1", port=0, external_running=active, **opts)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
             t.start()
             try:
                 base = f"http://127.0.0.1:{srv.server_port}"

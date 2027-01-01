@@ -9,10 +9,10 @@ from urllib.parse import urlsplit
 
 from .adapters import AgentSpec, run_agent_local, run_with_failover
 from .capabilities import parse_environment_config
-from .judge import _dedupe_blockers, load_recent_verdicts
+from .judge import _dedupe_blockers, latest_council, load_recent_verdicts
 from .settings import report_name
 
-DEMO_LABEL = "Demo Command Advisor — configure [advisor] in foundry.toml for live CLI"
+DEMO_LABEL = "Demo Command Advisor — assign an advisor in Accounts & Roles for live CLI"
 BRIEF_DEFAULT_QUESTION = "Synthesize the latest build and all Judge votes into a concise status summary and concrete next-round plan."
 
 
@@ -61,6 +61,8 @@ def configure(options):
 def build_advisor_context(state, workspace, ops_room_dir=None):
     """Build a lossless structured briefing context covering ALL Judges, history, PROJECT_BRAIN, and BOARD.md."""
     verdict = state.get("latest_verdict") or {}
+    if ops_room_dir is not None and (verdict.get("mode") != "council" or (verdict.get("layer2") or {}).get("skipped")):
+        verdict = latest_council(Path(ops_room_dir)) or verdict
     board = (state.get("board_md") or "").strip()
     l1 = verdict.get("layer1") or {}
     l2 = verdict.get("layer2") or {}
@@ -75,7 +77,7 @@ def build_advisor_context(state, workspace, ops_room_dir=None):
             "pass": bool(v.get("pass")) if j.get("ok") else False,
             "score": v.get("score", 0),
             "summary": " ".join(str(v.get("summary") or "").split())[:500],
-            "blockers": [str(b)[:420] for b in (v.get("blockers") or [])[:12]],
+            "blockers": _dedupe_blockers(v.get("blockers") or []),
             "strengths": [str(s)[:220] for s in (v.get("strengths") or [])[:3]],
         })
     verdict_structured = {
@@ -95,7 +97,7 @@ def build_advisor_context(state, workspace, ops_room_dir=None):
         "quorum_needed": l2.get("quorum_needed"),
         "avg_score": l2.get("avg_score"),
         "judges": judges_structured,
-        "all_blockers": _dedupe_blockers(l2.get("blockers") or [], limit=24),
+        "all_blockers": _dedupe_blockers(l2.get("blockers") or []),
     } if verdict else {}
 
     history = []
@@ -208,7 +210,7 @@ def advise(
             elif last == "Demo round received. No vendor CLI ran and no source files were modified.":
                 last = "Đã nhận vòng mô phỏng. Không chạy CLI của hãng và không sửa tệp mã nguồn."
             elif board.rsplit("\n## [", 1)[-1].removeprefix("## [").startswith("HOST GATE VERDICT — "):
-                votes = re.fullmatch(r"Council: (\d+/\d+) valid votes, (\d+) approved, (\d+) required", last)
+                votes = re.search(r"(?m)^Council: (\d+/\d+) valid votes, (\d+) approved, (\d+) required$", board.rsplit("\n## [", 1)[-1])
                 if votes:
                     last = f"Hội đồng: {votes[1]} phiếu hợp lệ, {votes[2]} đồng ý, cần ít nhất {votes[3]}"
                 elif last == "Council skipped (layer1_failed)":
@@ -234,7 +236,7 @@ def advise(
             )
         return f"{DEMO_LABEL}\n{phase} · Final Score {outcome}. Latest note: {last}\nNext: {action}"
     if not spec:
-        raise ValueError("Configure [advisor] in foundry.toml first.")
+        raise ValueError("Assign a Command Advisor in Accounts & Roles first.")
     eff_judge_backend = str(judge_backend or state.get("judge_backend") or "docker").strip().lower()
     if eff_judge_backend not in ("host", "docker"):
         raise ValueError(f"Unsupported Command Advisor judge_backend: {eff_judge_backend!r}")

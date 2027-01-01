@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.4.4 — Example Multi-CLI Configuration
+# DarkBox Foundry v0.4.5 — Example Multi-CLI Configuration
 # Bring Your Own OAuth Subscriptions (Codex, Grok, Claude Code, Antigravity, OpenCode, or Custom CLI).
 # Core Principle: Configure >= 2 CLI slots for real Dual-Zone peer collaboration + independent judging.
 # Zero API keys required when using flat-rate CLI OAuth profiles.
@@ -23,7 +23,7 @@ max_rounds = 8
 stagnation_limit = 2
 consensus_quorum = 2
 round_timeout_sec = 900
-judge_timeout_sec = 420  # Per Council reviewer attempt, clamped to 60–1200 seconds
+judge_timeout_sec = 960  # Per Council reviewer attempt, clamped to 60–1200 seconds
 pass_threshold = 85
 # Optional live app preview link for the HUD header ("Open Live App" button).
 # Also auto-read from workspace/PREVIEW_URL.txt or detected from live HTTP [environment].extra_ports.
@@ -151,6 +151,7 @@ id = "Judge-Grok"
 adapter = "grok"
 profile_dir = "~/.darkbox-profiles/grok-judge"
 model = "grok-4.7"
+reasoning_effort = "high"
 focus = "redteam_and_benchmarks"
 
 [[judges]]

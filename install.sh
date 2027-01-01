@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DarkBox Foundry v0.4.4 — Zero-Prereq Blank-Machine Installer (Linux + macOS + Headless VPS)
+# DarkBox Foundry v0.4.5 — Zero-Prereq Blank-Machine Installer (Linux + macOS + Headless VPS)
 # Checks/installs git, python3 >= 3.11, optional docker, optional node + vendor CLIs,
 # clones or updates darkbox-foundry, and launches `foundry up`.
 #
@@ -27,7 +27,7 @@ HUD_PORT="8787"
 
 usage() {
   cat <<'EOF'
-DarkBox Foundry v0.4.4 — Zero-Prereq Installer (Linux / macOS / Headless VPS)
+DarkBox Foundry v0.4.5 — Zero-Prereq Installer (Linux / macOS / Headless VPS)
 
 Options:
   --dry-run                Print every planned step without modifying the machine
@@ -120,12 +120,12 @@ No local GUI display detected (\$DISPLAY is empty). Keep the Web HUD bound to 12
   ssh -L ${HUD_PORT}:127.0.0.1:${HUD_PORT} <user>@<your-server-host>
   Then open: http://127.0.0.1:${HUD_PORT}/
 
-2. On this server (or via Web HUD -> Accounts & Roles -> Device Login per row),
+2. On this server (or via Web HUD -> Accounts & Roles -> Sign in on each row),
    sign in at least 2 isolated CLI slots (for example codex-main and codex-slot-2):
   - OpenAI Codex CLI:    codex login --device-auth
   - Claude Code CLI:     claude login
-  - Antigravity CLI:     agy login
-  - Grok CLI:            grok login
+  - Antigravity CLI:     agy login --no-browser
+  - Grok CLI:            grok login --device-auth
   - OpenCode CLI:        opencode auth login
   Example isolated slot: HOME="\$HOME/.darkbox-profiles/codex-main" codex login --device-auth
 EOF

@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import json
 import os
 import pathlib
-import socket
 import tempfile
 import threading
 import time
@@ -24,18 +22,7 @@ from darkbox_foundry.workspace import (
     prepare_separate_box,
     resolve_archived_run,
 )
-
-
-def _routed_peer() -> str:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.connect(("192.0.2.1", 9))
-        host = sock.getsockname()[0]
-    finally:
-        sock.close()
-    if ipaddress.ip_address(host).is_loopback:
-        raise AssertionError("need a non-loopback route to prove remote MCP auth")
-    return host
+from scripts.mcp_fixture import remote_mcp_target
 
 
 def _workspace_fingerprint(root: pathlib.Path) -> dict[str, str]:
@@ -78,6 +65,88 @@ class TestSafeProjectSwitch(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return server
+
+    def _transition_fixture(self):
+        tmp = tempfile.TemporaryDirectory(prefix="foundry-transition-")
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        ws, runs, ops = root / "work", root / "runs", root / "ops"
+        init_workspace(ws, runs, root / "ars", run_title="Original")
+        (ws / "original.txt").write_bytes(b"unsaved")
+        server = self._start_server(backend="local", workspace_dir=ws, runs_archive_dir=runs,
+                                    arsenal_dir=root / "ars", ops_room_dir=ops, builders=[], judges=[])
+        url = f"http://127.0.0.1:{server.server_port}/api/"
+        epoch = _http_json(url + "live")[1]["project_epoch"]
+        return ws, runs, ops, url, epoch
+
+    def test_failed_upload_never_exposes_half_initialized_workspace(self):
+        ws, runs, ops, url, epoch = self._transition_fixture()
+        before = _workspace_fingerprint(ws)
+        for name in ("inbox", "outbox", "BOARD.md/child", "PROJECT_BRAIN.md/child"):
+            with self.subTest(name=name):
+                status, response = _http_json(url + "new-project-upload", {
+                    "project_epoch": epoch, "title": "Invalid", "files": [
+                        {"path": name, "b64": "YQ=="}, {"path": "other.txt", "b64": "Yg=="}]})
+                self.assertEqual(status, 500, response)
+                self.assertEqual(_workspace_fingerprint(ws), before)
+                self.assertEqual(list(runs.iterdir()), [])
+                self.assertEqual(_http_json(url + "live")[1]["project_epoch"], epoch)
+                self.assertFalse(list(ws.parent.glob(".foundry-*")))
+        status, result = _http_json(url + "inject", {"message": "still original", "project_epoch": epoch})
+        self.assertEqual(status, 200, result)
+        self.assertIn("still original", (ws / "BOARD.md").read_text(encoding="utf-8"))
+
+    def test_failed_commit_preserves_workspace_for_local_upload_and_blank(self):
+        from unittest.mock import patch
+        ws, runs, ops, url, epoch = self._transition_fixture()
+        src = ws.parent / "incoming"
+        src.mkdir()
+        (src / "new.txt").write_bytes(b"new")
+        before = _workspace_fingerprint(ws)
+        for payload in ({"source": str(src)}, {"files": [{"path": "new.txt", "b64": "YQ=="}]}, {}):
+            with self.subTest(payload=payload), patch("darkbox_foundry.workspace._commit_workspace",
+                                                     side_effect=ValueError("Git commit failed")) as commit:
+                code, body = _http_json(url + "new-project", dict(payload, title="Incoming", project_epoch=epoch))
+                commit.assert_called_once()
+                self.assertEqual(code, 400, body)
+                self.assertEqual(_workspace_fingerprint(ws), before)
+                self.assertEqual(list(runs.iterdir()), [])
+                self.assertEqual(_http_json(url + "live")[1]["project_epoch"], epoch)
+                self.assertFalse(list(ws.parent.glob(".foundry-*")))
+
+    def test_failed_activation_restores_original_and_keeps_saved_target(self):
+        from unittest.mock import patch
+        ws, runs, ops, url, epoch = self._transition_fixture()
+        target = runs / "Saved"
+        target.mkdir()
+        (target / "saved.txt").write_bytes(b"saved")
+        before = _workspace_fingerprint(ws)
+        rename = os.rename
+
+        def fail_publish(src, dst, *args, **kwargs):
+            if pathlib.Path(src) == target and pathlib.Path(dst) == ws:
+                raise PermissionError("busy")
+            return rename(src, dst, *args, **kwargs)
+
+        with patch("os.rename", fail_publish):
+            code, result = _http_json(url + "switch", {"run_name": "Saved", "project_epoch": epoch})
+        self.assertEqual(code, 500, result)
+        self.assertEqual(_workspace_fingerprint(ws), before)
+        self.assertEqual(list(runs.iterdir()), [target])
+        self.assertEqual((target / "saved.txt").read_bytes(), b"saved")
+        self.assertEqual(_http_json(url + "live")[1]["project_epoch"], epoch)
+
+    def test_error_after_activation_still_invalidates_old_tab(self):
+        ws, runs, ops, url, epoch = self._transition_fixture()
+        (ops / "project_verify_cmd.json").mkdir(parents=True)
+        status, result = _http_json(url + "new-project", {"title": "Replacement", "project_epoch": epoch})
+        self.assertEqual(status, 500, result)
+        self.assertIn("Replacement", (ws / "BOARD.md").read_text(encoding="utf-8"))
+        self.assertNotEqual(_http_json(url + "live")[1]["project_epoch"], epoch)
+        status, result = _http_json(url + "inject", {"message": "stale note", "project_epoch": epoch})
+        self.assertEqual((status, result.get("error")), (409, "PROJECT_CHANGED"))
+        self.assertNotIn("stale note", (ws / "BOARD.md").read_text(encoding="utf-8"))
+        self.assertEqual(next(runs.glob("*/original.txt")).read_bytes(), b"unsaved")
 
     def test_workspace_helpers_title_validation_and_separate_box_clone(self) -> None:
         with tempfile.TemporaryDirectory(prefix="foundry-ws-helper-") as td:
@@ -134,8 +203,9 @@ class TestSafeProjectSwitch(unittest.TestCase):
             base = f"http://127.0.0.1:{srv.server_port}"
 
             before = _workspace_fingerprint(ws)
+            epoch = _http_json(f"{base}/api/live")[1]["project_epoch"]
             for endpoint in ("/api/switch", "/api/switch-run"):
-                code, body = _http_json(f"{base}{endpoint}", {"run_name": "Status_page"})
+                code, body = _http_json(f"{base}{endpoint}", {"run_name": "Status_page", "project_epoch": epoch})
                 self.assertEqual(code, 409, body)
                 self.assertFalse(body["ok"])
                 self.assertTrue(body["running"])
@@ -155,7 +225,7 @@ class TestSafeProjectSwitch(unittest.TestCase):
             # Stop timeout when external runner does not exit fails safe without mutating workspace
             code_to, body_to = _http_json(
                 f"{base}/api/switch",
-                {"run_name": "Status_page", "mode": "stop_and_switch", "stop_timeout_sec": 0.2},
+                {"run_name": "Status_page", "project_epoch": epoch, "mode": "stop_and_switch", "stop_timeout_sec": 0.2},
             )
             self.assertEqual(code_to, 409)
             self.assertTrue(body_to["running"])
@@ -203,16 +273,18 @@ class TestSafeProjectSwitch(unittest.TestCase):
             )
             base = f"http://127.0.0.1:{srv.server_port}"
 
+            epoch = _http_json(f"{base}/api/live")[1]["project_epoch"]
             code, started = _http_json(
                 f"{base}/api/inject",
-                {"message": "Run 3 rounds", "auto_run": True, "extra_rounds": 3},
+                {"project_epoch": epoch,
+                 "message": "Run 3 rounds", "auto_run": True, "extra_rounds": 3},
             )
             self.assertEqual(code, 200)
             self.assertTrue(started["engine_started"])
             self.assertTrue(entered.wait(timeout=5.0), "Background builder never started")
 
             # While active, switch without mode MUST fail with 409
-            code_409, body_409 = _http_json(f"{base}/api/switch", {"run_name": archived_name})
+            code_409, body_409 = _http_json(f"{base}/api/switch", {"run_name": archived_name, "project_epoch": epoch})
             self.assertEqual(code_409, 409)
             self.assertEqual(body_409["error"], "ACTIVE_RUN_IN_PROGRESS")
 
@@ -222,7 +294,7 @@ class TestSafeProjectSwitch(unittest.TestCase):
             def _do_stop_and_switch():
                 result_holder["res"] = _http_json(
                     f"{base}/api/switch",
-                    {"run_name": archived_name, "mode": "stop_and_switch", "stop_timeout_sec": 10.0},
+                    {"run_name": archived_name, "project_epoch": epoch, "mode": "stop_and_switch", "stop_timeout_sec": 10.0},
                 )
 
             sw_thread = threading.Thread(target=_do_stop_and_switch)
@@ -265,7 +337,7 @@ class TestSafeProjectSwitch(unittest.TestCase):
             before_ws = _workspace_fingerprint(ws)
             code, spawned = _http_json(
                 f"{base}/api/switch",
-                {"run_name": "Status_page", "mode": "spawn_separate"},
+                {"run_name": "Status_page", "mode": "spawn_separate", "project_epoch": _http_json(f"{base}/api/live")[1]["project_epoch"]},
             )
             self.assertEqual(code, 200, spawned)
             self.assertTrue(spawned["ok"])
@@ -295,7 +367,7 @@ class TestSafeProjectSwitch(unittest.TestCase):
             # Mutating the separate box NEVER touches a single byte of the primary active workspace
             inj_code, inj_res = _http_json(
                 f"{spawned['url']}/api/inject",
-                {"message": "Note strictly inside separate box", "auto_run": False},
+                {"project_epoch": sep_live["project_epoch"], "message": "Note strictly inside separate box", "auto_run": False},
             )
             self.assertEqual(inj_code, 200)
             self.assertTrue(inj_res["ok"])
@@ -328,15 +400,15 @@ class TestSafeProjectSwitch(unittest.TestCase):
                 base = f"http://127.0.0.1:{srv.server_port}"
                 code, spawned = _http_json(
                     f"{base}/api/switch",
-                    {"run_name": "Status_page", "mode": "spawn_separate"},
+                    {"run_name": "Status_page", "mode": "spawn_separate", "project_epoch": _http_json(f"{base}/api/live")[1]["project_epoch"]},
                 )
                 self.assertEqual(code, 200, spawned)
                 sep_url = spawned["url"]
                 # Off-box clients of the child still fail closed. Loopback stays open.
-                remote = f"http://{_routed_peer()}:{urlsplit(sep_url).port}/mcp"
+                peer, headers = remote_mcp_target()
+                remote = f"http://{peer}:{urlsplit(sep_url).port}/mcp"
                 mcp_code, _ = _http_json(
-                    remote,
-                    {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}},
+                    remote, {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}}, headers=headers,
                 )
                 self.assertEqual(mcp_code, 401)
                 local_code, local_body = _http_json(
