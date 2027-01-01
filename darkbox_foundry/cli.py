@@ -41,7 +41,7 @@ from .doctor import (
     seed_profiles_from_home,
     validate_cli_slots,
 )
-from .judge import normalize_judge_timeout, run_hybrid_judge
+from .judge import normalize_judge_timeout, normalize_verify_timeout, run_hybrid_judge
 from .quota import (
     collect_quota_report,
     probe_configured_grok_quotas,
@@ -171,6 +171,7 @@ def _build_hud_server(
         "consensus_quorum": int(fcfg.get("consensus_quorum", 2)),
         "round_timeout_sec": int(fcfg.get("round_timeout_sec", 900)),
         "judge_timeout_sec": normalize_judge_timeout(fcfg.get("judge_timeout_sec")),
+        "verify_timeout_sec": normalize_verify_timeout(fcfg.get("verify_timeout_sec")),
         "mcp_token": fcfg.get("_mcp_token"),
         "preview_cmd": fcfg.get("preview_cmd") or None,
         "preview_url": str(fcfg.get("preview_url") or ""),
@@ -659,6 +660,7 @@ def main(argv: List[str] | None = None) -> int:
             pass_threshold=int(fcfg.get("pass_threshold", 85)),
             mode=args.mode,
             judge_timeout_sec=normalize_judge_timeout(fcfg.get("judge_timeout_sec")),
+            verify_timeout_sec=normalize_verify_timeout(fcfg.get("verify_timeout_sec")),
             backend=fcfg.get("backend", "local"), judge_backend=judge_backend,
             docker_image=fcfg.get("docker_image", DEFAULT_DOCKER_IMAGE),
             docker_network=fcfg.get("docker_network", "none"),
@@ -741,6 +743,7 @@ def main(argv: List[str] | None = None) -> int:
                 pass_threshold=int(fcfg.get("pass_threshold", 85)),
                 round_timeout_sec=int(fcfg.get("round_timeout_sec", 900)),
                 judge_timeout_sec=normalize_judge_timeout(fcfg.get("judge_timeout_sec")),
+                verify_timeout_sec=normalize_verify_timeout(fcfg.get("verify_timeout_sec")),
                 judge_backend=judge_backend,
                 backend=args.backend or str(fcfg.get("backend") or "local"),
                 docker_image=str(fcfg.get("docker_image") or DEFAULT_DOCKER_IMAGE),

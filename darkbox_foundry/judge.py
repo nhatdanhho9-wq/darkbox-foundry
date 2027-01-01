@@ -39,6 +39,7 @@ from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec, ExecResult, run_agent_lo
 from .ssh_backend import SSHConfig, build_ssh_argv, build_ssh_command, parse_ssh_config
 
 DEFAULT_JUDGE_TIMEOUT_SEC = 420
+DEFAULT_VERIFY_TIMEOUT_SEC = 300
 
 SECRET_PATTERNS = (
     ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
@@ -475,7 +476,7 @@ def detect_verify_cmd(
 def run_layer1_checks(
     workspace_dir: pathlib.Path,
     verify_cmd: Optional[Sequence[str]] = None,
-    timeout_sec: int = 120,
+    timeout_sec: int = DEFAULT_VERIFY_TIMEOUT_SEC,
     *,
     check_private_ips: bool = True,
     arsenal_dir: Optional[pathlib.Path] = None,
@@ -1223,6 +1224,16 @@ def normalize_judge_timeout(value: Any) -> int:
         return DEFAULT_JUDGE_TIMEOUT_SEC
 
 
+def normalize_verify_timeout(value: Any) -> int:
+    """Bound Layer 1 verify_cmd deadline independently (default 300s, allowed 60..1800s)."""
+    if isinstance(value, bool):
+        return DEFAULT_VERIFY_TIMEOUT_SEC
+    try:
+        return max(60, min(1800, int(value)))
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_VERIFY_TIMEOUT_SEC
+
+
 @tracked
 def run_hybrid_judge(
     workspace_dir: pathlib.Path,
@@ -1233,6 +1244,7 @@ def run_hybrid_judge(
     pass_threshold: int = 85,
     mode: str = "council",
     judge_timeout_sec: int = DEFAULT_JUDGE_TIMEOUT_SEC,
+    verify_timeout_sec: int = DEFAULT_VERIFY_TIMEOUT_SEC,
     arsenal_dir: Optional[pathlib.Path] = None,
     profile_dirs: Sequence[pathlib.Path] = (),
     pipeline=None,
@@ -1267,7 +1279,9 @@ def run_hybrid_judge(
 
     pipeline.phase("LAYER1_GATE")
     eff_ssh = ssh_config if (executor is run_agent_local) else None
-    l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd, arsenal_dir=arsenal_dir, profile_dirs=profile_dirs,
+    eff_verify_timeout = normalize_verify_timeout(verify_timeout_sec)
+    l1 = run_layer1_checks(workspace_dir, verify_cmd=verify_cmd, timeout_sec=eff_verify_timeout,
+                           arsenal_dir=arsenal_dir, profile_dirs=profile_dirs,
                            backend=backend, judge_backend=judge_backend, docker_image=docker_image,
                            ssh_config=eff_ssh)
     if builder_results is not None:

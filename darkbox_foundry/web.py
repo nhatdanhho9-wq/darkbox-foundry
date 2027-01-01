@@ -30,9 +30,11 @@ from . import accounts, advisor as advisor_api, live, quota, settings
 from .http_body import read_http_body
 from .judge import (
     DEFAULT_JUDGE_TIMEOUT_SEC,
+    DEFAULT_VERIFY_TIMEOUT_SEC,
     detect_verify_cmd,
     format_board_verdict_note,
     normalize_judge_timeout,
+    normalize_verify_timeout,
     run_hybrid_judge,
 )
 from .mcp_server import PROTOCOL_VERSIONS, validate_patch
@@ -152,6 +154,40 @@ def _collect_workspace_state(
     }
 
 
+def _dedupe_action_needed(alerts: Sequence[str], *, limit: int = 8) -> List[str]:
+    """Collapse exact and near-duplicate ACTION_NEEDED reminders across rounds into concise entries."""
+    groups: List[Dict[str, Any]] = []
+    for raw in alerts:
+        text = " ".join(str(raw or "").split()).strip(" -*•")
+        if not text:
+            continue
+        norm = re.sub(r"[^\w\s]+", " ", text.lower(), flags=re.UNICODE)
+        tokens = {tok for tok in norm.split() if len(tok) >= 3}
+        matched = None
+        for grp in groups:
+            if grp["norm"] == norm:
+                matched = grp
+                break
+            g_tokens = grp["tokens"]
+            if tokens and g_tokens:
+                shared = len(tokens & g_tokens)
+                smaller = min(len(tokens), len(g_tokens))
+                if smaller >= 3 and (shared / smaller) >= 0.55:
+                    matched = grp
+                    break
+        if matched is not None:
+            matched["count"] += 1
+            matched["text"] = text
+            matched["tokens"] |= tokens
+        else:
+            groups.append({"text": text, "norm": norm, "tokens": set(tokens), "count": 1})
+    rendered = [
+        f"{g['text']} (×{g['count']})" if g["count"] > 1 else g["text"]
+        for g in groups
+    ]
+    return rendered[-max(1, int(limit)):]
+
+
 def create_hud_server(
     *,
     host: str = "127.0.0.1",
@@ -192,6 +228,7 @@ def create_hud_server(
     consensus_quorum: int = 2,
     round_timeout_sec: int = 900,
     judge_timeout_sec: int = DEFAULT_JUDGE_TIMEOUT_SEC,
+    verify_timeout_sec: int = DEFAULT_VERIFY_TIMEOUT_SEC,
     mcp_token: Optional[str] = None,
     external_running: Optional[threading.Event] = None,
     executor: Callable[..., ExecResult] = run_agent_local,
@@ -209,7 +246,8 @@ def create_hud_server(
     languages = {"ui_language": settings.language(ui_language), "report_language": settings.language(report_language)}
     tuning = dict(max_rounds=max_rounds, consensus_quorum=consensus_quorum,
                   round_timeout_sec=round_timeout_sec, pass_threshold=pass_threshold,
-                  judge_timeout_sec=normalize_judge_timeout(judge_timeout_sec))
+                  judge_timeout_sec=normalize_judge_timeout(judge_timeout_sec),
+                  verify_timeout_sec=normalize_verify_timeout(verify_timeout_sec))
     pause_file = ops_room_dir / "PAUSE_FOUNDRY"
     verify_override_file = ops_room_dir / "project_verify_cmd.json"
 
@@ -703,6 +741,7 @@ def create_hud_server(
             run_language = languages["report_language"]
             pass_thr = int(tuning["pass_threshold"])
             judge_timeout = tuning["judge_timeout_sec"]
+            verify_timeout = tuning["verify_timeout_sec"]
             worker_state["last_result"] = None
             worker_state["running"] = True
             worker_state["error"] = ""
@@ -718,6 +757,7 @@ def create_hud_server(
                     verify_cmd=_effective_verify_cmd(),
                     pass_threshold=pass_thr,
                     judge_timeout_sec=judge_timeout,
+                    verify_timeout_sec=verify_timeout,
                     mode=mode,
                     report_language=run_language,
                     arsenal_dir=arsenal_dir,
@@ -913,7 +953,7 @@ def create_hud_server(
                 for tool in data["tools"]:
                     if tool["status"] == "offline":
                         alerts.append(tool["name"] + (" chưa kết nối" if languages["ui_language"] == "vi" else " offline"))
-                data["action_needed"] = list(dict.fromkeys(alerts))[-12:]
+                data["action_needed"] = _dedupe_action_needed(alerts, limit=8)
                 self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if parsed.path == "/api/accounts":
@@ -1891,6 +1931,7 @@ def create_hud_server(
                         consensus_quorum=cur_tuning["consensus_quorum"],
                         round_timeout_sec=cur_tuning["round_timeout_sec"],
                         judge_timeout_sec=cur_tuning["judge_timeout_sec"],
+                        verify_timeout_sec=cur_tuning["verify_timeout_sec"],
                         executor=executor,
                     )
                 except OverflowError:

@@ -56,7 +56,7 @@ def resolve_token(host, ops, token=None):
 
 
 LIMITS = {"max_rounds": (1, 1000), "round_timeout_sec": (1, 86400),
-          "judge_timeout_sec": (60, 1200),
+          "judge_timeout_sec": (60, 1200), "verify_timeout_sec": (60, 1800),
           "pass_threshold": (0, 100), "consensus_quorum": (1, 100)}
 CHOICES = {"ui_language": ("en", "vi"), "report_language": ("en", "vi"),
            "backend": ("local", "docker", "ssh"), "judge_backend": ("host", "docker"),

@@ -28,7 +28,14 @@ from .capabilities import (
     render_capability_prompt_summary,
     write_capability_map,
 )
-from .judge import DEFAULT_JUDGE_TIMEOUT_SEC, _snapshot_workspace, format_board_verdict_note, run_hybrid_judge
+from .judge import (
+    DEFAULT_JUDGE_TIMEOUT_SEC,
+    DEFAULT_VERIFY_TIMEOUT_SEC,
+    _snapshot_workspace,
+    format_board_verdict_note,
+    normalize_verify_timeout,
+    run_hybrid_judge,
+)
 from .remote_workspace import download_round, sync_ssh_builder_profiles, upload_round
 from .skill_sync import sync_all_profiles
 from .ssh_backend import SSHConfig, parse_ssh_config
@@ -109,6 +116,7 @@ def run_foundry_loop(
     pass_threshold: int = 85,
     round_timeout_sec: int = 900,
     judge_timeout_sec: int = DEFAULT_JUDGE_TIMEOUT_SEC,
+    verify_timeout_sec: int = DEFAULT_VERIFY_TIMEOUT_SEC,
     stagger_sec: float = 2.0,
     backend: str = "local",
     judge_backend: str = "host",
@@ -278,6 +286,7 @@ def run_foundry_loop(
             pass_threshold=pass_threshold,
             mode=jmode, report_language=report_language,
             judge_timeout_sec=judge_timeout_sec,
+            verify_timeout_sec=normalize_verify_timeout(verify_timeout_sec),
             arsenal_dir=arsenal_dir,
             profile_dirs=builder_profiles,
             executor=executor,
