@@ -411,6 +411,8 @@ class TestSSHBackend(unittest.TestCase):
             ud_text = user_data.read_text(encoding="utf-8")
             # Header comments must never receive multi-line runcmd substitution (YAML corruption guard)
             self.assertNotIn("  - ", ud_text.split("hostname:", 1)[0])
+            self.assertIn("groups: []", ud_text)
+            self.assertNotIn("groups: [docker]", ud_text)
             self.assertIn("package_update: true", ud_text)
             self.assertIn("@openai/codex", ud_text)
             self.assertIn("@anthropic-ai/claude-code", ud_text)
@@ -453,6 +455,23 @@ class TestSSHBackend(unittest.TestCase):
                 )
                 self.assertEqual(fw.returncode, 0, fw.stderr)
                 self.assertIn(marker, fw.stdout)
+                self.assertIn("fc00::/7", fw.stdout)
+                self.assertIn("fe80::/10", fw.stdout)
+
+            # Pubkey containing quotes must be safely JSON/YAML-escaped without corrupting user-data
+            quoted_pub = key.parent / "quoted.pub"
+            quoted_pub.write_text('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest "quoted-comment"\n', encoding="utf-8")
+            dry_q = subprocess.run(
+                [
+                    "bash", str(kit / "create_kvm_vm.sh"),
+                    "--base-image", "/tmp/ubuntu.img",
+                    "--ssh-pubkey", str(quoted_pub), "--work-dir", directory.name,
+                    "--runtime", "qemu", "--offline", "--dry-run",
+                ],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(dry_q.returncode, 0, dry_q.stderr)
+            self.assertIn(r'\"quoted-comment\"', user_data.read_text(encoding="utf-8"))
 
     def test_real_loopback_openssh_command_and_tar_workspace_sync(self) -> None:
         if os.name == "nt":

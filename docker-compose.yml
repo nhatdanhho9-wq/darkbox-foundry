@@ -1,5 +1,6 @@
 services:
-  # Optional Zone 1 persistent build container (zero host ~/.ssh, ~/.aws, or push tokens mounted)
+  # Optional Zone 1 persistent build container (fail-closed defaults matching adapters.py:
+  # offline network_mode: none, read-only /arsenal:ro, zero host ~/.ssh, ~/.aws, or push tokens).
   sandbox-zone1:
     build:
       context: .
@@ -11,22 +12,30 @@ services:
     image: darkbox-foundry-sandbox:latest
     container_name: darkbox-zone1-sandbox
     init: true
+    network_mode: none
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    # Opt-in only for trusted cloud-CLI runs: comment out `network_mode: none` above and uncomment below.
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
     volumes:
       - ./workspace:/workspace
-      - ./evo-arsenal:/arsenal
+      - ./evo-arsenal:/arsenal:ro
     working_dir: /workspace
     command: ["sleep", "infinity"]
 
-  # Built-in Zone 2 Live Web HUD (read-only view into workspace + Capabilities + Council + Human Inject)
+  # Built-in Zone 2 Live Web HUD (published on host loopback 127.0.0.1:8787 only;
+  # sandbox-zone1 cannot reach this service while network_mode: none is active).
   foundry-hud:
     image: python:3.12-slim
     container_name: darkbox-foundry-hud
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     working_dir: /app
     volumes:
       - .:/app

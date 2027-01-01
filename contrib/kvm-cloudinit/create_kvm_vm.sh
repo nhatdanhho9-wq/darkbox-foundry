@@ -29,6 +29,7 @@ INSTALL_CLIS=""
 INSTALL_BROWSER=0
 INSTALL_CHROME=0
 INSTALL_TOOLCHAINS=""
+ALLOW_GUEST_DOCKER=0
 DRY_RUN=0
 OFFLINE=0
 
@@ -61,6 +62,7 @@ Options:
   --install-browser           Install Playwright + headless Chromium into /opt/pw-browsers during cloud-init
   --install-chrome            Install Playwright + official Google Chrome (dl.google.com) during cloud-init
   --install-toolchains <list> Optional guest toolchains (rust, go, ffmpeg, adb, db, all)
+  --allow-guest-docker        Opt-in: add guest user to 'docker' group (off by default for least privilege)
   --offline                   Skip guest package downloads on isolated networks
   --dry-run                   Render templates and print commands without launching a VM
   -h, --help                  Show this help text
@@ -92,6 +94,7 @@ while [[ $# -gt 0 ]]; do
     --install-browser) INSTALL_BROWSER=1; shift ;;
     --install-chrome) INSTALL_CHROME=1; shift ;;
     --install-toolchains) INSTALL_TOOLCHAINS="$2"; shift 2 ;;
+    --allow-guest-docker) ALLOW_GUEST_DOCKER=1; shift ;;
     --offline) OFFLINE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -177,12 +180,12 @@ render_template() {
   python3 - "$src" "$dst" \
     "$VM_NAME" "$FOUNDRY_USER" "$PUBKEY_CONTENT" "$REMOTE_WORKSPACE" "$REMOTE_ARSENAL" \
     "$VM_IFACE" "$IP_CIDR" "$GATEWAY" "$DNS_1" "$DNS_2" "$OFFLINE" \
-    "$INSTALL_CLIS" "$INSTALL_BROWSER" "$INSTALL_CHROME" "$INSTALL_TOOLCHAINS" <<'PY'
-import pathlib, sys
+    "$INSTALL_CLIS" "$INSTALL_BROWSER" "$INSTALL_CHROME" "$INSTALL_TOOLCHAINS" "$ALLOW_GUEST_DOCKER" <<'PY'
+import json, pathlib, sys
 (
     src, dst, vm_name, user, pubkey, ws, ars,
     iface, ip_cidr, gw, dns1, dns2, offline,
-    install_clis, install_browser, install_chrome, install_toolchains,
+    install_clis, install_browser, install_chrome, install_toolchains, allow_guest_docker,
 ) = sys.argv[1:]
 
 extra_cmds = []
@@ -268,6 +271,8 @@ repl = {
     "__EXTRA_PROVISIONING__": extra_block,
     "__VM_HOSTNAME__": vm_name,
     "__FOUNDRY_USER__": user,
+    "__FOUNDRY_GROUPS__": ("[docker]" if allow_guest_docker == "1" else "[]"),
+    '"__SSH_AUTHORIZED_KEY__"': json.dumps(pubkey),
     "__SSH_AUTHORIZED_KEY__": pubkey,
     "__REMOTE_WORKSPACE__": ws,
     "__REMOTE_ARSENAL__": ars,

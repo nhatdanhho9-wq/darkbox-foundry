@@ -281,6 +281,8 @@ class TestDoctorAndCliV03(unittest.TestCase):
         self.assertIn("INSTALL_CLIS:", dc)
         self.assertIn("INSTALL_BROWSER:", dc)
         self.assertIn("INSTALL_TOOLCHAINS:", dc)
+        self.assertIn("network_mode: none", dc)
+        self.assertIn("./evo-arsenal:/arsenal:ro", dc)
 
     def test_cli_run_enforces_min_2_cli_slots_and_validate_helper(self) -> None:
         with tempfile.TemporaryDirectory() as td:

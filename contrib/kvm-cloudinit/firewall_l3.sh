@@ -81,11 +81,20 @@ if [[ "$TEARDOWN" -eq 1 ]]; then
       echo "[DRY-RUN] iptables -D FORWARD -i ${VM_IFACE} -j ${IPT_CHAIN}"
       echo "[DRY-RUN] iptables -D INPUT -i ${VM_IFACE} -j ${IPT_CHAIN}"
       echo "[DRY-RUN] iptables -F ${IPT_CHAIN} && iptables -X ${IPT_CHAIN}"
+      echo "[DRY-RUN] ip6tables -D FORWARD -i ${VM_IFACE} -j ${IPT_CHAIN}_V6"
+      echo "[DRY-RUN] ip6tables -D INPUT -i ${VM_IFACE} -j ${IPT_CHAIN}_V6"
+      echo "[DRY-RUN] ip6tables -F ${IPT_CHAIN}_V6 && ip6tables -X ${IPT_CHAIN}_V6"
     else
       iptables -D FORWARD -i "$VM_IFACE" -j "$IPT_CHAIN" 2>/dev/null || true
       iptables -D INPUT -i "$VM_IFACE" -j "$IPT_CHAIN" 2>/dev/null || true
       iptables -F "$IPT_CHAIN" 2>/dev/null || true
       iptables -X "$IPT_CHAIN" 2>/dev/null || true
+      if command -v ip6tables >/dev/null 2>&1; then
+        ip6tables -D FORWARD -i "$VM_IFACE" -j "${IPT_CHAIN}_V6" 2>/dev/null || true
+        ip6tables -D INPUT -i "$VM_IFACE" -j "${IPT_CHAIN}_V6" 2>/dev/null || true
+        ip6tables -F "${IPT_CHAIN}_V6" 2>/dev/null || true
+        ip6tables -X "${IPT_CHAIN}_V6" 2>/dev/null || true
+      fi
     fi
   fi
   exit 0
@@ -130,6 +139,11 @@ table inet ${NFT_TABLE} {
     flags interval
     elements = { ${NFT_SET_ELEMENTS} }
   }
+  set blocked_internal_v6 {
+    type ipv6_addr
+    flags interval
+    elements = { fc00::/7, fe80::/10 }
+  }
   chain vm_isolate {
     type filter hook forward priority filter; policy accept;
     iifname "${VM_IFACE}" ct state established,related accept
@@ -139,8 +153,10 @@ EOF
     NFT_RULES+=$'\n'"    iifname \"${VM_IFACE}\" ip daddr ${ALLOW_MGMT_IP} accept"
   fi
   NFT_RULES+=$'\n'"    iifname \"${VM_IFACE}\" ip saddr ${VM_SUBNET} ip daddr @blocked_internal_v4 drop"
+  NFT_RULES+=$'\n'"    iifname \"${VM_IFACE}\" ip6 daddr @blocked_internal_v6 drop"
   if [[ "$BLOCK_ALL_EGRESS" -eq 1 ]]; then
     NFT_RULES+=$'\n'"    iifname \"${VM_IFACE}\" ip saddr ${VM_SUBNET} drop"
+    NFT_RULES+=$'\n'"    iifname \"${VM_IFACE}\" meta nfproto ipv6 drop"
   fi
   NFT_RULES+=$'\n'"  }"
   NFT_RULES+=$'\n'"  chain vm_to_host {"
@@ -148,6 +164,8 @@ EOF
   NFT_RULES+=$'\n'"    iifname \"${VM_IFACE}\" ct state established,related accept"
   NFT_RULES+=$'\n'"    iifname \"${VM_IFACE}\" ip saddr ${VM_SUBNET} udp dport { 53, 67 } accept"
   NFT_RULES+=$'\n'"    iifname \"${VM_IFACE}\" ip saddr ${VM_SUBNET} drop"
+  NFT_RULES+=$'\n'"    iifname \"${VM_IFACE}\" ip6 daddr @blocked_internal_v6 drop"
+  NFT_RULES+=$'\n'"    iifname \"${VM_IFACE}\" meta nfproto ipv6 drop"
   NFT_RULES+=$'\n'"  }"
   NFT_RULES+=$'\n'"}"
 
@@ -179,10 +197,17 @@ else
   IPT_CMDS+=(
     "iptables -I FORWARD 1 -i ${VM_IFACE} -j ${IPT_CHAIN}"
     "iptables -I INPUT 1 -i ${VM_IFACE} -s ${VM_SUBNET} -m conntrack --ctstate NEW -j DROP"
+    "ip6tables -N ${IPT_CHAIN}_V6"
+    "ip6tables -F ${IPT_CHAIN}_V6"
+    "ip6tables -A ${IPT_CHAIN}_V6 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+    "ip6tables -A ${IPT_CHAIN}_V6 -d fc00::/7 -j DROP"
+    "ip6tables -A ${IPT_CHAIN}_V6 -d fe80::/10 -j DROP"
+    "ip6tables -I FORWARD 1 -i ${VM_IFACE} -j ${IPT_CHAIN}_V6"
+    "ip6tables -I INPUT 1 -i ${VM_IFACE} -m conntrack --ctstate NEW -j DROP"
   )
 
   if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "# [DRY-RUN] iptables policy for ${VM_IFACE} (${VM_SUBNET})"
+    echo "# [DRY-RUN] iptables/ip6tables policy for ${VM_IFACE} (${VM_SUBNET})"
     printf '%s\n' "${IPT_CMDS[@]}"
     exit 0
   fi
@@ -203,5 +228,18 @@ else
   iptables -C FORWARD -i "$VM_IFACE" -j "$IPT_CHAIN" 2>/dev/null || iptables -I FORWARD 1 -i "$VM_IFACE" -j "$IPT_CHAIN"
   iptables -C INPUT -i "$VM_IFACE" -s "$VM_SUBNET" -m conntrack --ctstate NEW -j DROP 2>/dev/null || \
     iptables -I INPUT 1 -i "$VM_IFACE" -s "$VM_SUBNET" -m conntrack --ctstate NEW -j DROP
-  echo "Applied iptables L3 isolation chain '${IPT_CHAIN}' on ${VM_IFACE}."
+  if command -v ip6tables >/dev/null 2>&1; then
+    ip6tables -N "${IPT_CHAIN}_V6" 2>/dev/null || true
+    ip6tables -F "${IPT_CHAIN}_V6"
+    ip6tables -A "${IPT_CHAIN}_V6" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    ip6tables -A "${IPT_CHAIN}_V6" -d fc00::/7 -j DROP
+    ip6tables -A "${IPT_CHAIN}_V6" -d fe80::/10 -j DROP
+    if [[ "$BLOCK_ALL_EGRESS" -eq 1 ]]; then
+      ip6tables -A "${IPT_CHAIN}_V6" -j DROP
+    fi
+    ip6tables -C FORWARD -i "$VM_IFACE" -j "${IPT_CHAIN}_V6" 2>/dev/null || ip6tables -I FORWARD 1 -i "$VM_IFACE" -j "${IPT_CHAIN}_V6"
+    ip6tables -C INPUT -i "$VM_IFACE" -m conntrack --ctstate NEW -j DROP 2>/dev/null || \
+      ip6tables -I INPUT 1 -i "$VM_IFACE" -m conntrack --ctstate NEW -j DROP
+  fi
+  echo "Applied iptables/ip6tables L3 isolation chain '${IPT_CHAIN}' on ${VM_IFACE}."
 fi
