@@ -581,7 +581,49 @@ def create_hud_server(
                 last_probe = time.monotonic()
             return snapshot
 
-    advisor_brief: Dict[str, Any] = {"text": "", "ts": "", "source_verdict_ts": "", "running": False, "error": ""}
+    brief_file = ops_room_dir / "advisor_brief.json"
+
+    def _load_persisted_brief() -> Dict[str, Any]:
+        empty = {"text": "", "ts": "", "source_verdict_ts": "", "running": False, "error": ""}
+        if backend == "demo" or not brief_file.is_file():
+            return empty
+        try:
+            raw = json.loads(brief_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return empty
+        if not isinstance(raw, dict) or not str(raw.get("text") or "").strip():
+            return empty
+        return {
+            "text": str(raw.get("text") or ""),
+            "ts": str(raw.get("ts") or ""),
+            "source_verdict_ts": str(raw.get("source_verdict_ts") or ""),
+            "running": False,
+            "error": "",
+        }
+
+    def _save_persisted_brief(payload: Dict[str, Any]) -> None:
+        if backend == "demo":
+            return
+        try:
+            ops_room_dir.mkdir(parents=True, exist_ok=True)
+            tmp = ops_room_dir / f".advisor_brief.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+            tmp.write_text(
+                json.dumps(
+                    {
+                        "text": str(payload.get("text") or ""),
+                        "ts": str(payload.get("ts") or ""),
+                        "source_verdict_ts": str(payload.get("source_verdict_ts") or ""),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp, brief_file)
+        except OSError:
+            pass
+
+    advisor_brief: Dict[str, Any] = _load_persisted_brief()
     # Old tabs can survive a HUD restart on the same port. Keep the random
     # starting point and subsequent increments exact in JavaScript numbers.
     project_epoch = secrets.randbits(52)
@@ -590,6 +632,11 @@ def create_hud_server(
         nonlocal project_epoch
         project_epoch += 1
         advisor_brief.update({"text": "", "ts": "", "source_verdict_ts": "", "running": False, "error": ""})
+        if backend != "demo":
+            try:
+                brief_file.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def _refresh_active_roster_quotas() -> None:
         if backend == "demo" or closed or executor is not run_agent_local:
@@ -627,6 +674,7 @@ def create_hud_server(
                 "running": False,
                 "error": "",
             })
+            _save_persisted_brief(advisor_brief)
             return True
 
     def _trigger_auto_brief() -> None:

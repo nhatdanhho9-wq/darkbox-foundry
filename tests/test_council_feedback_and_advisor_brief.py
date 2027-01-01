@@ -386,6 +386,69 @@ class CouncilFeedbackAndAdvisorBriefTests(unittest.TestCase):
             self.assertIn("EXACT builder IDs", seen[0])
             self.assertIn("Hard Invariants", seen[0])
 
+    def test_advisor_brief_persists_across_hud_restarts_and_clears_on_new_project(self) -> None:
+        import threading
+        import urllib.request
+        from unittest.mock import patch
+        from darkbox_foundry.web import create_hud_server
+
+        with tempfile.TemporaryDirectory(prefix="foundry-brief-persist-") as td:
+            root = pathlib.Path(td)
+            ws, arc, ars, ops = root / "ws", root / "arc", root / "ars", root / "ops"
+            ws.mkdir(); arc.mkdir(); ars.mkdir(); ops.mkdir()
+            (ws / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+
+            advisor_cfg = {"adapter": "codex", "profile_dir": str(root / "ap"), "model": "gpt-6.3-astra"}
+            with patch("darkbox_foundry.advisor.advise", return_value="PERSISTED ROUND PLAN 42"):
+                srv1 = create_hud_server(
+                    workspace_dir=ws, runs_archive_dir=arc, arsenal_dir=ars, ops_room_dir=ops,
+                    builders=[], judges=[], advisor=advisor_cfg, backend="local", judge_backend="host",
+                    port=0,
+                )
+                t1 = threading.Thread(target=srv1.serve_forever, daemon=True)
+                t1.start()
+                try:
+                    base1 = f"http://127.0.0.1:{srv1.server_port}"
+                    live1 = json.loads(urllib.request.urlopen(base1 + "/api/live", timeout=5).read())
+                    req = urllib.request.Request(
+                        base1 + "/api/advisor/brief",
+                        data=json.dumps({"project_epoch": live1["project_epoch"]}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    res = json.loads(urllib.request.urlopen(req, timeout=10).read())
+                    self.assertEqual(res["reply"], "PERSISTED ROUND PLAN 42")
+                    self.assertTrue((ops / "advisor_brief.json").is_file())
+                finally:
+                    srv1.shutdown(); srv1.server_close()
+
+                # Restart HUD on same ops_room_dir: saved brief must reload automatically
+                srv2 = create_hud_server(
+                    workspace_dir=ws, runs_archive_dir=arc, arsenal_dir=ars, ops_room_dir=ops,
+                    builders=[], judges=[], advisor=advisor_cfg, backend="local", judge_backend="host",
+                    port=0,
+                )
+                t2 = threading.Thread(target=srv2.serve_forever, daemon=True)
+                t2.start()
+                try:
+                    base2 = f"http://127.0.0.1:{srv2.server_port}"
+                    live2 = json.loads(urllib.request.urlopen(base2 + "/api/live", timeout=5).read())
+                    self.assertEqual((live2.get("advisor_brief") or {}).get("text"), "PERSISTED ROUND PLAN 42")
+
+                    # Creating a new project must clear advisor_brief.json so old briefs never leak
+                    req_new = urllib.request.Request(
+                        base2 + "/api/new-project",
+                        data=json.dumps({"title": "Brand New", "project_epoch": live2["project_epoch"]}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    urllib.request.urlopen(req_new, timeout=10).read()
+                    self.assertFalse((ops / "advisor_brief.json").exists())
+                    live3 = json.loads(urllib.request.urlopen(base2 + "/api/live", timeout=5).read())
+                    self.assertEqual((live3.get("advisor_brief") or {}).get("text"), "")
+                finally:
+                    srv2.shutdown(); srv2.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
