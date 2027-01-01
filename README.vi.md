@@ -122,7 +122,7 @@ Khi gọi `POST /api/start`, `POST /api/judge` hoặc `POST /api/toggle-pause`, 
 
 Khi gọi `POST /api/switch` hoặc `POST /api/switch-run`, gửi `run_name`, `mode` (`stop_and_switch` hay `spawn_separate`) và số nguyên `project_epoch` từ lần `GET /api/live` đã dùng để chọn dự án. Nếu nhận HTTP 409 `PROJECT_CHANGED`, hãy tải lại và xác nhận lại dự án. MCP `darkbox_projects` tự gửi mã này.
 
-Trong `foundry demo`, nút **Mở ứng dụng** mở trang mẫu Pulse Monitor (ở chế độ thật nút này xuất hiện khi có `preview_url`, `PREVIEW_URL.txt` hoặc cổng HTTP trong `extra_ports`) và nút **Mô phỏng hoạt động** cho xem đồng hồ, thời gian chờ và hạn mức mẫu mà không gọi CLI. **Tổng hợp đề xuất** ghi biên bản hội đồng ([ảnh](screenshots/council-brief-vi-1440.png)). Dự án chưa có đánh giá hiện dấu trung tính trên thẻ Hội đồng, không phải cổng lỗi. Dải **Cần Bạn Hỗ Trợ** chỉ hiện khi cần đăng nhập hoặc công cụ đang tắt ([ảnh](screenshots/action-needed-vi-1440.png), [cũng](screenshots/git-button-vi-1440.png)).
+Trong `foundry demo`, nút **Mở ứng dụng** mở trang mẫu Pulse Monitor (ở chế độ thật nút này xuất hiện khi có `preview_url`, `PREVIEW_URL.txt` hoặc cổng HTTP trong `extra_ports`) và nút **Mô phỏng hoạt động** cho xem đồng hồ, thời gian chờ và hạn mức mẫu mà không gọi CLI. **Tổng hợp đề xuất** ghi biên bản hội đồng ([ảnh](screenshots/council-brief-vi-1440.png)), thẻ lỗi hiện nhãn đỏ **LỖI** thay vì **NGHỈ**, và HUD hiện thông báo hoàn tất mỗi khi vòng chạy, **Chấm lại** hay **Cố Vấn** cập nhật xong. Dự án chưa có đánh giá hiện dấu trung tính trên thẻ Hội đồng, không phải cổng lỗi. Dải **Cần Bạn Hỗ Trợ** tự gộp các dòng trùng (`(×N)`) và chỉ hiện khi cần đăng nhập hoặc công cụ đang tắt ([ảnh](screenshots/action-needed-vi-1440.png), [cũng](screenshots/git-button-vi-1440.png)).
 6 ảnh mẫu trong `evidence/` ([EN màn rộng](evidence/widescreen-1920x1080-en.png) · [VI 12 ảnh](evidence/widescreen-1920x1080-12shots-vi.png) · [Tài khoản](evidence/accounts-modal-vi.png) · [Tự tạm rút](evidence/quota-autohide-vi.png) · [Hiện thẻ tạm rút](evidence/quota-revealed-vi.png) · [Di động](evidence/mobile-390x844.png)) dùng một phiên Pulse Monitor với 12 ảnh, hạn mức minh họa và một lượt tạm rút do giới hạn yêu cầu. Khi có trên 4 ảnh, nhãn **12 ảnh · cuộn xem thêm** cho biết có thể cuộn. **Tạm dừng** bị khóa khi đang nghỉ. Bảng mẫu đổi theo EN/VI. Tin nhắn thật giữ nguyên ngôn ngữ gốc.
 
 Trên màn hình rộng (`1920×1080` / `2K`), bảng điều khiển dùng hết chiều ngang cửa sổ. Khi một thẻ tạm rời lưới, các thẻ còn lại tự dàn đều trên cùng một hàng.
@@ -167,7 +167,7 @@ Dự án mới không yêu cầu chọn loại ứng dụng. Hãy cắm thiết 
 - Chỉ dùng tệp cấu hình từ nguồn tin cậy vì lệnh kiểm tra phức tạp trong TOML được chạy trên máy chủ.
 - **`extra_devices` (`--device`) & `packs/` đa nền tảng:**
   - Trên Linux Docker Zone 1, `[environment].extra_devices = ["/dev/video0"]` truyền `--device /dev/video0` vào container builder (không bao giờ truyền vào Giám Khảo Zone 2).
-  - Trên Windows, cài trình điều khiển phù hợp. Với Android, bật gỡ lỗi USB, xác nhận quyền trên điện thoại và chạy `adb devices`. Nếu dùng Docker, kiểm tra riêng kết nối tới dịch vụ trên máy chủ. Tránh mở cổng ADB ra Internet. Với GPU, kiểm tra lại `nvidia-smi` trong môi trường chạy của nhóm.
+  - Trên Windows & Android/Redroid, chạy ngay cầu nối 1 lệnh có xác thực Bearer trong `contrib/bridges/` (`win_sandbox_bridge.ps1` cho máy Windows, `adb_bridge.ps1` / `adb_bridge.sh` khóa cứng đúng 1 serial điện thoại/Redroid) — xem hướng dẫn 3 phút tại **[`docs/CONNECT_DEVICES_GUIDE.md`](docs/CONNECT_DEVICES_GUIDE.md)**. Không mở cổng ADB ra Internet. Với `backend = "ssh"` (KVM/VPS), hồ sơ đăng nhập/nhân bản mới trên HUD tự động đồng bộ an toàn sang máy Builder từ xa. Với GPU, kiểm tra `nvidia-smi` trong môi trường chạy của nhóm.
 
 | Gói Môi Trường (`packs/`) | Hệ sinh thái | Thiết lập & Công cụ kiểm tra (`[[tools]]`) |
 |---|---|---|
@@ -259,7 +259,7 @@ docker_network = "none"      # mặc định chặn mạng; bật "bridge" + all
 allow_oauth_egress = false   # mặc định không mount /profile; bật true khi cần OAuth trong container
 ui_language = "en"           # "en" hoặc "vi" (giao diện Web HUD)
 report_language = "en"       # "en" hoặc "vi" (ngôn ngữ báo cáo của Builder / Giám Khảo / Cố Vấn)
-verify_cmd = ["python3", "-m", "unittest", "discover", "-v"]
+verify_cmd = ["python3", "-m", "unittest", "discover", "-v"]  # verify_timeout_sec = 300 (giới hạn [60, 1800])
 # preview_cmd = ["python3", "app.py"]  # chỉ chạy ở backend = "local" tin cậy
 
 [advisor]

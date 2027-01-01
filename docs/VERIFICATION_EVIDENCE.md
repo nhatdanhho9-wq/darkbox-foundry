@@ -1,4 +1,10 @@
-# DarkBox Foundry 0.4.3 verification
+# DarkBox Foundry 0.4.5 verification
+
+## Final v0.4.5 Release Verification (Multi-Tab Epoch Safety, Principal Advisor, SSH Auto-Sync, 1-Command Bridges & Compose/KVM Hardening)
+
+- **Linux full suite & zero-leak hygiene (`5c46f1c` + docs/skills distillation):** `python3 -m unittest discover -s tests -q` passed **`447` tests (`0` failures)** on Linux; `scan_secret_hygiene(Path("."), check_private_ips=True)` returned `{"clean": true, "hits": []}`; both `README.md` (`<= 350` lines) and `README.vi.md` (`<= 350` lines) pass all parity, hero-screenshot, blind-trial-pack, and onboarding contract suites.
+- **Multi-vendor Zone 2 Council (`db61f9d` pre-consolidation run with `verify_timeout_sec = 300`):** Layer 1 Host Gate scored **`100/100 PASS`** (`440` tests in `128.043s`, `secret_hits=[]`); **`Judge-Grok`** returned **`96/100 PASS`** (`0` blockers); **`Judge-Codex`** scored **`96/100`** (`0` code/UI bugs; noted only Host/LAN DOM verification). Native Windows `winget` and macOS host hardware verification remain outside the Linux test VM.
+- **Production Fleet & Security Cross-Audit Verification:** Verified live `systemd` HUD deployment (`darkbox-foundry-hud.service`, 5 parallel Builders + 3 Judges + 1 Command Advisor, `18/18` authenticated accounts, `gh` connected, `16` Xeon + `13` KVM profiles synced via `foundry sync-skills`), 1-command `contrib/bridges/win_sandbox_bridge.ps1` + single-serial `adb_bridge.{py,sh,ps1}` regression tests, and fail-closed `docker-compose.yml` + IPv6/YAML/opt-in-docker KVM hardening (`tests/test_verify_timeout_and_bridges.py`, `tests/test_ssh_backend.py`, `tests/test_docker_dual_zone.py`).
 
 ## Round 014 · Final v0.4.3 Release Verification (OAuth 2.1 DCR, Profile Emails, Per-Row Login, Judge-Only)
 
