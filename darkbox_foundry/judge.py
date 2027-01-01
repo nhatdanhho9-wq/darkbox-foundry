@@ -337,12 +337,36 @@ def scan_secret_stream(stream: BinaryIO, size: Optional[int] = None) -> List[str
     return found
 
 
+_NATIVE_EXEC_MAGICS = (
+    b"\x7fELF",
+    b"MZ",
+    b"\xfe\xed\xfa\xce",
+    b"\xfe\xed\xfa\xcf",
+    b"\xce\xfa\xed\xfe",
+    b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe",
+)
+
+
+def _is_compiled_arsenal_binary(fp: pathlib.Path, rel: str, size: int) -> bool:
+    """Return True only for >=1 MiB native compiled executables under arsenal bin/."""
+    if size < 1_000_000 or not rel.startswith("bin/"):
+        return False
+    try:
+        with fp.open("rb") as fh:
+            magic = fh.read(4)
+    except OSError:
+        return False
+    return any(magic.startswith(m) for m in _NATIVE_EXEC_MAGICS)
+
+
 def scan_secret_hygiene(
     workspace_dir: pathlib.Path | str = pathlib.Path("."),
     max_file_bytes: int = 250_000,
     *,
     check_private_ips: bool = True,
     profile_dirs: Sequence[pathlib.Path] = (),
+    skip_compiled_arsenal_bins: bool = False,
 ) -> Dict[str, Any]:
     """Scan workspace files for private keys, API tokens, private LAN IPs, and staged profile secrets."""
     workspace_dir = pathlib.Path(workspace_dir)
@@ -361,6 +385,7 @@ def scan_secret_hygiene(
                 fp = dp_path / name
                 if fp.is_symlink():
                     continue
+                rel = redact_secret_patterns(fp.relative_to(workspace_dir).as_posix())
                 try:
                     fp_res = fp.resolve()
                     if any(fp_res.is_relative_to(p) for p in resolved_profiles):
@@ -368,12 +393,13 @@ def scan_secret_hygiene(
                     if not fp.is_file():
                         continue
                     sz = fp.stat().st_size
+                    if skip_compiled_arsenal_bins and _is_compiled_arsenal_binary(fp, rel, sz):
+                        continue
                     with fp.open("rb") as stream:
                         labels = scan_secret_stream(stream)
                 except OSError:
                     labels = ["unreadable_file"]
                     sz = max_file_bytes + 1
-                rel = redact_secret_patterns(fp.relative_to(workspace_dir).as_posix())
                 for label in labels:
                     hits.append(f"{label}:{rel}")
                     if len(hits) >= 20:
@@ -572,7 +598,12 @@ def run_layer1_checks(
         except OSError:
             same_dir = False
         if not same_dir:
-            ars_hyg = scan_secret_hygiene(arsenal_dir, check_private_ips=check_private_ips, profile_dirs=profile_dirs)
+            ars_hyg = scan_secret_hygiene(
+                arsenal_dir,
+                check_private_ips=check_private_ips,
+                profile_dirs=profile_dirs,
+                skip_compiled_arsenal_bins=True,
+            )
             for h in ars_hyg["hits"]:
                 label, _, rel = h.partition(":")
                 hits.append(f"{label}:arsenal/{rel}" if rel else f"arsenal:{h}")

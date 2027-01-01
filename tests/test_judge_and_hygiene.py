@@ -729,6 +729,34 @@ class TestJudgeAndHygiene(unittest.TestCase):
             ):
                 self.assertIn(important, prompt)
 
+    def test_layer1_skips_compiled_arsenal_bin_executables_but_still_scans_scripts_and_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws, ars = root / "ws", root / "arsenal"
+            ws.mkdir()
+            (ars / "bin").mkdir(parents=True)
+            (ws / "app.py").write_text("print('ok')\n", encoding="utf-8")
+
+            fake_tok = ("ghp_" + "Z" * 36).encode("ascii")
+            # 1. >=1 MiB compiled ELF binary in arsenal/bin/ must not false-positive Layer 1
+            (ars / "bin" / "agy").write_bytes(b"\x7fELF" + b"\x00" * 1_050_000 + fake_tok)
+            res = run_layer1_checks(ws, verify_cmd=None, arsenal_dir=ars)
+            self.assertTrue(res["checks"]["secret_hygiene_clean"], res["checks"]["secret_hits"])
+
+            # 2. Text wrapper script in arsenal/bin/ carrying a real token MUST still be caught
+            (ars / "bin" / "helper.sh").write_bytes(b"#!/bin/sh\nTOKEN=" + fake_tok + b"\n")
+            res_script = run_layer1_checks(ws, verify_cmd=None, arsenal_dir=ars)
+            self.assertFalse(res_script["checks"]["secret_hygiene_clean"])
+            self.assertTrue(any("arsenal/bin/helper.sh" in h for h in res_script["checks"]["secret_hits"]))
+            (ars / "bin" / "helper.sh").unlink()
+
+            # 3. >=1 MiB ELF binary inside workspace/ carrying a token MUST still be caught
+            (ws / "bin").mkdir()
+            (ws / "bin" / "blob").write_bytes(b"\x7fELF" + b"\x00" * 1_050_000 + fake_tok)
+            res_ws = run_layer1_checks(ws, verify_cmd=None, arsenal_dir=ars)
+            self.assertFalse(res_ws["checks"]["secret_hygiene_clean"])
+            self.assertTrue(any("bin/blob" in h for h in res_ws["checks"]["secret_hits"]))
+
     def test_mcp_and_bridge_pack_loads_cleanly_and_exposes_host_gateway_tools(self) -> None:
         from darkbox_foundry.cli import load_config
 
