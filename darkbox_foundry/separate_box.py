@@ -511,7 +511,7 @@ def _main() -> int:
             "report_language": str(cfg.get("report_language") or "en"),
             "max_rounds": int(cfg.get("max_rounds") or 3),
             "consensus_quorum": int(cfg.get("consensus_quorum") or 2),
-            "round_timeout_sec": int(cfg.get("round_timeout_sec") or 900),
+            "round_timeout_sec": int(cfg.get("round_timeout_sec") or 1800),
             "judge_timeout_sec": cfg.get("judge_timeout_sec", DEFAULT_JUDGE_TIMEOUT_SEC),
             "verify_timeout_sec": cfg.get("verify_timeout_sec", DEFAULT_VERIFY_TIMEOUT_SEC),
             "executor": demo_turn if backend == "demo" else run_agent_local,

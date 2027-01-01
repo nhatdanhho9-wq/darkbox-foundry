@@ -249,7 +249,7 @@ def create_hud_server(
     report_language: str = "en",
     max_rounds: int = 3,
     consensus_quorum: int = 2,
-    round_timeout_sec: int = 900,
+    round_timeout_sec: int = 1800,
     judge_timeout_sec: int = DEFAULT_JUDGE_TIMEOUT_SEC,
     verify_timeout_sec: int = DEFAULT_VERIFY_TIMEOUT_SEC,
     mcp_token: Optional[str] = None,

@@ -44,6 +44,9 @@ from .ssh_backend import SSHConfig, parse_ssh_config
 from .workspace import init_workspace, inject_board_note, merge_inbox_and_commit
 
 
+DEFAULT_ROUND_TIMEOUT_SEC = 1800
+
+
 def build_peer_prompt(
     agent_id: str,
     round_num: int,
@@ -53,7 +56,7 @@ def build_peer_prompt(
     mission_text: str = "",
     report_language: str = "en",
     arsenal_dir: pathlib.Path,
-    timeout_sec: int = 900,
+    timeout_sec: int = DEFAULT_ROUND_TIMEOUT_SEC,
     capability_summary: str = "",
     council_feedback: str = "",
 ) -> str:
@@ -116,7 +119,7 @@ def run_foundry_loop(
     stagnation_limit: int = 2,
     consensus_quorum: int = 2,
     pass_threshold: int = 85,
-    round_timeout_sec: int = 900,
+    round_timeout_sec: int = DEFAULT_ROUND_TIMEOUT_SEC,
     judge_timeout_sec: int = DEFAULT_JUDGE_TIMEOUT_SEC,
     verify_timeout_sec: int = DEFAULT_VERIFY_TIMEOUT_SEC,
     stagger_sec: float = 2.0,

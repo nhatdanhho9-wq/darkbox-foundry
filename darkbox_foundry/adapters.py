@@ -536,7 +536,7 @@ def run_agent_local(
     read_only: bool = False,
     images: Sequence[str] = (),
     arsenal_dir: Optional[pathlib.Path] = None,
-    timeout_sec: int = 900,
+    timeout_sec: int = 1800,
     backend: str = "local",
     judge_backend: str = "host",
     docker_image: str = "darkbox-foundry-sandbox:latest",

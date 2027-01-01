@@ -111,5 +111,16 @@ class VerifyTimeoutActionDedupAndBridgesTests(unittest.TestCase):
         ):
             self.assertIn(marker, HUD_HTML, f"Missing HUD UX marker: {marker!r}")
 
+    def test_builder_round_timeout_default_1800_and_ssh_keepalive(self) -> None:
+        import tomllib
+        from darkbox_foundry.sandbox import DEFAULT_ROUND_TIMEOUT_SEC
+        from darkbox_foundry.ssh_backend import SSHConfig, build_ssh_argv
+
+        self.assertEqual(DEFAULT_ROUND_TIMEOUT_SEC, 1800)
+        example = tomllib.loads((REPO_ROOT / "foundry.example.toml").read_text(encoding="utf-8"))
+        self.assertEqual(example["foundry"]["round_timeout_sec"], 1800)
+        argv = build_ssh_argv(SSHConfig(host="198.51.100.20", user="foundry"), "true")
+        self.assertIn("ServerAliveCountMax=6", argv)
+
 if __name__ == "__main__":
     unittest.main()

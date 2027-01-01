@@ -22,7 +22,7 @@ report_language = "en"  # Builder, judge and advisor reports, "en" or "vi"
 max_rounds = 8
 stagnation_limit = 2
 consensus_quorum = 2
-round_timeout_sec = 900
+round_timeout_sec = 1800  # Per builder turn (30 min default; increase up to 86400s for heavy builds)
 judge_timeout_sec = 960  # Per Council reviewer attempt, clamped to 60–1200 seconds
 pass_threshold = 85
 # Optional live app preview link for the HUD header ("Open Live App" button).

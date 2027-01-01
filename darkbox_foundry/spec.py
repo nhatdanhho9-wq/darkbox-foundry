@@ -65,7 +65,7 @@ report_language = "en"       # "en" | "vi"
 rules_file = "./rules/AGENTS.example.md"
 skills_dir = "./skills"
 verify_cmd = ["python3", "-m", "unittest", "discover", "-v"]
-max_rounds = 6               # pass_threshold = 85, consensus_quorum = 2, round_timeout_sec = 900, judge_timeout_sec = 960, verify_timeout_sec = 300
+max_rounds = 6               # pass_threshold = 85, consensus_quorum = 2, round_timeout_sec = 1800, judge_timeout_sec = 960, verify_timeout_sec = 300
 
 [environment]
 gpu = false                  # extra_mounts, extra_ports, extra_hosts, extra_devices, extra_skill_dirs, extra_env

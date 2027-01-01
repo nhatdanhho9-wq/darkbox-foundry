@@ -800,7 +800,7 @@ def generate_auto_config(
         "max_rounds = 8",
         "stagnation_limit = 2",
         f"consensus_quorum = {quorum}",
-        "round_timeout_sec = 900",
+        "round_timeout_sec = 1800",
         f"judge_timeout_sec = {DEFAULT_JUDGE_TIMEOUT_SEC}",
         "pass_threshold = 85",
         "",

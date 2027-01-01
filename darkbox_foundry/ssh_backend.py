@@ -358,7 +358,7 @@ def build_ssh_argv(
         "-o", f"StrictHostKeyChecking={cfg.strict_host_key_checking}",
         "-o", f"ConnectTimeout={cfg.connect_timeout_sec}",
         "-o", "ServerAliveInterval=30",
-        "-o", "ServerAliveCountMax=3",
+        "-o", "ServerAliveCountMax=6",
         "-p", str(cfg.port),
     ]
     if not uses_stdin:
