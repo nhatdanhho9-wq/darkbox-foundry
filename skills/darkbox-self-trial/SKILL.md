@@ -7,8 +7,8 @@ description: Build and run a clean, isolated end-user & adversarial UX self-tria
 
 Before reporting `STATUS: MISSION_COMPLETE`, verify the product as an impatient first-time user who has never read the source code — not just an author clicking the happy path.
 
-## 1. Real Artifact Execution (No Mock-Only Sign-Off)
-1. Start the real built artifact in an isolated temp directory or ephemeral port (never rely solely on unit mocks).
+## 1. 100% Offline Local Artifact Execution (No Mock-Only Sign-Off, No External-Deploy Deadlock)
+1. Start the real built artifact in an isolated temp directory or ephemeral local port (`127.0.0.1` / sandbox, `port=0`) and verify the full web/CLI/API/UI flow 100% offline against the local candidate checkout (never rely solely on unit mocks and never make local tests fail because an external production domain or GitHub remote has not been deployed yet — publishing happens once after Zone 2 PASS).
 2. Clean up every temporary test server, background process, and temp directory once evidence is recorded.
 
 ## 2. Adversarial Human UX & Deadlock Trial (Web / Dashboard)

@@ -4,6 +4,8 @@
 
 ### Verified Features
 
+- **100% Offline Local-Candidate Verification Boundary (`judge.py`, `sandbox.py`, `advisor.py`, `rules/AGENTS.example.md`, `skills/darkbox-self-trial/SKILL.md`, verified 2027-01-02):**
+  - Eliminated the pre-deploy deadlock permanently: all Zone 1 builds, ephemeral web/API server trials (`127.0.0.1`/sandbox), and Zone 2 Council reviews (both blind & technical) now evaluate **100% offline against the local candidate checkout**. Judges are explicitly prohibited from blocking PASS solely because an external production website or remote GitHub branch still serves an older revision (publishing happens once after Zone 2 approves the local candidate).
 - **v0.4.6 Release Consolidation — 3-State Pause Visual State Machine & Double-Bezel HUD Polish (`hud.py`, `pyproject.toml`, `README*.md`, installers, verified 2027-01-02):**
   - Added distinct 3-state visual pause UX to `hud.py`: (1) Active running (`working`, glowing border + `scanSweep` + `WORKING`/`ĐANG CHẠY`); (2) Draining/finishing current turn (`running && paused`: still-running worker cards switch to dashed amber `#f59e0b` border with calm `@keyframes drainBreath` pulse, live ticking timer, and `FINISHING TURN`/`ĐANG CHỐT LƯỢT`; finished siblings flip to static emerald `turn-done` `TURN DONE`/`✓ XONG LƯỢT`; pipeline highlights `Stop after merge`/`Dừng sau bước Gộp` and dims downstream steps); (3) Fully paused (`!running && paused`: calm static `paused-idle` cards, zero motion, frozen timers).
   - Upgraded `section`/`dialog`/`.role-card` double-bezel dark surface depth and hover elevation without increasing `#pilot`/`#shots` heights, bumped package/installers/READMEs to `v0.4.6`, and tagged official GitHub Release `v0.4.6`.
