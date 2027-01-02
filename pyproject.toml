@@ -41,4 +41,4 @@ packages = ["darkbox_foundry", "darkbox_foundry.packs", "darkbox_foundry.rules",
 "darkbox_foundry" = ["pulse.png", "pulse.html"]
 "darkbox_foundry.packs" = ["*.toml"]
 "darkbox_foundry.rules" = ["AGENTS.example.md"]
-"darkbox_foundry.skills" = ["*/SKILL.md"]
+"darkbox_foundry.skills" = ["*/SKILL.md", "*/scripts/*.py", "*/scripts/*.sh"]

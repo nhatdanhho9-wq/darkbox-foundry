@@ -26,3 +26,9 @@ When designing or refining any web interface or dashboard:
    - Never validate a gallery, card grid, list, or table with only 1 sample item. Always stress-test repeating containers with **at least 12 real items** (and design for 50+) on desktop (`1440x900`) and widescreen (`1920x1080`).
    - Apply `align-items: start` to side-by-side dashboard CSS Grid rows (such as `.brief`) so a tall preview or list column never stretches an adjacent control box (such as `#pilot`) into a giant empty void.
    - Constrain dense preview galleries, advisor answers, and repeating lists inside compact grids with explicit `max-height` and `overflow-y: auto` (e.g., `#galleryBox` `max-height: 175px; overflow-y: auto` with compact `~120–145px` thumbnails; scrollable `#answer` `max-height: 130px`) and enforce height gates in automated browser checks (`#pilot <= 260px`, `#shots <= 320px`).
+
+## Built-In Hard Skill Gate (`scripts/ui_viewport_gate.py`)
+Run the bundled Playwright DOM & contrast gate on any live URL or local HTML before claiming a UI slice complete (checks `0px` overflow, `0` console/page errors, `0` clipped controls, button contrast >= `3.5`, and valid PNG IEND + SHA-256; exits `0` PASS / `1` FAIL):
+```bash
+python3 skills/darkbox-ui-craft/scripts/ui_viewport_gate.py --url http://127.0.0.1:8080 --viewports 1440x900,390x844 --out /tmp/ui-gate
+```

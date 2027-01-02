@@ -38,7 +38,12 @@ from .judge import (
     restore_council_feedback,
     run_hybrid_judge,
 )
-from .remote_workspace import download_round, sync_ssh_builder_profiles, upload_round
+from .remote_workspace import (
+    download_remote_arsenal_skills,
+    download_round,
+    sync_ssh_builder_profiles,
+    upload_round,
+)
 from .skill_sync import sync_all_profiles
 from .ssh_backend import SSHConfig, parse_ssh_config
 from .workspace import init_workspace, inject_board_note, merge_inbox_and_commit
@@ -78,10 +83,10 @@ def build_peer_prompt(
         f"You share this workspace, `BOARD.md`, and the persistent Shared Arsenal (`{arsenal_dir}`).\n\n"
         f"{mission_block}"
         f"{cap_block}"
-        f"SHARED PERSISTENT ARSENAL (`$EVO_ARSENAL`, survives across ALL runs):\n"
+        f"SHARED PERSISTENT ARSENAL (`$EVO_ARSENAL`, survives across ALL runs — Soft & Hard Skills auto-synced on local/docker/ssh):\n"
         f"- `$EVO_ARSENAL/bin/` (in `$PATH`): compiled C/C++/Rust/CLI tools\n"
         f"- `$EVO_ARSENAL/lib/` (in `$PYTHONPATH`): reusable libraries\n"
-        f"- `$EVO_ARSENAL/skills/<name>/SKILL.md`: reusable skills (auto-synced to all agents after every round)\n\n"
+        f"- `$EVO_ARSENAL/skills/<name>/SKILL.md` (+ optional executable `scripts/<tool>.py` Hard Skill): auto-synced to all builders & judges after every round\n\n"
         f"COORDINATION & ANTI-TUNNEL-VISION:\n"
         f"- Write reports in {report_name(report_language)}. Keep machine-readable markers unchanged.\n"
         f"- Write your concise round update (8-18 lines) to `{inbox_rel}`. Do NOT edit `BOARD.md` directly.\n"
@@ -89,10 +94,10 @@ def build_peer_prompt(
         f"- Do NOT stay locked on one narrow sub-module for >2 consecutive rounds once tests pass; rotate to cross-audit peer code or fix any failing `[HOST GATE VERDICT]` item.\n"
         f"- Emit `STATUS: MISSION_COMPLETE` ONLY when all deliverables are built and verified with real tests (zero stubs).\n"
         f"- Keep each turn scoped within {timeout_sec}s.\n\n"
-        f"BEFORE EMITTING `STATUS: MISSION_COMPLETE` (MANDATORY RETROSPECTIVE):\n"
+        f"BEFORE EMITTING `STATUS: MISSION_COMPLETE` (MANDATORY RETROSPECTIVE — SOFT + HARD SKILLS):\n"
         f"1. Update `PROJECT_BRAIN.md` (Verified Features, Canonical Patterns & Do-Not-Copy Legacy, Known Limits, Exact Test Commands).\n"
         f"2. Convert any defect caught by tests, Zone 2 Judges, or the Operator into a deterministic automated test / hard gate first (never rely on prose alone).\n"
-        f"3. Distill any genuinely reusable cross-project tool, workflow, or pitfall lesson into `$EVO_ARSENAL/skills/<name>/SKILL.md` + `$EVO_ARSENAL/CATALOG.md` (auto-synced to all vendor CLIs after every round) — or write `RETRO: no new reusable skill needed` in `{inbox_rel}` if none applies.\n\n"
+        f"3. Distill any genuinely reusable cross-project capability into `$EVO_ARSENAL/skills/<name>/SKILL.md` + `$EVO_ARSENAL/CATALOG.md` — prefer a **Hard Skill** (bundle an executable `scripts/<tool>.py` returning exit `0/1` + JSON) whenever the check can be automated, or a lean **Soft Skill** (`SKILL.md`) for design/judgment workflows (auto-synced to all vendor CLIs after every round). Write `RETRO: no new reusable skill needed` in `{inbox_rel}` only if nothing genuinely reusable emerged.\n\n"
         f"{feedback_block}"
         f"--- RECENT BOARD.MD ---\n{board_tail}\n"
     )
@@ -292,8 +297,13 @@ def run_foundry_loop(
         pipeline.phase("MERGE_SYNC")
         if remote:
             download_round(round_cfg, workspace_dir, baseline)
+            try:
+                download_remote_arsenal_skills(round_cfg, arsenal_dir)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                import sys as _sys
+                print(f"[darkbox-foundry] ssh arsenal skill pull skipped: {type(exc).__name__}", file=_sys.stderr)
         merge_res = merge_inbox_and_commit(workspace_dir, rnd)
-        # Re-sync any newly created Arsenal skills across all vendors immediately
+        # Re-sync any newly created Arsenal soft & hard skills across all vendors immediately
         sync_all_profiles(
             local_sync_targets,
             rules_file=rules_file,
@@ -302,6 +312,12 @@ def run_foundry_loop(
             base_dir=config_dir,
             portable=backend != "local" or judge_backend == "docker",
         )
+        if remote:
+            try:
+                sync_ssh_builder_profiles(eff_ssh_cfg, builders)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                import sys as _sys
+                print(f"[darkbox-foundry] ssh post-round profile sync skipped: {type(exc).__name__}", file=_sys.stderr)
         if (ops_room_dir / "PAUSE_FOUNDRY").exists():
             stop_reason = f"PAUSED_BY_OPERATOR(round={rnd})"
             break

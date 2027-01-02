@@ -246,6 +246,86 @@ profile_dir = "{b_prof.as_posix()}"
         ):
             self.assertIn(hud_marker, HUD_HTML, f"HUD_HTML missing quota auto-hide marker {hud_marker!r}")
 
+    def test_builtin_hard_skill_scripts_and_soft_hard_mindset(self) -> None:
+        import importlib.util
+        import json
+        import subprocess
+        import sys
+        import zipfile
+
+        sec_script = REPO_ROOT / "skills" / "darkbox-security-hygiene" / "scripts" / "secret_git_gate.py"
+        ui_script = REPO_ROOT / "skills" / "darkbox-ui-craft" / "scripts" / "ui_viewport_gate.py"
+        self.assertTrue(sec_script.is_file())
+        self.assertTrue(ui_script.is_file())
+
+        # 1. Hard skill mindset appears in peer prompt, judge prompt, AGENTS.example.md, and self-evolving skill
+        peer_p = build_peer_prompt("Agent-1", 1, 2, "", arsenal_dir=REPO_ROOT / "ars")
+        self.assertIn("Hard Skill", peer_p)
+        self.assertIn("scripts/<tool>.py", peer_p)
+        judge_p = build_judge_prompt(
+            AgentSpec("Judge-1", "codex", str(REPO_ROOT / "jp")),
+            enclave=False, workspace_dir=REPO_ROOT, summary={}, ws_files=[], cap_map_excerpt="", board_tail="",
+        )
+        self.assertIn("Hard Skill", judge_p)
+        self.assertIn("Hard Skills", (REPO_ROOT / "rules" / "AGENTS.example.md").read_text(encoding="utf-8"))
+        self.assertIn("Hard Skill", (REPO_ROOT / "skills" / "darkbox-self-evolving-memory" / "SKILL.md").read_text(encoding="utf-8"))
+
+        # 2. secret_git_gate.py passes on clean dir and catches .env, zip leak, private IP, and git-history secret
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "app.py").write_text("print('clean')\n", encoding="utf-8")
+            r_ok = subprocess.run([sys.executable, str(sec_script), "--root", str(root), "--check-private-ips"], capture_output=True, text=True)
+            self.assertEqual(r_ok.returncode, 0, r_ok.stdout)
+            self.assertTrue(json.loads(r_ok.stdout)["clean"])
+
+            (root / ".env").write_text("SECRET=1\n", encoding="utf-8")
+            r_env = subprocess.run([sys.executable, str(sec_script), "--root", str(root)], capture_output=True, text=True)
+            self.assertEqual(r_env.returncode, 1)
+            (root / ".env").unlink()
+
+            fake_tok = "ghp_" + "Z" * 30
+            with zipfile.ZipFile(root / "bundle.zip", "w") as zf:
+                zf.writestr("leak.txt", f"TOKEN={fake_tok}\n")
+            r_zip = subprocess.run([sys.executable, str(sec_script), "--root", str(root)], capture_output=True, text=True)
+            self.assertEqual(r_zip.returncode, 1)
+            self.assertTrue(any("bundle.zip!leak.txt:github_pat" in h for h in json.loads(r_zip.stdout)["hits"]))
+            (root / "bundle.zip").unlink()
+
+            # Deleted secret in Git history must still fail with --check-git-history
+            subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "Test"], check=True)
+            (root / "tmp_secret.txt").write_text(f"KEY={fake_tok}\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", "leak"], check=True)
+            (root / "tmp_secret.txt").unlink()
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", "remove"], check=True)
+            r_hist = subprocess.run([sys.executable, str(sec_script), "--root", str(root), "--check-git-history"], capture_output=True, text=True)
+            self.assertEqual(r_hist.returncode, 1)
+            self.assertTrue(any("git-history:" in h and "github_pat" in h for h in json.loads(r_hist.stdout)["hits"]))
+
+            # 3. sync_all_profiles copies executable Hard Skill scripts cleanly into every vendor profile
+            prof = root / "prof-agy"
+            sync_all_profiles(
+                [AgentSpec("Agy-1", "agy", str(prof))],
+                rules_file=REPO_ROOT / "rules" / "AGENTS.example.md",
+                skill_roots=[REPO_ROOT / "skills"],
+                portable=True,
+            )
+            self.assertTrue((prof / ".gemini" / "config" / "skills" / "darkbox-security-hygiene" / "scripts" / "secret_git_gate.py").is_file())
+            self.assertTrue((prof / ".gemini" / "config" / "skills" / "darkbox-ui-craft" / "scripts" / "ui_viewport_gate.py").is_file())
+
+        # 4. ui_viewport_gate.py helpers (viewports, WCAG contrast, PNG IEND validation)
+        spec = importlib.util.spec_from_file_location("ui_viewport_gate", ui_script)
+        assert spec and spec.loader
+        ui_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ui_mod)
+        self.assertEqual(ui_mod.parse_viewports("1440x900,390x844"), [(1440, 900), (390, 844)])
+        self.assertEqual(ui_mod.contrast_ratio((255, 255, 255), (0, 0, 0)), 21.0)
+        self.assertLess(ui_mod.contrast_ratio((60, 65, 75), (30, 35, 45)), 3.5)
+        self.assertFalse(ui_mod.verify_png_bytes(b"\x89PNG\r\n\x1a\ntruncated")["valid"])
+
 
 if __name__ == "__main__":
     unittest.main()

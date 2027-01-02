@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from .accounts import _CLONE_ALLOWLIST, _CLONE_SKIP_DIRS, _CLONE_SKIP_SUFFIXES, _validate_slot_string
 from .adapters import AgentSpec
-from .judge import _snapshot_workspace
+from .judge import _snapshot_workspace, scan_secret_hygiene
 from .ssh_backend import SSHConfig, build_ssh_argv
 
 
@@ -23,6 +23,10 @@ _SSH_SKIP_DIRS = frozenset({
     ".git", ".venv", "venv", ".evo-venv", "node_modules", "__pycache__",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".next", ".nuxt", "target",
 })
+_ARSENAL_SKILL_NAME_RE = __import__("re").compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_ARSENAL_MAX_FILE_BYTES = 1_048_576
+_ARSENAL_MAX_FILES = 300
+_ARSENAL_SECRET_NAMES = frozenset({".env", "auth.json", "oauth_creds.json", "credentials.json"})
 
 
 def _is_skipped_part(parts) -> bool:
@@ -254,3 +258,126 @@ def sync_ssh_builder_profiles(
                 continue
             results.append(sync_ssh_profile_slot(cfg, ad, local_cand, slot_str, timeout_sec=timeout_sec))
     return results
+
+
+def download_remote_arsenal_skills(
+    cfg: SSHConfig,
+    arsenal_dir: pathlib.Path,
+    *,
+    timeout_sec: int = 60,
+) -> Dict[str, Any]:
+    """Pull newly authored Zone 1 soft & hard skills (`skills/<name>/` + `CATALOG.md`) from SSH back to host.
+
+    Fail-closed security boundary:
+      - Accepts only regular files (no symlinks, no `..`, no secret suffixes, <= 1 MiB/file).
+      - Runs `scan_secret_hygiene(check_private_ips=True)` on every candidate skill directory
+        and `CATALOG.md` BEFORE copying anything into host `arsenal_dir`.
+      - Preserves executable bits (`0o755`) on `scripts/` so Hard Skill CLIs remain runnable.
+    """
+    if not cfg.remote_arsenal:
+        return {"ok": True, "synced_skills": [], "catalog_synced": False, "rejected": []}
+
+    ars_q = shlex.quote(cfg.remote_arsenal)
+    excludes = " ".join(f"--exclude={shlex.quote(d)}" for d in sorted(_SSH_SKIP_DIRS))
+    cmd = (
+        f"if [ -d {ars_q} ]; then "
+        f"cd {ars_q} && items=''; "
+        f"[ -d skills ] && items=\"$items skills\"; "
+        f"[ -f CATALOG.md ] && items=\"$items CATALOG.md\"; "
+        f"if [ -n \"$items\" ]; then tar {excludes} --exclude='.foundry-backup*' -cf - $items; fi; "
+        f"fi"
+    )
+    with tempfile.TemporaryFile() as stream, tempfile.TemporaryDirectory() as scratch:
+        subprocess.run(build_ssh_argv(cfg, cmd), stdout=stream, check=True, timeout=timeout_sec)
+        size = stream.tell()
+        if size == 0:
+            return {"ok": True, "synced_skills": [], "catalog_synced": False, "rejected": []}
+        stream.seek(0)
+        root = pathlib.Path(scratch)
+        extracted = 0
+        with tarfile.open(fileobj=stream, mode="r:") as archive:
+            for item in archive:
+                rel = pathlib.PurePosixPath(item.name)
+                if rel.is_absolute() or ".." in rel.parts or "\\" in item.name or ":" in item.name:
+                    continue
+                if _is_skipped_part(rel.parts) or any(p.startswith(".foundry-backup") for p in rel.parts):
+                    continue
+                if item.isdir():
+                    continue
+                if not item.isfile() or not rel.parts or item.size > _ARSENAL_MAX_FILE_BYTES:
+                    continue
+                fname_low = rel.name.lower()
+                if (
+                    fname_low in _ARSENAL_SECRET_NAMES
+                    or fname_low.startswith(".env.")
+                    or any(fname_low.endswith(sfx) for sfx in _CLONE_SKIP_SUFFIXES)
+                    or any(fname_low.endswith(ext) for ext in (".pem", ".key", ".p12", ".pfx"))
+                ):
+                    continue
+                if extracted >= _ARSENAL_MAX_FILES:
+                    break
+                target = root.joinpath(*rel.parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(item) as source, target.open("xb") as dest:
+                    shutil.copyfileobj(source, dest)
+                target.chmod(0o755 if item.mode & 0o111 else 0o644)
+                extracted += 1
+
+        ars_root = arsenal_dir.resolve()
+        skills_dst_root = ars_root / "skills"
+        synced_skills: List[str] = []
+        rejected: List[str] = []
+        skills_src_root = root / "skills"
+        if skills_src_root.is_dir():
+            skills_dst_root.mkdir(parents=True, exist_ok=True)
+            for cand in sorted(skills_src_root.iterdir()):
+                if not cand.is_dir() or not _ARSENAL_SKILL_NAME_RE.fullmatch(cand.name):
+                    continue
+                if not (cand / "SKILL.md").is_file():
+                    continue
+                hyg = scan_secret_hygiene(cand, check_private_ips=True)
+                if not hyg.get("clean"):
+                    rejected.append(f"skills/{cand.name}:secret_hygiene")
+                    continue
+                dst_skill = skills_dst_root / cand.name
+                dst_skill.mkdir(parents=True, exist_ok=True)
+                for fp in sorted(cand.rglob("*")):
+                    if fp.is_symlink() or not fp.is_file():
+                        continue
+                    rel_sub = fp.relative_to(cand)
+                    out_fp = dst_skill / rel_sub
+                    out_fp.parent.mkdir(parents=True, exist_ok=True)
+                    with tempfile.NamedTemporaryFile(dir=out_fp.parent, delete=False) as tf_out:
+                        tmp_fp = pathlib.Path(tf_out.name)
+                    try:
+                        shutil.copy2(fp, tmp_fp)
+                        tmp_fp.replace(out_fp)
+                    finally:
+                        tmp_fp.unlink(missing_ok=True)
+                synced_skills.append(cand.name)
+
+        catalog_synced = False
+        cat_src = root / "CATALOG.md"
+        if cat_src.is_file():
+            with tempfile.TemporaryDirectory() as cat_chk:
+                shutil.copy2(cat_src, pathlib.Path(cat_chk) / "CATALOG.md")
+                if scan_secret_hygiene(pathlib.Path(cat_chk), check_private_ips=True).get("clean"):
+                    ars_root.mkdir(parents=True, exist_ok=True)
+                    out_cat = ars_root / "CATALOG.md"
+                    with tempfile.NamedTemporaryFile(dir=ars_root, delete=False) as tf_cat:
+                        tmp_cat = pathlib.Path(tf_cat.name)
+                    try:
+                        shutil.copy2(cat_src, tmp_cat)
+                        tmp_cat.replace(out_cat)
+                    finally:
+                        tmp_cat.unlink(missing_ok=True)
+                    catalog_synced = True
+                else:
+                    rejected.append("CATALOG.md:secret_hygiene")
+
+        return {
+            "ok": True,
+            "synced_skills": synced_skills,
+            "catalog_synced": catalog_synced,
+            "rejected": rejected,
+        }

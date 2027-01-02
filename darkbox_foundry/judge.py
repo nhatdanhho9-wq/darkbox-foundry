@@ -1063,7 +1063,9 @@ def build_judge_prompt(
         f"workspace files (pre/post SHA-256 tamper guard enforces `workspace_untouched`). Do not inflate scores; flag real blockers.\n"
         f"If UI screens or modals were added/modified, verify every touched screen/modal has rendered PNG evidence "
         f"(flag missing modal/screen screenshots as `UNVERIFIED` / blocker) and check screenshots for mixed-language leaks, "
-        f"clipped labels, or wrapped single-line desktop rows.\n\n"
+        f"clipped labels, or wrapped single-line desktop rows.\n"
+        f"When flagging a recurring defect class that could be prevented mechanically across projects, suggest a concrete "
+        f"reusable Hard Skill (`scripts/*.py` gate) or Soft Skill (`SKILL.md`) for Zone 1 builders to codify in `$EVO_ARSENAL/skills/`.\n\n"
         "Recheck prior blockers where provided. Report only confirmed open or new defects.\n"
         f"{_judge_evidence(sections)}{schema_hint}"
     )
