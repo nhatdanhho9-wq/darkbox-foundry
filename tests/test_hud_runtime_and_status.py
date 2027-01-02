@@ -174,6 +174,7 @@ class HudRuntimeSettingsAndStatusTests(unittest.TestCase):
             "#agents .role-card.turn-done{",
             "#agents .role-card.paused-idle{",
             "@keyframes drainBreath{",
+            "@keyframes stripeMove{",
             "'PAUSED':'TẠM DỪNG'",
             "'FINISHING TURN':'ĐANG CHỐT LƯỢT'",
             "'TURN DONE':'✓ XONG LƯỢT'",
