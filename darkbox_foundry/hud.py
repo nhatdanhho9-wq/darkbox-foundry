@@ -1803,17 +1803,24 @@ function syncShotsScroll(){
   $('shots').classList.toggle('at-bottom',atBottom);
 }
 $('galleryBox').addEventListener('scroll',syncShotsScroll,{passive:true});
-async function refresh(){
+let pollInFlight=false;
+async function refresh({periodic=false}={}){
+  if(periodic&&pollInFlight)return;
   const n=++seq;
+  pollInFlight=true;
   try{
     const r=await fetch('/api/live',{cache:'no-store'});
     if(!r.ok) throw Error(r.statusText);
     const data=await r.json();
     if(n===seq)render(data);
   }catch(e){
-    $('statusPill').className='status bad';
-    $('statusPill').textContent='Offline';
+    if(n===seq){
+      $('statusPill').className='status bad';
+      $('statusPill').textContent='Offline';
+    }
     console.error(e);
+  }finally{
+    if(n===seq)pollInFlight=false;
   }
 }
 const ERROR_MESSAGES={
@@ -3678,7 +3685,7 @@ new MutationObserver(records=>{
   }
 }).observe(document.body,{subtree:true,childList:true});
 refresh();
-setInterval(refresh,2000);
+setInterval(()=>refresh({periodic:true}),2000);
 </script>
 </body>
 </html>

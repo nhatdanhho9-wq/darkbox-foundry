@@ -102,6 +102,8 @@ class QuotaReadabilityHudTests(unittest.TestCase):
             "const relayCooling=Boolean(balanceHtml&&cooling&&windowName==='cooldown');",
             "q.exhausted_window==='cooldown'?'low':'critical'",
             "Short API rate-limit pause",
+            "let pollInFlight=false;",
+            "refresh({periodic:true})",
         ):
             self.assertIn(snippet, HUD_HTML)
 
@@ -297,6 +299,16 @@ class ExportAndGitPushProfileFingerprintTests(unittest.TestCase):
         self.assertIn("Secret hygiene check blocked push", pbody)
         self.assertNotIn(self.secret, pbody)
         self.assertNotIn(b64, pbody)
+
+        # Even right after /api/live warms the fingerprint cache, rotating a profile secret
+        # must still be caught immediately by fresh=True on /api/workspace/download.zip.
+        rotated = "rotated_after_live_cache_secret_776655443322"
+        (self.prof / "auth.json").write_text(json.dumps({"access_token": rotated}), encoding="utf-8")
+        (self.ws / "leak.txt").write_text(f"rot={base64.b64encode(rotated.encode()).decode()}\n", encoding="utf-8")
+        with self.assertRaises(urllib.error.HTTPError) as zerr2:
+            urllib.request.urlopen(base + "/api/workspace/download.zip", timeout=10)
+        self.assertEqual(zerr2.exception.code, 400)
+        self.assertNotIn(rotated, zerr2.exception.read().decode("utf-8"))
 
 
 class VerifyAndLiveVerdictRedactionTests(unittest.TestCase):

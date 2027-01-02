@@ -532,6 +532,7 @@ def create_hud_server(
         roles, pending_roles_save = pending_roles_save, None
         try:
             _apply_roles(*roles)
+            _invalidate_fp_cache()
         except (OSError, ValueError):
             roles_save_error = "Could not save queued roles. Check the config and save again."
 
@@ -557,10 +558,20 @@ def create_hud_server(
             if p
         ]
 
+    fp_cache: Dict[str, Any] = {"key": None, "at": 0.0, "fp": None}
+    fp_cache_lock = threading.Lock()
+
+    def _invalidate_fp_cache() -> None:
+        with fp_cache_lock:
+            fp_cache["at"] = 0.0
+            fp_cache["fp"] = None
+
     def _active_profile_fingerprints(
         cur_builders: Sequence[AgentSpec],
         cur_judges: Sequence[AgentSpec],
         cur_pilot: Optional[AgentSpec],
+        *,
+        fresh: bool = False,
     ) -> Dict[str, Any]:
         if backend == "demo":
             return {}
@@ -570,7 +581,18 @@ def create_hud_server(
             for agent in (*cur_judges, *([cur_pilot] if cur_pilot else ()))
             for p in agent.profile_dirs
         ]
-        return collect_roster_profile_fingerprints(b_dirs, other_dirs)
+        cache_key = (tuple(str(p) for p in b_dirs), tuple(str(p) for p in other_dirs))
+        now_m = time.monotonic()
+        if not fresh:
+            with fp_cache_lock:
+                if fp_cache["fp"] is not None and fp_cache["key"] == cache_key and (now_m - fp_cache["at"]) < 15.0:
+                    return fp_cache["fp"]
+        fp = collect_roster_profile_fingerprints(b_dirs, other_dirs)
+        with fp_cache_lock:
+            fp_cache["key"] = cache_key
+            fp_cache["at"] = time.monotonic()
+            fp_cache["fp"] = fp
+        return fp
 
     def state():
         cur_builders, cur_judges, cur_pilot, cur_copilot, status = _roster_snapshot()
@@ -1261,7 +1283,7 @@ def create_hud_server(
                         _flush_pending_roles()
                         active_dirs = _active_profile_dirs(list(builders_list), list(judges_list), pilot)
                         active_fp = (
-                            _active_profile_fingerprints(list(builders_list), list(judges_list), pilot)
+                            _active_profile_fingerprints(list(builders_list), list(judges_list), pilot, fresh=True)
                             if backend != "demo"
                             else None
                         )
@@ -1296,7 +1318,7 @@ def create_hud_server(
                     content = stream.read(120512)
                 if backend != "demo":
                     cur_builders, cur_judges, cur_pilot, _, _ = _roster_snapshot()
-                    active_fp = _active_profile_fingerprints(cur_builders, cur_judges, cur_pilot)
+                    active_fp = _active_profile_fingerprints(cur_builders, cur_judges, cur_pilot, fresh=True)
                     content = redact_profile_text(content, active_fp, include_patterns=False)
                 content = content[:120000]
                 self._send(200, json.dumps({"ok": True, "path": rel, "content": content}, ensure_ascii=False).encode("utf-8"), "application/json")
@@ -1596,7 +1618,9 @@ def create_hud_server(
                             _mark_workspace_write()
                             _flush_pending_roles()
                             active_dirs = _active_profile_dirs(list(builders_list), list(judges_list), pilot)
-                            active_fp = _active_profile_fingerprints(list(builders_list), list(judges_list), pilot)
+                            active_fp = _active_profile_fingerprints(
+                                list(builders_list), list(judges_list), pilot, fresh=True
+                            )
                             res = git_push_workspace(
                                 workspace_dir,
                                 target_branch=str(body.get("branch") or ""),
