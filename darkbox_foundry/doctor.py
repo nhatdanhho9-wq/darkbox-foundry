@@ -1,6 +1,6 @@
 """Environment diagnostics, OAuth session discovery & auto-config generator (`foundry doctor`).
 
-Core product principle (v0.4.6):
+Core product principle (v0.4.7):
   - DarkBox Foundry is a multi-agent Dual-Zone orchestrator requiring a **minimum
     of `>= 2` CLI slots** for real peer collaboration and independent adversarial
     judging (e.g., `2x agy`, `agy + codex`, `claude + codex`, `codex + grok`).
@@ -714,7 +714,7 @@ def generate_auto_config(
     judge_backend: str = "host",
     min_cli_slots: int = MIN_CLI_SLOTS,
 ) -> str:
-    """Render a runnable v0.4.6 `foundry.toml` enforcing the `>= 2` CLI slots architecture."""
+    """Render a runnable v0.4.7 `foundry.toml` enforcing the `>= 2` CLI slots architecture."""
     eff_backend = backend or str(doctor_report.get("recommended_backend") or "local")
     all_vendors = list(doctor_report.get("vendors") or [])
     if not all_vendors:

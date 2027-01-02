@@ -6,7 +6,7 @@
 
 DarkBox Foundry giúp bạn giao một dự án cho nhiều trợ lý lập trình, theo dõi từng vòng làm việc và kiểm tra sản phẩm trước khi nhận bàn giao. Nhóm xây dựng làm việc chung ở Vùng 1. Hội đồng ở Vùng 2 đọc mã, xem ảnh chụp và đánh giá trải nghiệm của người dùng.
 
-[![Version](https://img.shields.io/badge/version-0.4.6-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#yêu-cầu-hệ-thống) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#kiểm-chứng--phát-hiện-rò-rỉ) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20cho%20demo%29-A78BFA?style=flat-square)](#vì-sao-cần-nhiều-hãng-và-nhiều-vai-trò) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22C55E?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.4.7-F59E0B?style=flat-square)](#) [![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-22C55E?style=flat-square)](#yêu-cầu-hệ-thống) [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-14F195?style=flat-square)](#kiểm-chứng--phát-hiện-rò-rỉ) [![CLI Slots: >= 2](https://img.shields.io/badge/CLI%20slots-%3E%3D2%20%280%20cho%20demo%29-A78BFA?style=flat-square)](#vì-sao-cần-nhiều-hãng-và-nhiều-vai-trò) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22C55E?style=flat-square)](LICENSE)
 
 ![DarkBox Foundry Live Web HUD — Desktop 1440×900 (VI)](docs/assets/vi-desktop.png)
 ![DarkBox Foundry Live Web HUD — Mobile 390×844 (VI)](docs/assets/vi-mobile.png)
@@ -97,7 +97,7 @@ Máy chủ MCP dùng JSON-RPC 2.0.
 
 ## Vì sao cần nhiều hãng và nhiều vai trò?
 
-[Ghi chép kỹ thuật](docs/FIELD_NOTES.md) trình bày đầy đủ những bài học thực tế từ phiên bản `v0.2.0` đến `v0.4.6`.
+[Ghi chép kỹ thuật](docs/FIELD_NOTES.md) trình bày đầy đủ những bài học thực tế từ phiên bản `v0.2.0` đến `v0.4.7`.
 
 ### Hội đồng lo phần nào, và phần nào ở lại với bạn
 
@@ -107,7 +107,7 @@ Sau hơn 13 vòng, đội xây dựng và Hội đồng lo kiến trúc, kiểm 
 - **Vai trò 2 — Giám Khảo Kỹ Thuật & Bảo Mật (`[[judges]]`, Zone 2):** Đánh giá độc lập ở chế độ chỉ đọc (`codex -i` chấm ảnh, `grok` red-team, `claude`/`agy` kiến trúc).
 - **Vai trò 3 — Người thử lần đầu (`focus = "blind_user_trial"`, Zone 2):** Thư mục làm việc chỉ chứa duy nhất `README.md` và các ảnh chụp màn hình HUD (không thấy mã nguồn, `BOARD.md`, điểm Layer 1 hay `CAPABILITY_MAP.md`) — chuyên bắt lỗi trải nghiệm người mới, nút hỏng và rào cản cài đặt.
 
-| Khía cạnh | Cách tiếp cận cũ / đơn hãng | DarkBox Foundry (`v0.4.6`) |
+| Khía cạnh | Cách tiếp cận cũ / đơn hãng | DarkBox Foundry (`v0.4.7`) |
 |---|---|---|
 | **Điều phối** | Cấp bậc Leader → Worker dễ nghẽn ngữ cảnh và bỏ sót code stub của đồng đội. | **Ngang hàng + Shared Harness** (`BOARD.md` + `CAPABILITY_MAP.md`), điều hướng bởi **Người vận hành + Cố Vấn Điều Hành (`[advisor]`)** hoặc **Commander AI qua MCP**. |
 | **Đa dạng nhà cung cấp** | Đơn hãng (`2x agy`, `2x codex`) đủ ngưỡng tối thiểu `>= 2` slot nhưng dễ có điểm mù giống nhau. | **2–3 hãng khác nhau** (`codex` + `claude`/`agy` + `grok`) đã bắt được lỗi thật về giao diện mobile `390×844`, độ tương phản, đường dẫn kiểm thử và tương thích Windows. |
@@ -231,7 +231,7 @@ Chạy `python3 -m darkbox_foundry.cli spec [topic]` (`toml|mcp|import|skills|ju
 
 ---
 
-## Kiến Trúc Hai Vùng (Dual-Zone) & Cấu Hình Mẫu `v0.4.6`
+## Kiến Trúc Hai Vùng (Dual-Zone) & Cấu Hình Mẫu `v0.4.7`
 
 ```mermaid
 flowchart LR
@@ -337,7 +337,7 @@ python3 scripts/check_demo.py "http://127.0.0.1:8080/" "$HOME/foundry-browser-pr
 python3 -m scripts.check_hud_layout --output evidence
 ```
 
-- **Bằng chứng kiểm chứng (`v0.4.6`):** Xem nhật ký đầy đủ các bài test unit, telemetry token relay & tự failover, cấu hình `judge_timeout_sec` + giám khảo kỹ thuật đọc workspace chỉ đọc, MCP `stdio` + HTTP `401`/`200` fail-closed, song ngữ `EN | VI`, gắn/gỡ công cụ, gói `packs/` đa nền tảng, tương thích Windows, Dual-Docker và ảnh chụp Playwright tại [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md).
+- **Bằng chứng kiểm chứng (`v0.4.7`):** Xem nhật ký đầy đủ các bài test unit, telemetry token relay & tự failover, cấu hình `judge_timeout_sec` + giám khảo kỹ thuật đọc workspace chỉ đọc, MCP `stdio` + HTTP `401`/`200` fail-closed, song ngữ `EN | VI`, gắn/gỡ công cụ, gói `packs/` đa nền tảng, tương thích Windows, Dual-Docker và ảnh chụp Playwright tại [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md).
 - **Vệ sinh Layer 1 (`darkbox_foundry/judge.py`):** Tự động chặn phát hành nếu phát hiện khóa riêng tư PEM, token API/GitHub/AWS/Slack/Google, bí mật hồ sơ bị sao chép hoặc mã hóa, hoặc địa chỉ IP nội bộ RFC 1918 / RFC 6598.
 
 ## Giấy Phép

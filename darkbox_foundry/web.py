@@ -793,6 +793,7 @@ def create_hud_server(
             worker_state["error"] = ""
         if pause_file.exists():
             pause_file.unlink()
+        (ops_room_dir / "pause_checkpoint.json").unlink(missing_ok=True)
 
         def _bg() -> None:
             try:
@@ -857,6 +858,7 @@ def create_hud_server(
             worker_state["last_result"] = None
             worker_state["running"] = True
             worker_state["error"] = ""
+        (ops_room_dir / "pause_checkpoint.json").unlink(missing_ok=True)
 
         def _bg_judge() -> None:
             pipeline = live.Pipeline(ops_room_dir)
@@ -2274,6 +2276,7 @@ def create_hud_server(
                         pause_file.unlink(missing_ok=True)
                 _set_project_verify_cmd(cmd)
                 (ops_room_dir / "live_status.json").unlink(missing_ok=True)
+                (ops_room_dir / "pause_checkpoint.json").unlink(missing_ok=True)
                 move_project_verdicts(ops_room_dir, archived_to, restore)
                 capabilities = _capabilities(refresh=True)
                 if not restore:
@@ -2442,11 +2445,33 @@ def create_hud_server(
                 if type(target) is not bool:
                     self._send(400, b'{"ok":false,"error":"invalid_pause_state"}', "application/json")
                     return
+                resumed_stage = ""
+                judge_started = False
                 if target and not paused:
                     pause_file.write_text("paused_from_hud\n", encoding="utf-8")
                 elif paused and not target:
                     pause_file.unlink()
-                self._send(200, json.dumps({"ok": True, "paused": pause_file.exists()}).encode("utf-8"), "application/json")
+                    ckpt_file = ops_room_dir / "pause_checkpoint.json"
+                    if not _running() and ckpt_file.is_file() and not ckpt_file.is_symlink():
+                        try:
+                            ckpt = json.loads(ckpt_file.read_text(encoding="utf-8"))
+                        except (OSError, ValueError):
+                            ckpt = {}
+                        ckpt_file.unlink(missing_ok=True)
+                        if ckpt.get("next_stage") == "layer1_council":
+                            judge_started = _launch_judge_only("council")
+                            if judge_started:
+                                resumed_stage = "layer1_council"
+                self._send(
+                    200,
+                    json.dumps({
+                        "ok": True,
+                        "paused": pause_file.exists(),
+                        "resumed_stage": resumed_stage,
+                        "judge_started": judge_started,
+                    }).encode("utf-8"),
+                    "application/json",
+                )
                 return
             self._send(404, b'{"ok":false}', "application/json")
 

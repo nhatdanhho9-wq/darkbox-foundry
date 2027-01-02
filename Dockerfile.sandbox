@@ -1,4 +1,4 @@
-# DarkBox Foundry v0.4.6 — Zone 1 Dirty Build Sandbox Image (Zero Production Secrets)
+# DarkBox Foundry v0.4.7 — Zone 1 Dirty Build Sandbox Image (Zero Production Secrets)
 #
 # Default lightweight build (Python 3.12 + Node 22 + C/C++ + Codex & Claude CLIs):
 #   docker build -f Dockerfile.sandbox -t darkbox-foundry-sandbox:latest .

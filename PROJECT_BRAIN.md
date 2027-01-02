@@ -1,9 +1,14 @@
-# DarkBox Foundry 0.4.6
+# DarkBox Foundry 0.4.7
 
-## Hard Box Free Brains, Bidirectional SSH Hard Skills, 3-State Pause HUD & Council Hardening
+## Read-Only Code-Inspecting Advisor, True Pause->Resume Checkpoint, P0/P1 vs P2 Judge Split & CI
 
 ### Verified Features
 
+- **v0.4.7 Release — Read-Only Code Advisor, P0/P1 vs P2 Severity Split, Violet Paused HUD, True Pause->Resume Continuation & GitHub CI (`advisor.py`, `judge.py`, `sandbox.py`, `web.py`, `hud.py`, `.github/workflows/ci.yml`, verified 2027-01-02):**
+  - **Command Advisor Real Code Inspection (`advisor.py`):** Replaced empty disposable scratch dir with read-only access (`read_only=True`) directly against the active workspace + bounded `workspace_files` context + adapter-aware read-only tool guidance (`codex -s read-only` vs dedicated read-only file/search tools for `claude`/`grok`/`agy`) + pre/post SHA-256 tamper guard (`ADVISOR_READONLY_VIOLATION` when idle).
+  - **Judge P0/P1 vs P2 Severity Separation (`judge.py`, `hud.py`):** Added non-blocking `advisories` field to Judge JSON, `COUNCIL_FEEDBACK.md`, `BOARD.md`, Advisor context, and HUD Council panel so minor P2 polish notes are tracked transparently without causing endless FAIL loops once P0/P1 blockers are closed.
+  - **True Post-Merge Pause -> Resume Continuation (`sandbox.py`, `web.py`, `hud.py`):** Pausing after `BUILD_TEAM` + `MERGE_SYNC` now writes `ops_room/pause_checkpoint.json` (`next_stage: "layer1_council"`). Clicking **Resume (`Tiếp tục`)** automatically continues straight into `03 Layer 1 Gate -> 04 Zone 2 Council` instead of forcing a full builder re-run; HUD displays distinct **Violet (`#8b5cf6`)** held cards and step `03` `Paused` highlight (distinct from dark-slate `IDLE`, amber `WORKING`, sky-cyan `FINISHING TURN`, and emerald `TURN DONE`).
+  - **GitHub Actions CI (`.github/workflows/ci.yml`):** Automated Python 3.11 & 3.12 verification running `secret_git_gate.py --check-private-ips` and the full stdlib `unittest` suite on every push/PR to `main`.
 - **100% Offline Local-Candidate Verification Boundary (`judge.py`, `sandbox.py`, `advisor.py`, `rules/AGENTS.example.md`, `skills/darkbox-self-trial/SKILL.md`, verified 2027-01-02):**
   - Eliminated the pre-deploy deadlock permanently: all Zone 1 builds, ephemeral web/API server trials (`127.0.0.1`/sandbox), and Zone 2 Council reviews (both blind & technical) now evaluate **100% offline against the local candidate checkout**. Judges are explicitly prohibited from blocking PASS solely because an external production website or remote GitHub branch still serves an older revision (publishing happens once after Zone 2 approves the local candidate).
 - **v0.4.6 Release Consolidation — 3-State Pause Visual State Machine & Double-Bezel HUD Polish (`hud.py`, `pyproject.toml`, `README*.md`, installers, verified 2027-01-02):**

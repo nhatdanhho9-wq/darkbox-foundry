@@ -2,6 +2,7 @@
 import json
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -66,13 +67,82 @@ class LivePipeline(unittest.TestCase):
             self.assertTrue(any(r["failovers"] == 1 for r in live.snapshot(self.ops)[group]))
 
     def test_failed_executor_releases_pipeline(self):
-        def fail(*args, **kwargs):
+        # 1. Per-builder RuntimeError is isolated cleanly so peers are not killed, pipeline returns IDLE.
+        def soft_fail(*args, **kwargs):
             raise RuntimeError("failed")
-        with self.assertRaises(RuntimeError):
-            self.run_round(fail)
+        res = self.run_round(soft_fail)
+        self.assertFalse(res["rounds"][-1]["judge_pass"])
         state = live.snapshot(self.ops)
         self.assertEqual(state["phase"], "IDLE")
-        self.assertTrue(all(r["status"] == "interrupted" for r in state["builders"]))
+        self.assertTrue(all(r["status"] == "failed" for r in state["builders"]))
+
+        # 2. Fatal ValueError aborts the round and releases the pipeline cleanly as interrupted.
+        def fatal_fail(*args, **kwargs):
+            raise ValueError("invalid sandbox config")
+        with self.assertRaises(ValueError):
+            self.run_round(fatal_fail)
+        state2 = live.snapshot(self.ops)
+        self.assertEqual(state2["phase"], "IDLE")
+        self.assertTrue(all(r["status"] == "interrupted" for r in state2["builders"]))
+
+    def test_pause_after_merge_resume_continues_into_layer1_and_council(self):
+        from urllib.request import Request, urlopen
+
+        calls = []
+
+        def fake_exec(spec, prompt, cwd, **kwargs):
+            calls.append((spec.id, bool(kwargs.get("read_only"))))
+            if kwargs.get("read_only"):
+                return ExecResult(
+                    True, 0,
+                    json.dumps({"pass": True, "score": 95, "blockers": [], "advisories": [], "strengths": ["ok"], "summary": "Resumed Council pass"}),
+                    "", 0.05, False, [],
+                )
+            (cwd / "feature.py").write_text("VALUE = 1\n", encoding="utf-8")
+            (self.ops / "PAUSE_FOUNDRY").write_text("paused_from_hud\n", encoding="utf-8")
+            return ExecResult(True, 0, "Built feature.py\nSTATUS: MISSION_COMPLETE\n", "", 0.05, False, [])
+
+        # Round pauses right after BUILD_TEAM + MERGE_SYNC, writing pause_checkpoint.json
+        res = self.run_round(fake_exec)
+        self.assertEqual(res["stop_reason"], "PAUSED_BY_OPERATOR(round=1)")
+        self.assertTrue((self.ops / "pause_checkpoint.json").is_file())
+        self.assertFalse(any(ro for _, ro in calls), "Judges should not have run before resume")
+
+        # Clicking Resume (/api/toggle-pause paused=false) continues straight into Layer 1 + Zone 2 Council
+        opts = dict(self.options, backend="local", judge_backend="host", executor=fake_exec)
+        with create_hud_server(port=0, **opts) as server:
+            thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+            thread.start()
+            try:
+                base = f"http://127.0.0.1:{server.server_port}"
+                with urlopen(f"{base}/api/live", timeout=10) as resp:
+                    epoch = json.loads(resp.read().decode("utf-8"))["project_epoch"]
+                req = Request(
+                    f"{base}/api/toggle-pause",
+                    data=json.dumps({"project_epoch": epoch, "paused": False}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urlopen(req, timeout=10) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(body["ok"])
+                self.assertFalse(body["paused"])
+                self.assertEqual(body["resumed_stage"], "layer1_council")
+                self.assertTrue(body["judge_started"])
+
+                # Wait for resumed Judge Council to finish
+                deadline = time.time() + 15
+                while time.time() < deadline:
+                    with urlopen(f"{base}/api/live", timeout=10) as resp:
+                        live_now = json.loads(resp.read().decode("utf-8"))
+                    if not live_now["running"] and (live_now.get("latest_verdict") or {}).get("final_pass"):
+                        break
+                    time.sleep(0.1)
+                self.assertTrue((live_now.get("latest_verdict") or {}).get("final_pass"))
+                self.assertTrue(any(ro for _, ro in calls), "Resumed Council should have executed Judges")
+                self.assertFalse((self.ops / "pause_checkpoint.json").exists())
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def test_preview_sources(self):
         (self.ws / "PREVIEW_URL.txt").write_text("https://example.org/app\n")

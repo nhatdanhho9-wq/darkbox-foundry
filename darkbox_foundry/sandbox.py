@@ -106,6 +106,29 @@ def build_peer_prompt(
     )
 
 
+def _write_pause_checkpoint(ops_room_dir: pathlib.Path, next_stage: str, round_num: int, remaining_rounds: int) -> None:
+    ckpt = ops_room_dir / "pause_checkpoint.json"
+    tmp = ops_room_dir / ".pause_checkpoint.tmp"
+    payload = {
+        "next_stage": next_stage,
+        "round": int(round_num),
+        "remaining_rounds": max(0, int(remaining_rounds)),
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(ckpt)
+    except OSError:
+        pass
+
+
+def _clear_pause_checkpoint(ops_room_dir: pathlib.Path) -> None:
+    try:
+        (ops_room_dir / "pause_checkpoint.json").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 @tracked
 def run_foundry_loop(
     *,
@@ -198,9 +221,11 @@ def run_foundry_loop(
     stagnant = 0
     rounds_log: List[Dict[str, Any]] = []
     stop_reason = f"MAX_ROUNDS_REACHED({max_rounds}/{max_rounds})"
+    _clear_pause_checkpoint(ops_room_dir)
 
     for rnd in range(1, max_rounds + 1):
         if (ops_room_dir / "PAUSE_FOUNDRY").exists():
+            _write_pause_checkpoint(ops_room_dir, "layer1_council", rnd, max(0, max_rounds - rnd))
             stop_reason = f"PAUSED_BY_OPERATOR(round={rnd})"
             break
         pipeline.phase("BUILD_TEAM", round=rnd, builders=[], judges=[])
@@ -322,6 +347,7 @@ def run_foundry_loop(
                 import sys as _sys
                 print(f"[darkbox-foundry] ssh post-round profile sync skipped: {type(exc).__name__}", file=_sys.stderr)
         if (ops_room_dir / "PAUSE_FOUNDRY").exists():
+            _write_pause_checkpoint(ops_room_dir, "layer1_council", rnd, max(0, max_rounds - rnd))
             stop_reason = f"PAUSED_BY_OPERATOR(round={rnd})"
             break
 

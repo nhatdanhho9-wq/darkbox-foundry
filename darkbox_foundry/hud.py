@@ -1834,7 +1834,7 @@ $('compose').onsubmit=e=>{e.preventDefault();if(!$('compose').querySelector('but
 $('noteBtn').onclick=()=>send(false);
 $('pauseBtn').onclick=async()=>{
   const r=await post('toggle-pause',{project_epoch:latest.project_epoch,paused:!latest.paused});
-  if(r)tell(r.paused?'Run paused.':'Run resumed.');
+  if(r)tell(r.resumed_stage==='layer1_council'?'Resuming from Layer 1 Gate & Zone 2 Council…':(r.paused?'Run paused.':'Run resumed.'));
 };
 $('judgeBtn').onclick=async()=>{
   $('judgeBtn').disabled=true;
@@ -3277,7 +3277,7 @@ const vi={
  'Demo chat · simulated replies':'Trò chuyện mô phỏng','Demo · Read-only':'Mô phỏng · Chỉ đọc','idle':'nghỉ','Demo':'Mẫu','local':'Cục bộ','host':'Máy chủ',
  'Active project':'Dự án hiện tại','Connect AI (MCP)':'Kết nối AI (MCP)','Accounts & Roles':'Tài khoản & Vai trò',
  'Open Live App':'Mở ứng dụng','Demo only':'Chỉ mô phỏng','HUD idle':'Đang nghỉ','Ready to run':'Sẵn sàng','Sign in':'Đăng nhập','Accounts OK':'Đã đăng nhập',
- 'Pause':'Tạm dừng','Resume':'Tiếp tục','Paused':'Đã tạm dừng','PAUSED':'TẠM DỪNG','FINISHING TURN':'ĐANG CHỐT LƯỢT','TURN DONE':'✓ XONG LƯỢT','Stop after merge':'Dừng sau bước Gộp','Cancel pause and continue after this round':'Hủy tạm dừng và tiếp tục sau vòng này','Running':'Đang chạy','Simulating':'Đang mô phỏng','Simulating…':'Đang mô phỏng…','Run paused.':'Đã tạm dừng lượt chạy.','Run resumed.':'Đã tiếp tục lượt chạy.','Connecting':'Đang kết nối','Offline':'Mất kết nối',
+ 'Pause':'Tạm dừng','Resume':'Tiếp tục','Paused':'Đã tạm dừng','PAUSED':'TẠM DỪNG','FINISHING TURN':'ĐANG CHỐT LƯỢT','TURN DONE':'✓ XONG LƯỢT','Stop after merge':'Dừng sau bước Gộp','Cancel pause and continue after this round':'Hủy tạm dừng và tiếp tục sau vòng này','Running':'Đang chạy','Simulating':'Đang mô phỏng','Simulating…':'Đang mô phỏng…','Run paused.':'Đã tạm dừng lượt chạy.','Run resumed.':'Đã tiếp tục lượt chạy.','Resuming from Layer 1 Gate & Zone 2 Council…':'Đang tiếp tục từ Kiểm tra tầng 1 & Hội đồng vùng 2…','Connecting':'Đang kết nối','Offline':'Mất kết nối',
  'Pause is available while a run is active':'Chỉ tạm dừng được khi hệ thống đang chạy','Pause applies only to active runs, not live simulation':'Tạm dừng chỉ áp dụng cho lượt chạy thật, không áp dụng khi mô phỏng','Pause after the current step':'Tạm dừng sau bước hiện tại','Resume the active run':'Tiếp tục lượt chạy đang tạm dừng',
  'Saved Projects':'Kho dự án','archived':'đã lưu','Status page':'Trang trạng thái','Current project':'Dự án hiện tại','Saved project':'Dự án đã lưu',
  'This project is running. Switching here waits for the current turn to finish.':'Dự án đang chạy. Nếu đổi tại đây, hệ thống sẽ đợi lượt hiện tại kết thúc.',
