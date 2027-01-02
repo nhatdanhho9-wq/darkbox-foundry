@@ -437,14 +437,18 @@ section:hover{border-color:#5a6070}
 #pipeline div.active:not(:last-child):after{border-color:#f59e0b}
 #pipeline div.active:before{content:"";position:absolute;bottom:0;left:0;width:100%;height:3px;background:linear-gradient(90deg,var(--copper),#fff1c2,var(--amber),var(--copper));background-size:220%;animation:flow 1.3s linear infinite;box-shadow:0 0 10px #f59e0baa}
 #pipeline .pipe-dot{width:8px;height:8px;border-radius:50%;background:#fbbf24;margin-left:auto;flex-shrink:0;box-shadow:0 0 0 0 #fbbf2499;animation:pulseRing 1.35s ease-out infinite}
-#pipeline div.paused{background:linear-gradient(105deg,#2e2518,#191714);color:#fde68a}
-#pipeline div.paused span{background:#784f18;color:#fef3c7;border-color:#d97706}
+#pipeline div.paused{background:linear-gradient(105deg,#251a45,#171426 55%,#251a45);color:#ede9fe;box-shadow:inset 0 0 20px rgba(139,92,246,.2)}
+#pipeline div.paused span{background:#7c3aed;color:#f5f3ff;border-color:#c4b5fd;box-shadow:0 0 10px rgba(167,139,250,.48)}
+#pipeline div.paused b{color:#f5f3ff}
+#pipeline div.paused:not(:last-child):after{border-color:#a78bfa}
+#pipeline div.paused:before{content:"";position:absolute;bottom:0;left:0;width:100%;height:3px;background:linear-gradient(90deg,#6d28d9,#ddd6fe,#8b5cf6);box-shadow:0 0 8px rgba(139,92,246,.55)}
 #pipeline div.draining{background:linear-gradient(105deg,#10344b,#112030 55%,#10344b);background-size:200% 100%;animation:scanSweep 2.6s linear infinite,drainBreath 2.1s ease-in-out infinite;color:#e0f2fe;box-shadow:inset 0 0 22px rgba(56,189,248,.18)}
 #pipeline div.draining span{background:#38bdf8;color:#081826;border-color:#bae6fd;box-shadow:0 0 12px rgba(56,189,248,.55)}
 #pipeline div.draining b{color:#f0f9ff}
 #pipeline div.draining:not(:last-child):after{border-color:#38bdf8}
 #pipeline div.draining:before{content:"";position:absolute;bottom:0;left:0;width:100%;height:3px;background:linear-gradient(90deg,#0284c7,#e0f2fe,#38bdf8,#0284c7);background-size:220%;animation:flow 1.6s linear infinite;box-shadow:0 0 10px rgba(56,189,248,.65)}
 #pipeline .pipe-stop{margin-left:auto;font:700 10.5px/1.2 var(--mono);padding:3px 8px;border-radius:999px;border:1px solid #38bdf8;background:#0c2d42;color:#bae6fd;white-space:nowrap}
+#pipeline .pipe-stop.pipe-paused{border-color:#a78bfa;background:#2e1d5c;color:#f5f3ff}
 #pipeline div.dimmed{opacity:.38;filter:saturate(.35)}
 #pipeline div.done{background:linear-gradient(105deg,#112620,#171c1d);color:#a7f3d0}
 #pipeline div.done:not(:last-child):after{border-color:#287d61}
@@ -679,9 +683,11 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #agents .turn-done .role-state{color:#6ee7b7}
 #agents .turn-done .role-state .state-pill{border-color:#10b981;background:#0c3126;color:#d1fae5}
 #agents .turn-done .role-state time{color:#a7f3d0}
-#agents .role-card.paused-idle{background:#121318;border-color:#4b4336;box-shadow:none;opacity:.82}
-#agents .paused-idle .role-state{color:#cbd5e1}
-#agents .paused-idle .role-state .state-pill{border-color:#5a4d35;background:#221e17;color:#e5d5b5}
+#agents .role-card.paused-idle{background:linear-gradient(160deg,#20173a,#12131d);border:1px solid #8b5cf6;box-shadow:inset 0 2px #a78bfa,0 0 0 1px rgba(139,92,246,.42),0 6px 18px rgba(139,92,246,.16);opacity:1}
+#agents .paused-idle .role-state{color:#c4b5fd}
+#agents .paused-idle .role-state i{background:#a78bfa;box-shadow:0 0 8px rgba(167,139,250,.7)}
+#agents .paused-idle .role-state .state-pill{border-color:#a78bfa;background:#2e1d5c;color:#f5f3ff}
+#agents .paused-idle .role-state time{color:#ddd6fe}
 #agents .failed .role-state{color:#fca5a5}
 #agents .failed .role-state .state-pill{border-color:#ef4444;background:#4a131a;color:#fecaca}
 #agents .failed .role-state time{color:#fecaca}
@@ -723,6 +729,8 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #preview,#pauseBtn.is-paused{color:#6ee7b7;background:linear-gradient(180deg,#123e30,#0c2820);border-color:#10b981;box-shadow:inset 0 1px rgba(167,243,208,.2),0 0 14px rgba(16,185,129,.20)}
 #pauseBtn.is-draining{border-color:#38bdf8;color:#e0f2fe;background:linear-gradient(180deg,#123e57,#0c283b);box-shadow:inset 0 1px rgba(186,230,253,.24),0 0 14px rgba(56,189,248,.28)}
 #statusPill.is-draining:before{animation:pulseRing 2.2s ease-out infinite}
+#statusPill.is-paused-hold{color:#ddd6fe}
+#statusPill.is-paused-hold:before{background:#a78bfa;box-shadow:0 0 8px rgba(167,139,250,.7)}
 #mcpBtn,[data-open="mcpBtn"],#probeBtn,#gitBtn{color:#7dd3fc;background:linear-gradient(180deg,#13364b,#0d2434);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.2),0 0 12px rgba(56,189,248,.16)}
 #switchBtn{color:#bae6fd;background:linear-gradient(180deg,#172d44,#0f1f30);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.16),0 0 10px rgba(56,189,248,.14)}
 #accountsBtn,[data-open="accountsBtn"]{color:#fde68a;background:linear-gradient(180deg,#443217,#2c1f0c);border-color:#fbbf24;box-shadow:inset 0 1px rgba(254,240,138,.2),0 0 12px rgba(251,191,36,.16)}
@@ -1264,7 +1272,7 @@ function council(v){
       const r=j.verdict||{}, ok=j.ok!==false&&r.pass;
       return `<div class="judge"><div><b>${esc(j.judge)}</b><span class="sub${v.demo?' sample-summary':''}">${esc(r.summary)}</span></div>
       <span class="points ${ok?'good':'bad'}">${j.ok===false?'Unavailable':esc(r.score)+' / 100'}</span></div>`;
-    }).join('')+(l.blockers||[]).map(s=>`<p class="bad">${esc(s)}</p>`).join('');
+    }).join('')+(l.blockers||[]).map(s=>`<p class="bad">${esc(s)}</p>`).join('')+(l.advisories||[]).map(s=>`<p class="sub">P2 · ${esc(s)}</p>`).join('');
 }
 let projectEpoch=0, lastBriefTs='', prevRunningState=null, hadInitialLive=false;
 $('ask').onsubmit=async e=>{
@@ -1436,7 +1444,7 @@ function renderRoles(d,status){
     }
     const paused=Boolean(d.paused)&&!sample;
     const draining=Boolean(d.running)&&paused;
-    const pausedIdle=!d.running&&paused;
+    const pausedIdle=!d.running&&paused&&!advisor;
     const failed=!sample&&!benched&&!cooling&&r.status==='failed';
     const turnDone=draining&&!benched&&!cooling&&!failed&&r.status==='done';
     const started=!benched&&!failed&&(q.started_at||(!sample&&r.status==='running'?r.started_at:null));
@@ -1567,16 +1575,19 @@ function render(d){
   $('projectAuth').hidden=$('remoteAuth').hidden;
   $('preview').hidden=!d.preview_url;
   $('preview').href=d.preview_url||'';
-  const phase=simActive?0:['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'].indexOf(status.phase);
+  const rawPhase=simActive?0:['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'].indexOf(status.phase);
   const drainingRun=Boolean(d.running&&d.paused);
+  const pausedHold=Boolean(!d.running&&d.paused);
+  const buildersFinished=Boolean((status.builders||[]).length&&(status.builders||[]).every(b=>b.status==='done'||b.status==='benched'));
+  const phase=pausedHold&&rawPhase<0?(buildersFinished?2:0):rawPhase;
   document.body.classList.toggle('running',(!!d.running||simActive)&&!d.paused);
-  const phaseKey=`${phase}:${drainingRun?'draining':(d.paused?'paused':'live')}`;
+  const phaseKey=`${phase}:${drainingRun?'draining':(pausedHold?'paused-hold':(d.paused?'paused':'live'))}`;
   if($('pipeline').dataset.phase!==phaseKey){
     $('pipeline').dataset.phase=phaseKey;
     $('pipeline').innerHTML=['Builders','Merge & Git','Layer 1 Gate','Zone 2 Council'].map((label,i)=>{
-      const cls=phase===i?(drainingRun?'draining paused':(d.paused?'paused':'active')):phase>i?'done':(drainingRun&&i>Math.max(phase,1)?'dimmed':'');
+      const cls=phase===i?(drainingRun?'draining paused':(d.paused?'paused':'active')):phase>i?'done':((drainingRun&&i>Math.max(phase,1))||(pausedHold&&i>phase)?'dimmed':'');
       const num=phase>i?`✓ 0${i+1}`:`0${i+1}`;
-      const badge=cls==='active'?'<i class="pipe-dot" aria-hidden="true"></i>':(drainingRun&&phase===i?'<em class="pipe-stop">Stop after merge</em>':'');
+      const badge=cls==='active'?'<i class="pipe-dot" aria-hidden="true"></i>':(drainingRun&&phase===i?'<em class="pipe-stop">Stop after merge</em>':(pausedHold&&phase===i?'<em class="pipe-stop pipe-paused">Paused</em>':''));
       return `<div class="${cls}"><span>${num}</span><b>${label}</b>${badge}</div>`;
     }).join('');
     if(document.documentElement.lang==='vi')translateTree($('pipeline'));
@@ -1588,7 +1599,7 @@ function render(d){
   if(d.worker_error && latest.worker_error!==d.worker_error)tell(d.worker_error);
   const gate=d.account_gate||{};
   let engine='HUD idle', engineCls='status';
-  if(d.paused){engine='Paused';engineCls=drainingRun?'status warn is-draining':'status warn';}
+  if(d.paused){engine='Paused';engineCls=drainingRun?'status warn is-draining':'status is-paused-hold';}
   else if(d.running){engine='Running';engineCls='status';}
   else if(simActive){engine='Simulating';engineCls='status warn';}
   else if(!gate.demo && gate.ready){engine='Ready to run';engineCls='status';}

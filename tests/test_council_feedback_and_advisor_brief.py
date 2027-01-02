@@ -218,7 +218,7 @@ class CouncilFeedbackAndAdvisorBriefTests(unittest.TestCase):
                 judge_backend="host", report_language="vi",
             )
             self.assertIn("1. Status", reply)
-            self.assertEqual(captured[0][1], 120)
+            self.assertEqual(captured[0][1], 240)
             self.assertIn("Judge-AGY", captured[0][0])
             self.assertIn("Judge-Codex", captured[0][0])
             self.assertIn("Judge-Grok", captured[0][0])
@@ -450,6 +450,106 @@ class CouncilFeedbackAndAdvisorBriefTests(unittest.TestCase):
                     self.assertEqual((live3.get("advisor_brief") or {}).get("text"), "")
                 finally:
                     srv2.shutdown(); srv2.server_close()
+
+    def test_advisor_reads_real_workspace_readonly_and_guards_tampering(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="foundry-adv-ro-") as td:
+            root = pathlib.Path(td)
+            ws, ops = root / "ws", root / "ops"
+            ws.mkdir(); ops.mkdir()
+            (ws / "engine.py").write_text("def check(x):\n    return x >= 10\n", encoding="utf-8")
+            (ws / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+            state = {
+                "backend": "ssh",
+                "judge_backend": "host",
+                "running": False,
+                "latest_verdict": {},
+                "live_status": {"phase": "IDLE", "round": 1},
+                "board_md": "# Board\n",
+                "files": ["engine.py"],
+            }
+            ctx = advisor.build_advisor_context(state, ws, ops_room_dir=ops)
+            self.assertIn("engine.py", ctx["workspace_files"])
+
+            seen = {}
+
+            def clean_reader(spec, prompt, cwd, **kwargs):
+                seen["cwd"] = cwd
+                seen["read_only"] = kwargs.get("read_only")
+                seen["prompt"] = prompt
+                self.assertTrue((cwd / "engine.py").is_file())
+                return ExecResult(ok=True, rc=0, stdout="Inspected engine.py cleanly.", stderr="", elapsed_sec=0.1, rate_limited=False, cmd=[])
+
+            spec = AgentSpec("Command Advisor", "claude", str(root / "ap"))
+            out = advisor.advise(
+                "Check engine.py", state, ws, spec, "img", "none",
+                ops_room_dir=ops, mode="chat", executor=clean_reader, judge_backend="host",
+            )
+            self.assertEqual(out, "Inspected engine.py cleanly.")
+            self.assertEqual(seen["cwd"].resolve(), ws.resolve())
+            self.assertTrue(seen["read_only"])
+            self.assertIn("do NOT call terminal, shell, or write tools", seen["prompt"])
+
+            def mutating_reader(spec, prompt, cwd, **kwargs):
+                (cwd / "engine.py").write_text("TAMPERED\n", encoding="utf-8")
+                return ExecResult(ok=True, rc=0, stdout="oops", stderr="", elapsed_sec=0.1, rate_limited=False, cmd=[])
+
+            with self.assertRaises(RuntimeError) as ctx_err:
+                advisor.advise(
+                    "Check engine.py", state, ws, spec, "img", "none",
+                    ops_room_dir=ops, mode="chat", executor=mutating_reader, judge_backend="host",
+                )
+            self.assertIn("ADVISOR_READONLY_VIOLATION", str(ctx_err.exception))
+
+    def test_judge_p0_p1_blockers_vs_non_blocking_p2_advisories(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="foundry-p2-") as td:
+            root = pathlib.Path(td)
+            ws, ops = root / "ws", root / "ops"
+            ws.mkdir()
+            (ws / "README.md").write_text("# Demo\n", encoding="utf-8")
+            (ws / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+
+            seen_prompts = []
+
+            def fake_p2_judge(spec, prompt, cwd, **kwargs):
+                seen_prompts.append(prompt)
+                payload = {
+                    "pass": True,
+                    "score": 94,
+                    "blockers": [],
+                    "advisories": ["Minor wording polish in tooltip"],
+                    "strengths": ["All P0/P1 closed"],
+                    "summary": "Pass with 1 non-blocking P2 note",
+                }
+                return ExecResult(ok=True, rc=0, stdout=json.dumps(payload), stderr="", elapsed_sec=0.2, rate_limited=False, cmd=[])
+
+            judges = [
+                AgentSpec("Judge-Codex", "codex", str(root / "p1"), focus="code_and_vision"),
+                AgentSpec("Judge-AGY", "agy", str(root / "p2"), focus="blind_user_trial"),
+            ]
+            res = run_hybrid_judge(
+                ws, ops, judges,
+                verify_cmd=[sys.executable, "-c", "print('ok')"],
+                mode="council",
+                executor=fake_p2_judge,
+                backend="local",
+                judge_backend="host",
+            )
+            self.assertTrue(res["final_pass"])
+            self.assertEqual(res["layer2"]["blockers"], [])
+            self.assertEqual(len(res["layer2"]["advisories"]), 2)
+            self.assertTrue(all("SEVERITY DISCIPLINE" in p and '"advisories"' in p for p in seen_prompts))
+
+            fb = (ops / "COUNCIL_FEEDBACK.md").read_text(encoding="utf-8")
+            self.assertIn("Non-Blocking Advisories (P2", fb)
+            self.assertIn("#P2-1", fb)
+            self.assertIn("Minor wording polish in tooltip", fb)
+
+            note = format_board_verdict_note(res, "council")
+            self.assertIn("Advisories P2 (2):", note)
+            self.assertNotIn("Blockers (", note)
+
+            ctx = advisor.build_advisor_context({"latest_verdict": res}, ws, ops_room_dir=ops)
+            self.assertEqual(len(ctx["verdict_structured"]["all_advisories"]), 2)
 
 
 if __name__ == "__main__":

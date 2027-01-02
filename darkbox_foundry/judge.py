@@ -865,6 +865,11 @@ def format_council_feedback_markdown(
             lines.append(f"- **#B{idx}** {b}")
     else:
         lines.append("\n## Open Blockers\n- None.")
+    all_advisories = _dedupe_blockers(l2.get("advisories") or [])
+    if all_advisories:
+        lines.append(f"\n## Non-Blocking Advisories (P2 — {len(all_advisories)} optional polish/vNext notes, do NOT block PASS)")
+        for idx, a in enumerate(all_advisories, start=1):
+            lines.append(f"- **#P2-{idx}** {a}")
     return "\n".join(lines).strip() + "\n"
 
 
@@ -944,6 +949,11 @@ def format_board_verdict_note(judge_res: Dict[str, Any], mode: str, *, suffix: s
         verdict_msg += "\nBlockers (" + str(len(blockers)) + "):\n" + "\n".join(
             f"  - #B{i}: {b}" for i, b in enumerate(blockers, start=1)
         )
+    advisories = _dedupe_blockers(council.get("advisories") or [])
+    if advisories:
+        verdict_msg += "\nAdvisories P2 (" + str(len(advisories)) + "):\n" + "\n".join(
+            f"  - #P2-{i}: {a}" for i, a in enumerate(advisories, start=1)
+        )
     return verdict_msg
 
 
@@ -982,9 +992,14 @@ def build_judge_prompt(
     )
     schema_hint = (
         f"{budget_note}\n"
-        f"Write summaries, strengths and blockers in {report_name(report_language)}. Keep JSON keys unchanged. "
+        "SEVERITY DISCIPLINE (strict P0/P1 vs P2 separation): Put ONLY release-blocking P0/P1 defects in `blockers` "
+        "(broken functionality, crashes, data loss, security/privacy leaks, false-clean/wrong results, missing required proof/tests, "
+        "broken UX blocking real users, or dishonest repo claims). Put minor P2 polish, micro-optimizations, wording nitpicks, or "
+        "optional vNext hardening into `advisories` — NEVER emit `pass: false` solely for P2 advisories once all P0/P1 blockers are resolved.\n"
+        f"Write summaries, strengths, blockers and advisories in {report_name(report_language)}. Keep JSON keys unchanged. "
         'Return ONLY one valid JSON object: '
-        '{"pass": true/false, "score": 0-100, "blockers": ["..."], "strengths": ["..."], "summary": "concise verdict"}'
+        '{"pass": true/false, "score": 0-100, "blockers": ["P0/P1 release blockers only"], '
+        '"advisories": ["optional non-blocking P2 polish/vNext notes"], "strengths": ["..."], "summary": "concise verdict"}'
     )
     focus = spec.focus or "adversarial code, security, and product quality audit"
     target_path = "/workspace" if enclave else str(workspace_dir)
@@ -1087,7 +1102,7 @@ def recover_judge_verdict(stdout: str, stderr: str) -> Dict[str, Any]:
     out = stdout or ""
     err = stderr or ""
     if _AUTH_FAILURE_RE.search(err) and not out.strip():
-        return {"pass": False, "score": 0, "blockers": ["JUDGE_AUTH_REQUIRED"], "strengths": [], "summary": "JUDGE_AUTH_REQUIRED"}
+        return {"pass": False, "score": 0, "blockers": ["JUDGE_AUTH_REQUIRED"], "advisories": [], "strengths": [], "summary": "JUDGE_AUTH_REQUIRED"}
     verdict = parse_judge_json(out)
     if "UNPARSEABLE_JUDGE_JSON" not in verdict.get("blockers", []):
         return verdict
@@ -1096,8 +1111,8 @@ def recover_judge_verdict(stdout: str, stderr: str) -> Dict[str, Any]:
         if "UNPARSEABLE_JUDGE_JSON" not in verdict.get("blockers", []):
             return verdict
     if not out.strip():
-        return {"pass": False, "score": 0, "blockers": ["JUDGE_EMPTY_OUTPUT"], "strengths": [], "summary": "JUDGE_EMPTY_OUTPUT"}
-    return {"pass": False, "score": 0, "blockers": ["UNPARSEABLE_JUDGE_JSON"], "strengths": [], "summary": "UNPARSEABLE_JUDGE_JSON"}
+        return {"pass": False, "score": 0, "blockers": ["JUDGE_EMPTY_OUTPUT"], "advisories": [], "strengths": [], "summary": "JUDGE_EMPTY_OUTPUT"}
+    return {"pass": False, "score": 0, "blockers": ["UNPARSEABLE_JUDGE_JSON"], "advisories": [], "strengths": [], "summary": "UNPARSEABLE_JUDGE_JSON"}
 
 
 def parse_judge_json(raw: str) -> Dict[str, Any]:
@@ -1123,12 +1138,13 @@ def parse_judge_json(raw: str) -> Dict[str, Any]:
                     "pass": obj["pass"],
                     "score": max(0, min(100, int(obj.get("score", 0)))),
                     "blockers": [str(x) for x in (obj.get("blockers") or [])],
+                    "advisories": [str(x) for x in (obj.get("advisories") or [])],
                     "strengths": [str(x) for x in (obj.get("strengths") or [])],
                     "summary": str(obj.get("summary") or ""),
                 }
         except Exception:
             continue
-    return {"pass": False, "score": 0, "blockers": ["UNPARSEABLE_JUDGE_JSON"], "strengths": [], "summary": txt[-200:]}
+    return {"pass": False, "score": 0, "blockers": ["UNPARSEABLE_JUDGE_JSON"], "advisories": [], "strengths": [], "summary": txt[-200:]}
 
 
 _TRIAL_INTERNAL_ROOTS = frozenset({"inbox", "outbox", "ops_room", "release-ops"})
@@ -1583,7 +1599,7 @@ def run_hybrid_judge(
                 "focus": spec.focus, "role": "blind_user_trial" if trial_role else "technical_judge",
                 "ok": False, "rc": rc, **spec.slots(), "elapsed_sec": elapsed,
                 "verdict": {"pass": False, "score": 0, "blockers": [reason],
-                            "strengths": [], "summary": reason},
+                            "advisories": [], "strengths": [], "summary": reason},
             }
 
         if not enclave and adapter_low in UNSAFE_ZONE2_ADAPTERS:
@@ -1680,6 +1696,12 @@ def run_hybrid_judge(
         for b in ((r.get("verdict") or {}).get("blockers") or [])
         if str(b).strip()
     ]
+    advisories = [
+        f"[{r['judge']}] {str(a).strip()}"
+        for r in judge_results
+        for a in ((r.get("verdict") or {}).get("advisories") or [])
+        if str(a).strip()
+    ]
     if not workspace_untouched:
         blockers.insert(
             0,
@@ -1709,6 +1731,7 @@ def run_hybrid_judge(
             "avg_score": avg_ai,
             "screenshots_inspected": [pathlib.Path(s).name for s in shots],
             "blockers": blockers,
+            "advisories": advisories,
             "judges": judge_results,
         },
         "final_pass": final_pass,

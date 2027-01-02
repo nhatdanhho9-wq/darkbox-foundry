@@ -96,7 +96,7 @@ class LivePipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 advisor.configure({"adapter": name, "profile_dir": "/tmp"})
 
-    def test_copilot_never_mounts_the_real_workspace(self):
+    def test_copilot_mounts_real_workspace_readonly(self):
         spec = advisor.configure(dict(adapter="codex", profile_dir=str(self.root / "profile")))
         state = dict(latest_verdict={"final_score": 42}, backend="local", board_md="board note",
                      live_status=live.snapshot(self.ops))
@@ -105,8 +105,8 @@ class LivePipeline(unittest.TestCase):
             self.assertTrue(kw["read_only"])
             self.assertEqual(kw["judge_backend"], "docker")
             self.assertEqual(kw["arsenal_dir"], self.options["arsenal_dir"])
-            self.assertFalse(cwd.is_relative_to(self.ws))
-            self.assertEqual(list(cwd.iterdir()), [])
+            self.assertEqual(cwd.resolve(), self.ws.resolve())
+            self.assertIn("read-only access to the real project workspace", prompt)
             for part in ("board note", "final_score", "CAPABILITY_MAP.md", "IDLE", "git log"):
                 self.assertIn(part, prompt)
             return ExecResult(True, 0, "Review tests", "", 0, False, [])
@@ -131,8 +131,11 @@ class LivePipeline(unittest.TestCase):
                 self.assertTrue(kw["read_only"])
                 self.assertEqual(kw["judge_backend"], "host")
                 self.assertNotIn("docker_image", kw)
-                self.assertFalse(cwd.is_relative_to(self.ws))
-                self.assertEqual(list(cwd.iterdir()), [])
+                self.assertEqual(cwd.resolve(), self.ws.resolve())
+                if ad == "codex":
+                    self.assertIn("codex -s read-only", prompt)
+                else:
+                    self.assertIn("do NOT call terminal, shell, or write tools", prompt)
                 return ExecResult(True, 0, f"{ad} host advice", "", 0.02, False, [])
 
             with patch.object(advisor, "run_agent_local", check_host):
@@ -153,7 +156,7 @@ class LivePipeline(unittest.TestCase):
             self.assertEqual(kw["docker_image"], "custom-sandbox:v1")
             self.assertEqual(kw["docker_network"], "bridge")
             self.assertTrue(kw["allow_oauth_egress"])
-            self.assertFalse(cwd.is_relative_to(self.ws))
+            self.assertEqual(cwd.resolve(), self.ws.resolve())
             return ExecResult(True, 0, "docker advice", "", 0.02, False, [])
 
         with patch.object(advisor, "run_agent_local", check_docker):

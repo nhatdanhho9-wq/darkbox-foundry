@@ -173,6 +173,8 @@ class HudRuntimeSettingsAndStatusTests(unittest.TestCase):
             "#agents .role-card.draining{",
             "#agents .role-card.turn-done{",
             "#agents .role-card.paused-idle{",
+            "#pipeline .pipe-stop.pipe-paused{",
+            "#statusPill.is-paused-hold{",
             "@keyframes drainBreath{",
             "'PAUSED':'TẠM DỪNG'",
             "'FINISHING TURN':'ĐANG CHỐT LƯỢT'",
