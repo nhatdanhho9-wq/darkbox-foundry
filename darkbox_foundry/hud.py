@@ -439,10 +439,12 @@ section:hover{border-color:#5a6070}
 #pipeline .pipe-dot{width:8px;height:8px;border-radius:50%;background:#fbbf24;margin-left:auto;flex-shrink:0;box-shadow:0 0 0 0 #fbbf2499;animation:pulseRing 1.35s ease-out infinite}
 #pipeline div.paused{background:linear-gradient(105deg,#2e2518,#191714);color:#fde68a}
 #pipeline div.paused span{background:#784f18;color:#fef3c7;border-color:#d97706}
-#pipeline div.draining{background:linear-gradient(105deg,#102a3c,#131b26 55%,#102a3c);background-size:200% 100%;animation:scanSweep 3.6s linear infinite;color:#bae6fd;box-shadow:inset 0 0 0 1px rgba(56,189,248,.52)}
-#pipeline div.draining span{background:#0c4a6e;color:#e0f2fe;border-color:#38bdf8}
-#pipeline div.draining:before{content:"";position:absolute;bottom:0;left:0;width:100%;height:3px;background:repeating-linear-gradient(115deg,#38bdf8 0 12px,#0c4a6e 12px 24px);background-size:48px 100%;animation:stripeMove 1.1s linear infinite}
-#pipeline .pipe-stop{margin-left:auto;font:700 10.5px/1.2 var(--mono);padding:3px 8px;border-radius:999px;border:1px dashed #38bdf8;background:#0a2536;color:#7dd3fc;white-space:nowrap}
+#pipeline div.draining{background:linear-gradient(105deg,#10344b,#112030 55%,#10344b);background-size:200% 100%;animation:scanSweep 2.6s linear infinite,drainBreath 2.1s ease-in-out infinite;color:#e0f2fe;box-shadow:inset 0 0 22px rgba(56,189,248,.18)}
+#pipeline div.draining span{background:#38bdf8;color:#081826;border-color:#bae6fd;box-shadow:0 0 12px rgba(56,189,248,.55)}
+#pipeline div.draining b{color:#f0f9ff}
+#pipeline div.draining:not(:last-child):after{border-color:#38bdf8}
+#pipeline div.draining:before{content:"";position:absolute;bottom:0;left:0;width:100%;height:3px;background:linear-gradient(90deg,#0284c7,#e0f2fe,#38bdf8,#0284c7);background-size:220%;animation:flow 1.6s linear infinite;box-shadow:0 0 10px rgba(56,189,248,.65)}
+#pipeline .pipe-stop{margin-left:auto;font:700 10.5px/1.2 var(--mono);padding:3px 8px;border-radius:999px;border:1px solid #38bdf8;background:#0c2d42;color:#bae6fd;white-space:nowrap}
 #pipeline div.dimmed{opacity:.38;filter:saturate(.35)}
 #pipeline div.done{background:linear-gradient(105deg,#112620,#171c1d);color:#a7f3d0}
 #pipeline div.done:not(:last-child):after{border-color:#287d61}
@@ -664,12 +666,15 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #agents .cooldown .role-state .state-pill{border-color:#ef4444;background:#4a131a;color:#fecaca}
 #agents .cooldown .role-state time{color:#fecaca}
 #agents .role-card.paused{background:linear-gradient(160deg,#241d12,#121318);border-color:#d97706;box-shadow:0 0 0 1px rgba(217,119,6,.38);opacity:1}
-#agents .role-card.draining{background:linear-gradient(160deg,#0f2336,#10141d);border:1.5px dashed #38bdf8;box-shadow:0 0 0 1px rgba(56,189,248,.42),0 6px 20px rgba(56,189,248,.20);animation:drainBreath 1.8s ease-in-out infinite;opacity:1}
-.role-card.draining:before{content:"";position:absolute;top:0;left:0;width:100%;height:4px;background:repeating-linear-gradient(115deg,#38bdf8 0 12px,#0c4a6e 12px 24px);background-size:48px 100%;animation:stripeMove 1.1s linear infinite}
+#agents .paused .role-state{color:#fcd34d}
+#agents .paused .role-state .state-pill{border-color:#d97706;background:#3a270c;color:#fef3c7}
+#agents .paused .role-state time{color:#fde68a}
+#agents .role-card.draining{background:linear-gradient(160deg,#112d42,#101520);border:1px solid #38bdf8;box-shadow:0 0 0 1px rgba(56,189,248,.55),0 6px 22px rgba(56,189,248,.22);animation:drainBreath 1.85s ease-in-out infinite;opacity:1}
+.role-card.draining:before{content:"";position:absolute;top:0;left:0;width:100%;height:3px;background:linear-gradient(90deg,transparent 28%,#38bdf8 47%,#e0f2fe 51%,transparent 72%) 0 0/300% 100%;animation:scanSweep 2.1s linear infinite}
 #agents .draining .role-state{color:#7dd3fc}
-#agents .draining .role-state i{background:#38bdf8;animation:pulseRing 1.6s ease-out infinite}
-#agents .draining .role-state .state-pill{border-color:#38bdf8;border-style:dashed;background:#0b2a40;color:#e0f2fe}
-#agents .draining .role-state time{color:#bae6fd}
+#agents .draining .role-state i{background:#38bdf8;animation:pulseRing 1.55s ease-out infinite}
+#agents .draining .role-state .state-pill{border-color:#38bdf8;background:#0e334d;color:#f0f9ff}
+#agents .draining .role-state time{color:#7dd3fc}
 #agents .role-card.turn-done{background:linear-gradient(160deg,#0f2922,#101419);border-color:#10b981;box-shadow:0 0 0 1px rgba(16,185,129,.35);opacity:1}
 #agents .turn-done .role-state{color:#6ee7b7}
 #agents .turn-done .role-state .state-pill{border-color:#10b981;background:#0c3126;color:#d1fae5}
@@ -677,9 +682,6 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #agents .role-card.paused-idle{background:#121318;border-color:#4b4336;box-shadow:none;opacity:.82}
 #agents .paused-idle .role-state{color:#cbd5e1}
 #agents .paused-idle .role-state .state-pill{border-color:#5a4d35;background:#221e17;color:#e5d5b5}
-#agents .paused .role-state{color:#fcd34d}
-#agents .paused .role-state .state-pill{border-color:#d97706;background:#3a270c;color:#fef3c7}
-#agents .paused .role-state time{color:#fde68a}
 #agents .failed .role-state{color:#fca5a5}
 #agents .failed .role-state .state-pill{border-color:#ef4444;background:#4a131a;color:#fecaca}
 #agents .failed .role-state time{color:#fecaca}
@@ -708,8 +710,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 .gauge-reset time{font-size:9.5px}
 .gauge.full{color:#34d399}.gauge.low{color:#fbbf24}.gauge.critical{color:#f87171}.gauge.critical svg{animation:heat 1.4s ease-in-out infinite}
 @keyframes pulseRing{from{box-shadow:0 0 0 0 currentColor}to{box-shadow:0 0 0 8px transparent}}
-@keyframes drainBreath{0%,100%{border-color:#0284c7;box-shadow:0 0 0 1px rgba(56,189,248,.22),0 4px 12px rgba(56,189,248,.10)}50%{border-color:#7dd3fc;box-shadow:0 0 0 2px rgba(56,189,248,.62),0 8px 24px rgba(56,189,248,.30)}}
-@keyframes stripeMove{from{background-position:0 0}to{background-position:48px 0}}
+@keyframes drainBreath{0%,100%{border-color:#0ea5e9;box-shadow:0 0 0 1px rgba(56,189,248,.28),inset 0 0 12px rgba(56,189,248,.06),0 4px 14px rgba(56,189,248,.12)}50%{border-color:#7dd3fc;box-shadow:0 0 0 2px rgba(125,211,252,.78),inset 0 0 26px rgba(56,189,248,.22),0 8px 26px rgba(56,189,248,.34)}}
 @keyframes scanSweep{from{background-position:100% 0}to{background-position:0 0}}
 @keyframes heat{50%{filter:drop-shadow(0 0 5px #ef4444)}}
 .project-title-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -720,7 +721,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #simulateLive[aria-pressed=true]:before{background:#140c03;animation:pulseRing 1.4s ease-out infinite}
 #newBtn,button.primary{background:linear-gradient(180deg,#fbbf24 0%,#f59e0b 52%,#ea580c 100%);color:#130b03;font-weight:700;border-color:#fcd34d;box-shadow:inset 0 1px #fef3c785,0 3px 14px rgba(245,158,11,.30)}
 #preview,#pauseBtn.is-paused{color:#6ee7b7;background:linear-gradient(180deg,#123e30,#0c2820);border-color:#10b981;box-shadow:inset 0 1px rgba(167,243,208,.2),0 0 14px rgba(16,185,129,.20)}
-#pauseBtn.is-draining{border-style:dashed;border-color:#38bdf8;color:#e0f2fe;background:linear-gradient(180deg,#11374d,#0b2333);box-shadow:inset 0 1px rgba(186,230,253,.22),0 0 14px rgba(56,189,248,.26)}
+#pauseBtn.is-draining{border-color:#38bdf8;color:#e0f2fe;background:linear-gradient(180deg,#123e57,#0c283b);box-shadow:inset 0 1px rgba(186,230,253,.24),0 0 14px rgba(56,189,248,.28)}
 #statusPill.is-draining:before{animation:pulseRing 2.2s ease-out infinite}
 #mcpBtn,[data-open="mcpBtn"],#probeBtn,#gitBtn{color:#7dd3fc;background:linear-gradient(180deg,#13364b,#0d2434);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.2),0 0 12px rgba(56,189,248,.16)}
 #switchBtn{color:#bae6fd;background:linear-gradient(180deg,#172d44,#0f1f30);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.16),0 0 10px rgba(56,189,248,.14)}
