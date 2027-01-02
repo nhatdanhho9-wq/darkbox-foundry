@@ -355,7 +355,7 @@ class CouncilFeedbackAndAdvisorBriefTests(unittest.TestCase):
                         "slot_count": 1,
                         "has_healthy_backup": False,
                         "account_email": "grok-private@example.com",
-                        "quota": {"weekly_pct": 99.0, "exhausted": False},
+                        "quota": {"five_hour_remaining_pct": 93.5, "weekly_remaining_pct": 98.0, "weekly_pct": 99.0, "exhausted": False},
                     },
                 ],
                 "judges": [
@@ -365,6 +365,8 @@ class CouncilFeedbackAndAdvisorBriefTests(unittest.TestCase):
             ctx = advisor.build_advisor_context(state, ws, ops_room_dir=ops)
             self.assertEqual([b["id"] for b in ctx["active_builders"]], ["Agent-Codex-API", "Agent-Grok-2"])
             self.assertEqual(ctx["active_builders"][0]["quota"]["relay_remaining_tokens"], 5240000000)
+            self.assertEqual(ctx["active_builders"][1]["quota"]["five_hour_remaining_pct"], 93.5)
+            self.assertEqual(ctx["active_builders"][1]["quota"]["weekly_remaining_pct"], 98.0)
             self.assertNotIn("account_email", ctx["active_builders"][0])
             self.assertNotIn("private-should-not-leak@example.com", json.dumps(ctx))
             self.assertEqual(ctx["verify_cmd"], ["python3", "-m", "unittest", "discover", "-s", "tests", "-q"])

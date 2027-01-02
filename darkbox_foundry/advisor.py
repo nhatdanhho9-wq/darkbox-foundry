@@ -130,7 +130,18 @@ def build_advisor_context(state, workspace, ops_room_dir=None):
     for b in (state.get("builders") or []):
         q = b.get("quota") or {}
         q_summary = {}
-        for k in ("five_hour_pct", "weekly_pct", "relay_remaining_tokens", "relay_used_tokens", "exhausted", "exhausted_window"):
+        for k in (
+            "five_hour_remaining_pct",
+            "weekly_remaining_pct",
+            "five_hour_pct",
+            "weekly_pct",
+            "relay_remaining_tokens",
+            "relay_used_tokens",
+            "remaining_tokens",
+            "balance_tokens",
+            "exhausted",
+            "exhausted_window",
+        ):
             if q.get(k) is not None:
                 q_summary[k] = q.get(k)
         active_builders.append({
