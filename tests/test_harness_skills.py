@@ -264,6 +264,7 @@ profile_dir = "{b_prof.as_posix()}"
         self.assertIn("scripts/<tool>.py", peer_p)
         self.assertIn("HARD BOX, FREE BRAINS", peer_p)
         self.assertIn("100% OFFLINE LOCAL VERIFICATION", peer_p)
+        self.assertIn("SINGLE SOURCE OF TRUTH", peer_p)
         self.assertIn("Ripple Trace", peer_p)
         self.assertIn("adversarial edge cases", peer_p)
         judge_p = build_judge_prompt(
@@ -284,11 +285,14 @@ profile_dir = "{b_prof.as_posix()}"
         self.assertIn("Hard Skills", agents_txt)
         self.assertIn("Hard Box, Free Brains", agents_txt)
         self.assertIn("100% Offline Pre-Release Boundary", agents_txt)
+        self.assertIn("Single Source of Truth", agents_txt)
+        self.assertIn("Single Source of Truth", (REPO_ROOT / "skills" / "darkbox-plan-and-scope" / "SKILL.md").read_text(encoding="utf-8"))
         self.assertIn("Hard Skill", (REPO_ROOT / "skills" / "darkbox-self-evolving-memory" / "SKILL.md").read_text(encoding="utf-8"))
         advisor_src = (REPO_ROOT / "darkbox_foundry" / "advisor.py").read_text(encoding="utf-8")
         self.assertIn("Hard Box, Free Brains", advisor_src)
         self.assertIn("NEVER micromanage line-by-line", advisor_src)
         self.assertIn("100% offline/local", advisor_src)
+        self.assertIn("Single Source of Truth", advisor_src)
 
         # 2. secret_git_gate.py passes on clean dir and catches .env, zip leak, private IP, and git-history secret
         with tempfile.TemporaryDirectory() as td:

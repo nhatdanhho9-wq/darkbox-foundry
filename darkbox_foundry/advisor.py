@@ -324,6 +324,7 @@ def advise(
             "   - Use lightweight file-collision guardrails ONLY to prevent two Builders editing the same huge file (e.g. `hud.py`) concurrently — explicitly empower every Builder to trace ripples, test >=3 adversarial edge cases beyond the brief, fix adjacent bugs they uncover, and distill repeatable checks into `$EVO_ARSENAL/skills/` Hard Skills.\n"
             "   - Match domain weight to builder capacity (route heavy UI/architecture outcomes to high-quota/strong-coding peers, docs/polish to lighter slots, and sequence visual evidence capture after UI changes settle).\n"
             "   - Keep every builder slice and acceptance gate 100% offline/local against the workspace and local ephemeral servers (NEVER block Zone 2 PASS on external production deploys, live-domain SHA parity, or GitHub pushes — external publishing happens once after Zone 2 approves the local candidate).\n"
+            "   - Enforce Single Source of Truth: flag duplicated core logic across surfaces (CLI/Web/Extension/Bot or parallel regex vs AST) and keep new designs unified behind one canonical core module.\n"
             "   - End with explicit Hard Invariants & Verification Gates from `PROJECT_BRAIN.md` and `verify_cmd` (e.g. README line caps, curated evidence counts, fail-closed security defaults, zero-leak hygiene).\n"
             f"{ro_guardrail}"
         )
