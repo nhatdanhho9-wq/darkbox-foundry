@@ -468,15 +468,16 @@ def build_command_and_env(
         env["XDG_DATA_HOME"] = str(eff_prof / ".local" / "share")
         env["XDG_CACHE_HOME"] = str(eff_prof / ".cache")
         env.setdefault("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 22")
-        try:
-            tok = eff_prof / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified"
-            sess = eff_prof / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified-session"
-            if tok.is_file() and not tok.is_symlink() and not sess.exists() and not sess.is_symlink():
-                sess.touch(exist_ok=True)
-                if os.name == "posix":
-                    sess.chmod(0o600)
-        except OSError:
-            pass
+        if not use_ssh:
+            try:
+                tok = prof / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified"
+                sess = prof / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified-session"
+                if tok.is_file() and not tok.is_symlink() and not sess.exists() and not sess.is_symlink():
+                    sess.touch(exist_ok=True)
+                    if os.name == "posix":
+                        sess.chmod(0o600)
+            except OSError:
+                pass
         bin_name = spec.binary or "agy"
         # `--no-server` keeps each profile_dir on its own OAuth home. Without it,
         # every slot attaches to one shared agy daemon and failover cannot switch accounts.

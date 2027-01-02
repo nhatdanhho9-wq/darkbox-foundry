@@ -629,6 +629,78 @@ class TestSSHBackend(unittest.TestCase):
                     timeout=5,
                 )
 
+    def test_agy_build_command_handles_ssh_pure_posix_path_and_docker_host_session(self) -> None:
+        cfg = self._sample_ssh()
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws = root / "ws"
+            ws.mkdir()
+
+            # 1. SSH backend uses PurePosixPath for eff_prof — must never call .is_file() on it
+            agy_ssh_spec = AgentSpec("Agent-Agy-1", "agy", "~/.darkbox-profiles/agy-slot-4", model="gemini-4-neon-xhigh")
+            ssh_cmd, _ = build_command_and_env(
+                agy_ssh_spec,
+                "audit ui",
+                ws,
+                backend="ssh",
+                ssh_config=cfg,
+            )
+            self.assertEqual(ssh_cmd[0], "ssh")
+            self.assertIn('export XDG_CONFIG_HOME="$HOME/.config"', ssh_cmd[-1])
+            self.assertIn("agy --no-server -p", ssh_cmd[-1])
+
+            # 2. Docker backend keeps eff_prof='/profile' but ensures host prof gets -unified-session
+            host_prof = root / "agy-host-prof"
+            cli_dir = host_prof / ".gemini" / "antigravity-cli"
+            cli_dir.mkdir(parents=True)
+            (cli_dir / "antigravity-oauth-token-unified").write_text('{"id_token_email":"a@example.com"}', encoding="utf-8")
+            agy_docker_spec = AgentSpec("Agent-Agy-2", "agy", str(host_prof), model="gemini-4-neon-xhigh")
+            docker_cmd, _ = build_command_and_env(
+                agy_docker_spec,
+                "audit ui",
+                ws,
+                backend="docker",
+                docker_network="bridge",
+                allow_oauth_egress=True,
+            )
+            self.assertEqual(docker_cmd[0], "docker")
+            self.assertTrue((cli_dir / "antigravity-oauth-token-unified-session").is_file())
+
+    def test_builder_runtime_exception_does_not_abort_sibling_work(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ws = root / "ws"
+            ws.mkdir()
+            (ws / "README.md").write_text("seed\n", encoding="utf-8")
+
+            def mixed_executor(spec, prompt, cwd, **kwargs):
+                if spec.id == "Agent-Broken":
+                    raise RuntimeError("boom in one builder")
+                (cwd / "sibling_saved.txt").write_text("saved\n", encoding="utf-8")
+                return ExecResult(ok=True, rc=0, stdout="sibling ok", stderr="", elapsed_sec=0.1, rate_limited=False, cmd=[])
+
+            res = run_foundry_loop(
+                workspace_dir=ws,
+                runs_archive_dir=root / "runs",
+                arsenal_dir=root / "arsenal",
+                ops_room_dir=root / "ops",
+                builders=[
+                    AgentSpec("Agent-Broken", "agy", str(root / "p1")),
+                    AgentSpec("Agent-Good", "codex", str(root / "p2")),
+                ],
+                max_rounds=1,
+                stagger_sec=0.0,
+                probe_capabilities=False,
+                executor=mixed_executor,
+            )
+            self.assertTrue((ws / "sibling_saved.txt").is_file())
+            self.assertEqual(res["rounds"][0]["ok_agents"], 1)
+            self.assertEqual(res["rounds"][0]["total_agents"], 2)
+            turns = {t["agent"]: t for t in res["rounds"][0]["agents"]}
+            self.assertFalse(turns["Agent-Broken"]["ok"])
+            self.assertEqual(turns["Agent-Broken"]["rc"], -1)
+            self.assertTrue(turns["Agent-Good"]["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

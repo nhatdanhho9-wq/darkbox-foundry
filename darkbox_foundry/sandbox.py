@@ -246,8 +246,26 @@ def run_foundry_loop(
                     "config_dir": config_dir,
                     "ssh_config": round_cfg,
                 })
-            res = run_with_failover(executor, spec, prompt, workspace_dir,
-                                    on_slot=lambda s: pipeline.agent(s, "builders"), **exec_kwargs)
+            try:
+                res = run_with_failover(executor, spec, prompt, workspace_dir,
+                                        on_slot=lambda s: pipeline.agent(s, "builders"), **exec_kwargs)
+            except ValueError:
+                raise
+            except Exception as exc:
+                import sys as _sys
+                print(
+                    f"[darkbox-foundry] builder {spec.id} crashed: {type(exc).__name__}: {exc}",
+                    file=_sys.stderr,
+                )
+                res = ExecResult(
+                    ok=False,
+                    rc=-1,
+                    stdout="",
+                    stderr=f"{type(exc).__name__}: {exc}",
+                    elapsed_sec=0.0,
+                    rate_limited=False,
+                    cmd=[],
+                )
             benched = bool(not res.ok and res.rc == 75 and res.rate_limited)
             pipeline.agent(spec, "builders", "done" if res.ok else ("benched" if benched else "failed"))
             inbox_path = workspace_dir / "inbox" / f"r{rnd:03d}_{spec.id.lower()}.md"
