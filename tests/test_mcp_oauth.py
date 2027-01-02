@@ -222,6 +222,28 @@ class TestMCPOAuth(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_base_url_honors_pinned_public_url_and_loopback_only_forwarded_proto(self) -> None:
+        import os
+        from unittest.mock import patch
+        from darkbox_foundry.mcp_oauth import _base_url
+
+        class _FakeHandler:
+            def __init__(self, headers, client_address):
+                self.headers = headers
+                self.client_address = client_address
+
+        with patch.dict(os.environ, {"FOUNDRY_PUBLIC_BASE_URL": "https://mcp.example.com/"}, clear=False):
+            h = _FakeHandler({"Host": "evil.example", "X-Forwarded-Proto": "http"}, ("127.0.0.1", 1234))
+            self.assertEqual(_base_url(h), "https://mcp.example.com")
+
+        with patch.dict(os.environ, {"FOUNDRY_PUBLIC_BASE_URL": ""}, clear=False):
+            # Non-loopback peer cannot spoof X-Forwarded-Proto=http on a non-local Host
+            h_remote = _FakeHandler({"Host": "foundry.example.com", "X-Forwarded-Proto": "http"}, ("198.51.100.9", 5555))
+            self.assertEqual(_base_url(h_remote), "https://foundry.example.com")
+            # Loopback reverse proxy (e.g. cloudflared/nginx on 127.0.0.1) is honored
+            h_local = _FakeHandler({"Host": "foundry.example.com", "X-Forwarded-Proto": "http"}, ("127.0.0.1", 5555))
+            self.assertEqual(_base_url(h_local), "http://foundry.example.com")
+
 
 if __name__ == "__main__":
     unittest.main()

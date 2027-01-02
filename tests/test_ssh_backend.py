@@ -459,6 +459,10 @@ class TestSSHBackend(unittest.TestCase):
                 self.assertIn(marker, fw.stdout)
                 self.assertIn("fc00::/7", fw.stdout)
                 self.assertIn("fe80::/10", fw.stdout)
+                if fw_backend == "iptables":
+                    self.assertIn("DARKBOX_FOUNDRY_Z1_IN", fw.stdout)
+                    self.assertIn("--dport 53 -j ACCEPT", fw.stdout)
+                    self.assertIn("--dport 67 -j ACCEPT", fw.stdout)
 
             # Pubkey containing quotes must be safely JSON/YAML-escaped without corrupting user-data
             quoted_pub = key.parent / "quoted.pub"

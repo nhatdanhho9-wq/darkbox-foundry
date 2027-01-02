@@ -94,6 +94,50 @@ class VerifyTimeoutActionDedupAndBridgesTests(unittest.TestCase):
         self.assertFalse(mod.validate_adb_args(["reboot"])[0])
         self.assertFalse(mod.validate_adb_args(["-s", "other", "shell", "id"])[0])
         self.assertFalse(mod.validate_adb_args(["shell", "su -c id"])[0])
+        self.assertFalse(mod.validate_adb_args(["shell", "su\nid"])[0])
+        self.assertFalse(mod.validate_adb_args(["shell", "sh -c id"])[0])
+        self.assertFalse(mod.validate_adb_args(["shell", "/system/bin/su"])[0])
+
+        with tempfile.TemporaryDirectory() as td:
+            staging = pathlib.Path(td).resolve()
+            apk = staging / "app.apk"
+            apk.write_bytes(b"PK")
+            self.assertEqual(mod.validate_adb_args(["install", "-r", str(apk)], staging_dir=staging), (True, ""))
+            self.assertEqual(mod.validate_adb_args(["push", "app.apk", "/data/local/tmp/app.apk"], staging_dir=staging), (True, ""))
+            self.assertEqual(mod.validate_adb_args(["pull", "/sdcard/a.txt", "a.txt"], staging_dir=staging), (True, ""))
+            self.assertFalse(mod.validate_adb_args(["install", "../escape.apk"], staging_dir=staging)[0])
+            self.assertFalse(mod.validate_adb_args(["push", "/etc/passwd", "/sdcard/p"], staging_dir=staging)[0])
+            self.assertFalse(mod.validate_adb_args(["pull", "/sdcard/a.txt"], staging_dir=staging)[0])
+            self.assertFalse(mod.validate_adb_args(["pull", "/sdcard/a.txt", "../outside.txt"], staging_dir=staging)[0])
+
+            import json
+            import threading
+            import urllib.error
+            import urllib.request
+            from http.server import ThreadingHTTPServer
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), mod.build_handler("adb", "SER1", "tok123", staging_dir=staging))
+            th = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
+            th.start()
+            try:
+                for bad_timeout in ("not-a-number", True):
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{srv.server_port}/adb",
+                        data=json.dumps({"args": ["get-state"], "timeout": bad_timeout}).encode("utf-8"),
+                        headers={"Authorization": "Bearer tok123", "Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(req, timeout=5)
+                    self.assertEqual(ctx.exception.code, 400)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+        ps_src = (REPO_ROOT / "contrib/bridges/win_sandbox_bridge.ps1").read_text(encoding="utf-8")
+        self.assertIn("Test-FixedTimeEquals", ps_src)
+        self.assertNotIn('$auth -ne "Bearer $Token"', ps_src)
+        self.assertIn("TRUST BOUNDARY:", ps_src)
 
 
     def test_hud_completion_toasts_and_failed_worker_badge(self) -> None:

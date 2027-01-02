@@ -196,7 +196,13 @@ else
   fi
   IPT_CMDS+=(
     "iptables -I FORWARD 1 -i ${VM_IFACE} -j ${IPT_CHAIN}"
-    "iptables -I INPUT 1 -i ${VM_IFACE} -s ${VM_SUBNET} -m conntrack --ctstate NEW -j DROP"
+    "iptables -N ${IPT_CHAIN}_IN"
+    "iptables -F ${IPT_CHAIN}_IN"
+    "iptables -A ${IPT_CHAIN}_IN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+    "iptables -A ${IPT_CHAIN}_IN -s ${VM_SUBNET} -p udp --dport 53 -j ACCEPT"
+    "iptables -A ${IPT_CHAIN}_IN -s ${VM_SUBNET} -p udp --dport 67 -j ACCEPT"
+    "iptables -A ${IPT_CHAIN}_IN -s ${VM_SUBNET} -j DROP"
+    "iptables -I INPUT 1 -i ${VM_IFACE} -j ${IPT_CHAIN}_IN"
     "ip6tables -N ${IPT_CHAIN}_V6"
     "ip6tables -F ${IPT_CHAIN}_V6"
     "ip6tables -A ${IPT_CHAIN}_V6 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
@@ -226,8 +232,14 @@ else
     iptables -A "$IPT_CHAIN" -s "$VM_SUBNET" -j DROP
   fi
   iptables -C FORWARD -i "$VM_IFACE" -j "$IPT_CHAIN" 2>/dev/null || iptables -I FORWARD 1 -i "$VM_IFACE" -j "$IPT_CHAIN"
-  iptables -C INPUT -i "$VM_IFACE" -s "$VM_SUBNET" -m conntrack --ctstate NEW -j DROP 2>/dev/null || \
-    iptables -I INPUT 1 -i "$VM_IFACE" -s "$VM_SUBNET" -m conntrack --ctstate NEW -j DROP
+  iptables -N "${IPT_CHAIN}_IN" 2>/dev/null || true
+  iptables -F "${IPT_CHAIN}_IN"
+  iptables -A "${IPT_CHAIN}_IN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  iptables -A "${IPT_CHAIN}_IN" -s "$VM_SUBNET" -p udp --dport 53 -j ACCEPT
+  iptables -A "${IPT_CHAIN}_IN" -s "$VM_SUBNET" -p udp --dport 67 -j ACCEPT
+  iptables -A "${IPT_CHAIN}_IN" -s "$VM_SUBNET" -j DROP
+  iptables -C INPUT -i "$VM_IFACE" -j "${IPT_CHAIN}_IN" 2>/dev/null || \
+    iptables -I INPUT 1 -i "$VM_IFACE" -j "${IPT_CHAIN}_IN"
   if command -v ip6tables >/dev/null 2>&1; then
     ip6tables -N "${IPT_CHAIN}_V6" 2>/dev/null || true
     ip6tables -F "${IPT_CHAIN}_V6"

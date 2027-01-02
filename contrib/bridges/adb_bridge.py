@@ -11,13 +11,17 @@ from __future__ import annotations
 import argparse
 import hmac
 import json
+import os
+import pathlib
+import re
 import secrets
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 ALLOWED_SUBCOMMANDS = frozenset({
     "get-state",
@@ -30,7 +34,33 @@ ALLOWED_SUBCOMMANDS = frozenset({
     "push",
     "pull",
 })
-BLOCKED_SHELL_FRAGMENTS = ("reboot", "shutdown", "su ", "su\t", "rm -rf /", "dd if=")
+BLOCKED_SHELL_FRAGMENTS = ("rm -rf /", "dd if=", "/system/bin/su", "/sbin/su")
+_BLOCKED_SHELL_RE = re.compile(
+    r"(?:^|[\s;|&`($])(?:su|reboot|shutdown)\b|(?:^|[\s;|&`($])(?:ba)?sh\s+-c\b",
+    re.IGNORECASE,
+)
+
+
+def _check_staging_host_path(raw_path: str, staging_dir: Optional[pathlib.Path]) -> Tuple[bool, str]:
+    if staging_dir is None:
+        return False, "Host file transfer requires --staging-dir to confine host paths."
+    if "\x00" in raw_path:
+        return False, "Host path contains NUL byte."
+    root = staging_dir.resolve()
+    cand = pathlib.Path(raw_path)
+    if not cand.is_absolute():
+        cand = root / cand
+    if cand.is_symlink():
+        return False, f"Refusing symlink host path: {raw_path!r}"
+    try:
+        resolved = cand.resolve()
+    except OSError:
+        return False, f"Invalid host path: {raw_path!r}"
+    try:
+        resolved.relative_to(root)
+    except ValueError:
+        return False, f"Host path must stay inside staging dir ({root}): {raw_path!r}"
+    return True, ""
 
 
 def list_online_devices(adb_bin: str) -> List[Tuple[str, str]]:
@@ -52,7 +82,7 @@ def detect_lan_ip() -> str:
         return "127.0.0.1"
 
 
-def validate_adb_args(args: List[str]) -> Tuple[bool, str]:
+def validate_adb_args(args: List[str], *, staging_dir: Optional[pathlib.Path] = None) -> Tuple[bool, str]:
     if not args or not all(isinstance(a, str) and a.strip() for a in args):
         return False, "Field 'args' must be a non-empty list of strings."
     sub = args[0].strip()
@@ -64,14 +94,35 @@ def validate_adb_args(args: List[str]) -> Tuple[bool, str]:
         return False, "Device targeting flags are locked by the bridge."
     if sub == "logcat" and "-d" not in args[1:]:
         return False, "logcat requires '-d' (dump mode) to prevent hanging streams."
-    joined = " ".join(args).lower()
+    if sub in ("install", "push", "pull"):
+        positional = [a for a in args[1:] if not a.startswith("-")]
+        if sub == "install":
+            if not positional:
+                return False, "install requires a local APK path inside staging_dir."
+            host_paths = positional
+        elif sub == "push":
+            if len(positional) < 2:
+                return False, "push requires <local_in_staging> <remote>."
+            host_paths = positional[:-1]
+        else:  # pull
+            if len(positional) < 2:
+                return False, "pull requires explicit <remote> <local_in_staging>."
+            host_paths = [positional[-1]]
+        for hp in host_paths:
+            ok, err = _check_staging_host_path(hp, staging_dir)
+            if not ok:
+                return False, err
+    joined = " ".join(args)
+    joined_low = joined.lower()
     for bad in BLOCKED_SHELL_FRAGMENTS:
-        if bad in joined:
+        if bad in joined_low:
             return False, f"Blocked dangerous fragment: {bad!r}"
+    if sub == "shell" and _BLOCKED_SHELL_RE.search(joined):
+        return False, "Blocked privileged or nested-shell command."
     return True, ""
 
 
-def build_handler(adb_bin: str, serial: str, token: str):
+def build_handler(adb_bin: str, serial: str, token: str, *, staging_dir: Optional[pathlib.Path] = None):
     class AdbBridgeHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args) -> None:
             return
@@ -155,14 +206,24 @@ def build_handler(adb_bin: str, serial: str, token: str):
             if not isinstance(args, list):
                 self._send_json(400, {"ok": False, "error": "Field 'args' must be a list."})
                 return
-            ok, err = validate_adb_args(args)
+            ok, err = validate_adb_args(args, staging_dir=staging_dir)
             if not ok:
                 self._send_json(400, {"ok": False, "error": err})
                 return
-            timeout = max(5, min(180, int(body.get("timeout") or 30)))
+            raw_timeout = body.get("timeout", 30)
+            if isinstance(raw_timeout, bool):
+                self._send_json(400, {"ok": False, "error": "Field 'timeout' must be an integer (5..180)."})
+                return
+            try:
+                timeout = max(5, min(180, int(raw_timeout if raw_timeout is not None else 30)))
+            except (TypeError, ValueError):
+                self._send_json(400, {"ok": False, "error": "Field 'timeout' must be an integer (5..180)."})
+                return
+            run_cwd = str(staging_dir) if staging_dir is not None else None
             try:
                 proc = subprocess.run(
                     [adb_bin, "-s", serial, *args],
+                    cwd=run_cwd,
                     capture_output=True, text=True, errors="replace", timeout=timeout,
                 )
                 self._send_json(200, {
@@ -186,7 +247,16 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (use 0.0.0.0 for LAN/KVM access)")
     parser.add_argument("--port", type=int, default=8927, help="HTTP listen port (default: 8927)")
     parser.add_argument("--token", default="", help="Optional fixed Bearer token (random if omitted)")
+    parser.add_argument(
+        "--staging-dir",
+        default=str(pathlib.Path(tempfile.gettempdir()) / "darkbox-adb-staging"),
+        help="Host directory confining push/pull/install file transfers",
+    )
     args = parser.parse_args(argv)
+    staging_dir = pathlib.Path(args.staging_dir).expanduser().resolve()
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        os.chmod(staging_dir, 0o700)
 
     adb_bin = shutil.which("adb")
     if not adb_bin:
@@ -216,11 +286,12 @@ def main(argv: List[str] | None = None) -> int:
     lan_ip = detect_lan_ip()
     health_url = f"http://{lan_ip if args.host == '0.0.0.0' else args.host}:{args.port}/health"
 
-    server = ThreadingHTTPServer((args.host, args.port), build_handler(adb_bin, serial, token))
+    server = ThreadingHTTPServer((args.host, args.port), build_handler(adb_bin, serial, token, staging_dir=staging_dir))
     print("\n=================================================================")
     print(" DarkBox Foundry — Single-Device ADB Bridge READY")
     print("=================================================================")
     print(f" Locked Serial : {serial} (all other Android devices blocked)")
+    print(f" Staging Dir   : {staging_dir} (push/pull/install confined here)")
     print(f" Listen        : http://{args.host}:{args.port}")
     print(f" Bearer Token  : {token}")
     print("\n Paste into DarkBox Web HUD -> '+ Attach Tool / Device' (+ Gan cong cu):")

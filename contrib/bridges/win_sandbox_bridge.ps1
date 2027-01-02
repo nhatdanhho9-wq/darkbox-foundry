@@ -2,11 +2,13 @@
 .SYNOPSIS
   1-Command DarkBox Foundry Windows Sandbox Bridge (Zero external dependencies).
 .DESCRIPTION
-  Exposes a lightweight Bearer-authenticated HTTP bridge confined strictly to an isolated
-  sandbox folder (`$env:USERPROFILE\darkbox-win-sandbox` by default) so DarkBox Foundry
-  (Local, Docker via host.docker.internal, or remote SSH/KVM over LAN) can verify Windows
-  installers, PowerShell scripts, winget, Python, or Node builds safely without exposing
-  your personal desktop, browser profiles, or system directories.
+  Exposes a lightweight Bearer-authenticated HTTP bridge with WorkingDirectory set to
+  `$env:USERPROFILE\darkbox-win-sandbox` by default so DarkBox Foundry (Local, Docker via
+  host.docker.internal, or remote SSH/KVM over a trusted private LAN/Tailscale) can verify
+  Windows installers, PowerShell scripts, winget, Python, or Node builds.
+  TRUST BOUNDARY: Commands execute under the current Windows user account (NOT an OS
+  AppContainer/VM sandbox) and `-BindLan` uses cleartext HTTP. Bind only on localhost or
+  a trusted private LAN / Tailscale network, and rotate/protect the Bearer token.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\contrib\bridges\win_sandbox_bridge.ps1
 .EXAMPLE
@@ -39,6 +41,19 @@ if (-not $Token) {
 
 function Test-ToolCmd([string]$Name) {
     return [bool](Get-Command $Name -ErrorAction SilentlyContinue)
+}
+
+function Test-FixedTimeEquals([string]$Left, [string]$Right) {
+    $a = [System.Text.Encoding]::UTF8.GetBytes([string]$Left)
+    $b = [System.Text.Encoding]::UTF8.GetBytes([string]$Right)
+    $diff = $a.Length -bxor $b.Length
+    $maxLen = [Math]::Max($a.Length, $b.Length)
+    for ($i = 0; $i -lt $maxLen; $i++) {
+        $va = if ($i -lt $a.Length) { $a[$i] } else { 0 }
+        $vb = if ($i -lt $b.Length) { $b[$i] } else { 0 }
+        $diff = $diff -bor ($va -bxor $vb)
+    }
+    return ($diff -eq 0)
 }
 
 function Get-PrimaryLanIp {
@@ -77,7 +92,7 @@ Write-Host "=================================================================" -
 Write-Host " DarkBox Foundry — Windows Sandbox Bridge READY" -ForegroundColor Green
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host " Listen      : $Prefix"
-Write-Host " Sandbox Dir : $SandboxResolved"
+Write-Host " Work Dir    : $SandboxResolved (runs as user '$env:USERNAME'; use only on localhost/trusted LAN)"
 Write-Host " Bearer Token: $Token" -ForegroundColor Yellow
 Write-Host ""
 Write-Host " Paste into DarkBox Web HUD -> '+ Attach Tool / Device' (+ Gan cong cu):" -ForegroundColor Green
@@ -131,7 +146,7 @@ try {
 
             if ($req.HttpMethod -eq "POST" -and $path -eq "/run") {
                 $auth = [string]$req.Headers["Authorization"]
-                if ($auth -ne "Bearer $Token") {
+                if (-not (Test-FixedTimeEquals $auth "Bearer $Token")) {
                     Write-JsonResponse $res 401 @{ ok = $false; error = "Missing or invalid Bearer token." }
                     continue
                 }
@@ -155,7 +170,16 @@ try {
                 }
                 $timeoutSec = 60
                 if ($null -ne $body.timeout) {
-                    $timeoutSec = [Math]::Max(5, [Math]::Min(300, [int]$body.timeout))
+                    if ($body.timeout -is [bool]) {
+                        Write-JsonResponse $res 400 @{ ok = $false; error = "Field 'timeout' must be an integer (5..300)." }
+                        continue
+                    }
+                    try {
+                        $timeoutSec = [Math]::Max(5, [Math]::Min(300, [int]$body.timeout))
+                    } catch {
+                        Write-JsonResponse $res 400 @{ ok = $false; error = "Field 'timeout' must be an integer (5..300)." }
+                        continue
+                    }
                 }
                 $psi = New-Object System.Diagnostics.ProcessStartInfo
                 $psi.FileName = "powershell.exe"

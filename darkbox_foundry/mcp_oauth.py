@@ -18,6 +18,7 @@ import hashlib
 import html
 import ipaddress
 import json
+import os
 import re
 import secrets
 import threading
@@ -147,10 +148,48 @@ def _b64url_sha256(verifier: str) -> str:
 _SAFE_HOST_RE = re.compile(r"^(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::\d{1,5})?$")
 
 
+def _validated_public_base_url(raw: str) -> str:
+    val = (raw or "").strip().rstrip("/")
+    if not val:
+        return ""
+    try:
+        p = urllib.parse.urlsplit(val)
+    except ValueError:
+        return ""
+    if p.scheme not in ("http", "https") or not p.netloc or p.username or p.password:
+        return ""
+    if p.path not in ("", "/") or p.query or p.fragment:
+        return ""
+    if not _SAFE_HOST_RE.fullmatch(p.netloc):
+        return ""
+    return f"{p.scheme}://{p.netloc}"
+
+
+def _peer_is_loopback(handler: Any) -> bool:
+    addr = getattr(handler, "client_address", None)
+    if not addr or not isinstance(addr, (tuple, list)) or not addr[0]:
+        return False
+    host = str(addr[0]).split("%", 1)[0]
+    try:
+        ip = ipaddress.ip_address(host)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return ip.is_loopback
+    except ValueError:
+        return False
+
+
 def _base_url(handler: Any) -> str:
+    pinned = _validated_public_base_url(os.environ.get("FOUNDRY_PUBLIC_BASE_URL", ""))
+    if pinned:
+        return pinned
     raw_host = (handler.headers.get("Host") or "127.0.0.1").strip()
     host = raw_host if _SAFE_HOST_RE.fullmatch(raw_host) else "127.0.0.1"
-    xf_proto = (handler.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+    xf_proto = (
+        (handler.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        if _peer_is_loopback(handler)
+        else ""
+    )
     if xf_proto in ("http", "https"):
         proto = xf_proto
     else:
