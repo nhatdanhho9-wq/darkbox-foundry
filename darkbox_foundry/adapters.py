@@ -446,7 +446,14 @@ def build_command_and_env(
         if spec.reasoning_effort:
             cmd.extend(["--reasoning-effort", spec.reasoning_effort])
         if read_only:
-            cmd.extend(["--permission-mode", "plan"])
+            # In non-interactive `--permission-mode plan`, invoking shell/write/subagent
+            # tools triggers an immediate "User cancelled the execution" abort (rc=0, no JSON).
+            cmd.extend([
+                "--permission-mode", "plan",
+                "--disable-web-search",
+                "--no-subagents",
+                "--disallowed-tools", "run_terminal_cmd,write,search_replace",
+            ])
         else:
             cmd.extend(["--permission-mode", "bypassPermissions", "--always-approve"])
         cmd.extend(["-p", prompt])

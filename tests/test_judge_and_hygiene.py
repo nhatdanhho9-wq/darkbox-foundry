@@ -770,6 +770,39 @@ class TestJudgeAndHygiene(unittest.TestCase):
         self.assertIn("HOST_BRIDGE_URL", merged["environment"]["extra_env"])
         self.assertIn("CHROME_CDP_URL", merged["environment"]["extra_env"])
 
+    def test_grok_read_only_judge_disallows_shell_write_web_and_subagents(self) -> None:
+        from darkbox_foundry.adapters import build_command_and_env
+        from darkbox_foundry.judge import build_judge_prompt
+
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            spec_grok = AgentSpec("Judge-Grok", "grok", str(root / "p_grok"), model="grok-4.7")
+            cmd_ro, _ = build_command_and_env(spec_grok, "audit", root, read_only=True)
+            self.assertIn("--permission-mode", cmd_ro)
+            self.assertIn("plan", cmd_ro)
+            self.assertIn("--disable-web-search", cmd_ro)
+            self.assertIn("--no-subagents", cmd_ro)
+            self.assertIn("--disallowed-tools", cmd_ro)
+            dis_val = cmd_ro[cmd_ro.index("--disallowed-tools") + 1]
+            self.assertIn("run_terminal_cmd", dis_val)
+            self.assertIn("write", dis_val)
+            self.assertIn("search_replace", dis_val)
+
+            cmd_rw, _ = build_command_and_env(spec_grok, "build", root, read_only=False)
+            self.assertNotIn("--disallowed-tools", cmd_rw)
+            self.assertIn("bypassPermissions", cmd_rw)
+
+            p_grok = build_judge_prompt(
+                spec_grok, enclave=False, workspace_dir=root, summary={}, ws_files=[], cap_map_excerpt="", board_tail=""
+            )
+            self.assertIn("do NOT call terminal or shell tools", p_grok)
+
+            spec_codex = AgentSpec("Judge-Codex", "codex", str(root / "p_codex"), model="gpt-6.3-astra")
+            p_codex = build_judge_prompt(
+                spec_codex, enclave=False, workspace_dir=root, summary={}, ws_files=[], cap_map_excerpt="", board_tail=""
+            )
+            self.assertIn("strictly read-only inspection commands", p_codex)
+
 
 if __name__ == "__main__":
     unittest.main()

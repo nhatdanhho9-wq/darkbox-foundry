@@ -1044,11 +1044,21 @@ def build_judge_prompt(
         sections[f"ADDITIONAL WORKSPACE SCREENSHOTS ({len(extra_shots)}):"] = list(extra_shots)
     if previous_feedback.strip():
         sections["PREVIOUS COUNCIL CHECKLIST"] = previous_feedback.strip()
+    adapter_low = (spec.adapter or "").strip().lower()
+    if adapter_low == "codex":
+        tool_guidance = (
+            f"Inspect the workspace read-only (`{target_path}`). Prefer dedicated read-only file/image tools; "
+            f"under `codex -s read-only`, you may use strictly read-only inspection "
+            f"commands (`ls`, `cat`, `head`, `sed`, `rg`, `wc`) inside `{target_path}` to read source files and docs. "
+        )
+    else:
+        tool_guidance = (
+            f"Inspect the workspace read-only (`{target_path}`) using ONLY dedicated read-only file/search/image "
+            f"reading tools (`read_file`, `grep`, `list_dir`/`glob`); do NOT call terminal or shell tools. "
+        )
     return (
         f"You are an INDEPENDENT ZONE-2 JUDGE (`{spec.id}`, focus: `{focus}`).\n"
-        f"Inspect the workspace read-only (`{target_path}`). Prefer dedicated read-only file/image tools; "
-        f"if your CLI has no file-read tool (e.g. `codex -s read-only`), you may use strictly read-only inspection "
-        f"commands (`ls`, `cat`, `head`, `sed`, `rg`, `wc`) inside `{target_path}` to read source files and docs. "
+        f"{tool_guidance}"
         f"Do NOT execute project scripts/tests, install packages, access the network, or modify/create/delete any "
         f"workspace files (pre/post SHA-256 tamper guard enforces `workspace_untouched`). Do not inflate scores; flag real blockers.\n"
         f"If UI screens or modals were added/modified, verify every touched screen/modal has rendered PNG evidence "
