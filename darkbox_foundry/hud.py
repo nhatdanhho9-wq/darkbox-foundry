@@ -410,8 +410,11 @@ button.primary:hover:not(:disabled){background:#ffc167}
 button:disabled,select:disabled{opacity:1;color:#afb0b5;background:#18191d}
 textarea::placeholder,input::placeholder{color:#acadb1}
 #mcpBtn,#newBtn{border-color:#ae7430;background:#2a2015;color:#ffc06a}
-#judgeBtn{border-color:#d98a2b;background:linear-gradient(180deg,#3d2914,#281b0d);color:#ffd596;font-weight:700;padding:5px 12px;box-shadow:inset 0 1px #ffd49129,0 2px 8px #0005}
-#judgeBtn:hover:not(:disabled){border-color:#ffb347;background:linear-gradient(180deg,#523618,#362410);color:#fff1d6;box-shadow:0 0 14px #f59e0b45}
+#judgeBtn{border-color:#e59732;background:linear-gradient(180deg,#473015,#2d1e0d);color:#ffe0a8;font-weight:700;padding:5px 12px;box-shadow:inset 0 1px #ffd49133,0 2px 8px #0005}
+#judgeBtn:hover:not(:disabled){border-color:#ffb84d;background:linear-gradient(180deg,#5c3d1a,#3c2810);color:#fff4dc;box-shadow:0 0 14px #f59e0b50}
+#briefBtn{border-color:#38bdf8;background:linear-gradient(180deg,#16384a,#0f2633);color:#bae6fd;font-weight:700;padding:0 14px;box-shadow:inset 0 1px #7dd3fc26,0 2px 8px #0004}
+#briefBtn:hover:not(:disabled){border-color:#7dd3fc;background:linear-gradient(180deg,#1d4c63,#143445);color:#e0f2fe;box-shadow:0 0 12px #38bdf840}
+#briefBtn:disabled{color:#8fa3b0;background:#161c21;border-color:#38444d;box-shadow:none}
 #lang{display:flex;border-radius:6px;border:1px solid #66686b;padding:2px;background:var(--sink)}
 #lang button{font:700 12px var(--mono);padding:0 8px;min-height:27px;border:0;border-radius:4px;background:none;color:var(--muted)}
 #lang button[aria-pressed=true],button[aria-pressed=true],button[aria-pressed=true]:hover:not(:disabled){background:var(--amber);color:#15100a}
