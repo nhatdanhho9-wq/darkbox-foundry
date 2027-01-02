@@ -189,7 +189,7 @@ Người dùng mới **không cần tự viết tay file `.md` hay skill nào** 
 
 | File `.md` | Ai tạo / đồng bộ | Chứa gì & giúp ích gì cho AI Team? |
 |---|---|---|
-| [`rules/AGENTS.example.md`](rules/AGENTS.example.md) | `sync-skills` tự chép thành `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` / `GROK.md` | **Bộ 11 luật kỷ luật chung + tự chạy thử Zone 1:** cấm viết code giả (`TODO`/stub), bắt chạy test thật, xoay tua kiểm tra chéo đồng đội, tìm nguyên nhân gốc khi sửa lỗi, giữ sạch bảo mật 2 vùng và luôn cập nhật `PROJECT_BRAIN.md`. |
+| [`rules/AGENTS.example.md`](rules/AGENTS.example.md) | `sync-skills` tự chép thành `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` / `GROK.md` | **Bộ 12 luật (Tường Cứng, Não Tự Do + Kiểm thử 100% Offline):** khóa chặt bảo mật & kiểm chứng, mở quyền tự chủ truy vết liên đới (Ripple Trace), tự phá `>=3` ca biên, cấm stub và cập nhật `PROJECT_BRAIN.md`. |
 | `workspace/PROJECT_BRAIN.md` | Tự tạo bởi `foundry init` | **Bộ nhớ dài hạn của từng dự án:** lưu gọn tính năng đã xác thực, giới hạn còn mở, quyết định kiến trúc và bước kế tiếp — giúp vòng chạy mới hoặc Commander AI mới nối vào hiểu toàn bộ dự án trong vài giây. |
 | `workspace/BOARD.md` | Tự tạo bởi `foundry init` | **Bảng tin giao tiếp chung:** tự gộp báo cáo của từng agent (`inbox/`), chỉ thị của bạn, cảnh báo `ACTION_NEEDED:` và nhận xét của Hội đồng Giám khảo (`[HOST GATE VERDICT]`). |
 | `workspace/CAPABILITY_MAP.md` | Tự quét bởi `foundry capabilities` | **Bản đồ máy & thiết bị thực tế:** cho AI Team biết chính xác trên máy đang có ngôn ngữ, tool, điện thoại ADB, cầu nối hay MCP ngoài nào đang trực tuyến và cách gọi (`usage_hint`). |
@@ -205,9 +205,9 @@ Chạy `python3 -m darkbox_foundry.cli spec [topic]` (`toml|mcp|import|skills|ju
 | [`darkbox-plan-and-scope`](skills/darkbox-plan-and-scope/SKILL.md) | Lập kế hoạch & Dọn rác | Rà soát code cũ trước khi sửa, chốt **Canonical Patterns** vào `PROJECT_BRAIN.md` để không nhân bản workaround/dead code, chia việc rõ ràng và sửa gọn đúng chỗ. |
 | [`darkbox-peer-coordination`](skills/darkbox-peer-coordination/SKILL.md) | Phối hợp ngang quyền | Tự nhận phần việc không giẫm chân nhau, **cấm `pkill -f`** giết nhầm tiến trình đồng đội (dùng cổng tạm `port=0`), `git add` đúng file mình sửa, gọi `Re-run Judge` sau vá nhỏ. |
 | [`darkbox-systematic-debugging`](skills/darkbox-systematic-debugging/SKILL.md) | Gỡ lỗi tận gốc | Tái hiện lỗi trước khi sửa, truy đúng nguyên nhân gốc (kể cả khác biệt Windows/Linux), cấm vá mò, bắt buộc thêm bài test chống tái phát. |
-| [`darkbox-ui-craft`](skills/darkbox-ui-craft/SKILL.md) | Thiết kế & Giao diện | Chống giao diện rập khuôn AI, đảm bảo độ tương phản WCAG AA, đặt nút hành động rõ trên từng hàng, chuyển động có chủ đích (`prefers-reduced-motion`), 0px tràn ngang EN/VI. |
-| [`darkbox-self-trial`](skills/darkbox-self-trial/SKILL.md) | Tự dùng thử khó tính | Tự bấm thử sản phẩm như người mới (đổi vai trò tìm kẹt UX, bấm nút theo từng hàng, thử HTTP chunked/OAuth, kiểm tra thiết bị/ADB thật). |
-| [`darkbox-security-hygiene`](skills/darkbox-security-hygiene/SKILL.md) | Bảo mật & Vệ sinh | Chặn lộ secret/email/IP nội bộ/đường dẫn host, cô lập hồ sơ từng vai (`USERPROFILE`/`CODEX_HOME`/`--no-server`), khóa chặt MCP `HTTP 401` từ bên ngoài. |
+| [`darkbox-ui-craft`](skills/darkbox-ui-craft/SKILL.md) | Giao diện (**Hard CLI**) | Chống giao diện rập khuôn + đính kèm CLI [`ui_viewport_gate.py`](skills/darkbox-ui-craft/scripts/ui_viewport_gate.py) (Playwright bắt tràn ngang, cắt chữ, tương phản nút gradient WCAG AA & PNG `IEND`). |
+| [`darkbox-self-trial`](skills/darkbox-self-trial/SKILL.md) | Tự thử 100% Offline | Tự dựng ứng dụng/web cục bộ trên cổng tạm (`127.0.0.1`/sandbox) để bấm thử UX, HTTP/OAuth, thiết bị/ADB **hoàn toàn offline** trước khi phát hành. |
+| [`darkbox-security-hygiene`](skills/darkbox-security-hygiene/SKILL.md) | Bảo mật (**Hard CLI**) | Cô lập hồ sơ từng vai + đính kèm CLI [`secret_git_gate.py`](skills/darkbox-security-hygiene/scripts/secret_git_gate.py) (quét cây mã, `.zip`/`.gz`, IP nội bộ & toàn bộ lịch sử Git, tự kéo ngược skill từ SSH/KVM). |
 | [`verification-first`](skills/verification-first/SKILL.md) | Kiểm chứng trước chốt | Bắt chạy toàn bộ bộ test (`rc=0`), soi ảnh chụp màn hình thật và chạy bộ quét rò rỉ trước khi báo `STATUS: MISSION_COMPLETE`. |
 | [`darkbox-self-evolving-memory`](skills/darkbox-self-evolving-memory/SKILL.md) | Rào chắn cứng & Tích lũy | **Hard-Gate-First (`Lỗi → Gate`)**: lỗi lặp lại lần thứ 2 bắt buộc biến thành test/lint chạy trong `verify_cmd` trước, rồi mới ghi công cụ/skill tái sử dụng vào `$EVO_ARSENAL`. |
 | [`darkbox-3d-bob`](skills/darkbox-3d-bob/SKILL.md) | Dựng 3D / GLB tùy chọn | Điều khiển engine 3D 1 file tĩnh MIT `bndrwe/bob` (`bob spec`, kiểm tra hình học tự động, `--preview`) để xuất GLB/STL/OBJ/STEP/FBX, ảnh render và tài nguyên 3D cho Three.js/Remotion. |
@@ -247,6 +247,9 @@ flowchart LR
   BOARD -. "Mã nguồn, CAPABILITY_MAP.md, ảnh chụp" .-> L1
   L2 -. "[HOST GATE VERDICT] + live_status.json" .-> BOARD
 ```
+
+- **Kiểm chứng 100% Offline trên bản cục bộ (không kẹt chờ deploy):** Dù kéo dự án từ GitHub hay thư mục sẵn có, toàn bộ quy trình xây dựng, dựng web/API tạm trên `127.0.0.1`/sandbox, chạy Playwright/unit test và chấm duyệt Hội đồng Vùng 2 đều diễn ra **100% offline trên bản ứng viên cục bộ** (Hội đồng không bao giờ đánh trượt chỉ vì web thật/GitHub ngoài chưa deploy). Chỉ đẩy Git/deploy **1 lần duy nhất sau khi Hội đồng chấm ĐẠT**.
+- **Tự đồng bộ Skill Mềm & Cứng hai chiều:** Skill AI Team tự viết trong `$EVO_ARSENAL/skills/` (kể cả `scripts/*.py` từ máy SSH/KVM) được tự động quét bí mật và kéo ngược về host, nạp đều cho mọi Builder, Giám khảo và Cố vấn sau mỗi vòng.
 
 Xem mẫu đầy đủ có chú thích tại [`foundry.example.toml`](foundry.example.toml) và phân tích ranh giới bảo mật tại [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md):
 
@@ -307,7 +310,7 @@ Ngoài chế độ `demo`, bạn có **3 cách** nhập dự án. DarkBox lưu d
 | Mức độ | Cần đưa vào / Tuyệt đối bỏ ra | Vì sao rất quan trọng trong DarkBox |
 |---|---|---|
 | **BẮT BUỘC CÓ** | Toàn bộ mã nguồn, bộ test và file khai báo thư viện (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, lockfile) | Để đội AI Zone 1 cài lại môi trường sạch và chạy lệnh test thật. |
-| **RẤT NÊN CÓ** | **`PROJECT_BRAIN.md`** (hoặc `README.md` tóm tắt kiến trúc): liệt kê tính năng đã xong, URL/API đang chạy, lỗi còn tồn đọng và việc cần làm tiếp | Tránh đội AI sửa hỏng tính năng đang chạy tốt hoặc tốn 1–2 vòng chỉ để đoán cấu trúc dự án. |
+| **RẤT NÊN CÓ** | **`PROJECT_BRAIN.md`** (hoặc `README.md` tóm tắt kiến trúc): liệt kê tính năng đã xong, lỗi còn tồn đọng và bước cần làm tiếp (luôn kiểm chứng offline cục bộ, không cột PASS vào URL production chưa deploy) | Tránh đội AI sửa hỏng tính năng đang chạy tốt hoặc tốn 1–2 vòng chỉ để đoán cấu trúc dự án. |
 | **RẤT NÊN CÓ** | **`MISSION.md`** (hoặc mục tiêu ban đầu) + lệnh kiểm tra thật `verify_cmd` (VD: `pytest -q`, `npm test`, `cargo test`) + `.env.example` (chỉ có tên biến mẫu, không có giá trị thật) + dữ liệu test mẫu nhỏ | Cho cả Builder Zone 1 và Hội đồng Giám khảo Zone 2 tiêu chí ĐẠT/KHÔNG ĐẠT rõ ràng ngay từ vòng 1. |
 | **TÙY CHỌN** | Thư mục `.git/` và file `AGENTS.md` / `skills/` riêng của dự án | Giữ lịch sử commit và quy ước riêng (`.git/hooks` tự bị loại trừ khi import nội bộ). |
 | **TUYỆT ĐỐI KHÔNG ĐẨY** | File bí mật thật (`.env`, `.env.local`, `*.pem`, `*.key`, `id_ed25519`, token OAuth/API, bản dump DB khách hàng thật) | Kiểm tra tệp trước khi nhập. Foundry bỏ qua thư mục hồ sơ như `.aws`, `.ssh` ở mọi cấp và từ chối nhập nếu Git còn lưu chúng trong vùng chờ commit hoặc lịch sử. Khi [bị chặn tải ZIP](screenshots/zip-blocked-vi-390.png), hãy xóa khóa riêng hoặc mã truy cập trong tệp rồi thử lại. |
