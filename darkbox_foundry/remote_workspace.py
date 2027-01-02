@@ -118,14 +118,18 @@ def sync_ssh_profile_slot(
     local_slot: pathlib.Path,
     remote_slot: str,
     *,
+    include_rules_and_skills: bool = True,
     timeout_sec: int = 30,
 ) -> Dict[str, Any]:
-    """Push allowlisted vendor OAuth/config files from a local profile slot to the SSH worker host.
+    """Push allowlisted vendor OAuth/config files plus synced rules & skills from a local profile slot to SSH.
 
     Strictly mirrors `clone_isolated_profile` security boundaries: never copies symlinks, `~/.ssh`,
     `~/.aws`, `~/.gnupg`, sessions, SQLite `.db`, `.log`, or lock files. Returns `synced=False`
     without raising when the adapter is unsupported (e.g. `custom`) or no local auth files exist.
     """
+    from .accounts import ensure_adapter_headless_auth_files
+    from .skill_sync import _vendor_targets
+
     ad = str(adapter or "").strip().lower()
     allowlist = _CLONE_ALLOWLIST.get(ad)
     if not allowlist:
@@ -137,9 +141,25 @@ def sync_ssh_profile_slot(
     if not src_cand.is_dir():
         return {"ok": True, "synced": False, "adapter": ad, "remote_slot": remote_slot, "files": []}
 
+    ensure_adapter_headless_auth_files(ad, src_cand)
+
     remote_expr = _remote_shell_dir(remote_slot)
     buf = io.BytesIO()
     copied: List[str] = []
+    seen_arc: set[str] = set()
+
+    def _add_file(tf: tarfile.TarFile, fp: pathlib.Path, arcname: str) -> None:
+        if arcname in seen_arc or fp.is_symlink() or not fp.is_file():
+            return
+        try:
+            if not fp.resolve(strict=True).is_relative_to(src_cand):
+                return
+        except OSError:
+            return
+        tf.add(fp, arcname=arcname, recursive=False)
+        seen_arc.add(arcname)
+        copied.append(arcname)
+
     with tarfile.open(fileobj=buf, mode="w", dereference=False) as tf:
         for rel in allowlist:
             item = src_cand / rel
@@ -151,8 +171,7 @@ def sync_ssh_profile_slot(
             except OSError:
                 continue
             if item.is_file():
-                tf.add(item, arcname=rel, recursive=False)
-                copied.append(rel)
+                _add_file(tf, item, rel)
             elif item.is_dir():
                 for root_s, dirs, files in os.walk(item, followlinks=False):
                     root_p = pathlib.Path(root_s)
@@ -165,16 +184,30 @@ def sync_ssh_profile_slot(
                         if any(low.endswith(sfx) for sfx in _CLONE_SKIP_SUFFIXES):
                             continue
                         fp = root_p / fname
-                        if fp.is_symlink() or not fp.is_file():
-                            continue
-                        try:
-                            if not fp.resolve(strict=True).is_relative_to(src_cand):
-                                continue
-                        except OSError:
-                            continue
                         sub_rel = fp.relative_to(src_cand).as_posix()
-                        tf.add(fp, arcname=sub_rel, recursive=False)
-                        copied.append(sub_rel)
+                        _add_file(tf, fp, sub_rel)
+
+        if include_rules_and_skills and copied:
+            rule_targets, skill_target_dir = _vendor_targets(ad, src_cand)
+            for rt in rule_targets:
+                if rt.exists() and not rt.is_symlink() and rt.is_file():
+                    _add_file(tf, rt, rt.relative_to(src_cand).as_posix())
+            if skill_target_dir.is_dir() and not skill_target_dir.is_symlink():
+                for root_s, dirs, files in os.walk(skill_target_dir, followlinks=False):
+                    root_p = pathlib.Path(root_s)
+                    dirs[:] = [
+                        d for d in sorted(dirs)
+                        if d not in {".system", "__pycache__", "node_modules"}
+                        and not d.startswith(".foundry-backup")
+                        and not (root_p / d).is_symlink()
+                    ]
+                    for fname in sorted(files):
+                        low = fname.lower()
+                        if fname.startswith(".foundry-backup") or any(low.endswith(sfx) for sfx in _CLONE_SKIP_SUFFIXES):
+                            continue
+                        fp = root_p / fname
+                        sub_rel = fp.relative_to(src_cand).as_posix()
+                        _add_file(tf, fp, sub_rel)
 
     if not copied:
         return {"ok": True, "synced": False, "adapter": ad, "remote_slot": remote_slot, "files": []}

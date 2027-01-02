@@ -156,7 +156,17 @@ def run_foundry_loop(
     eff_env_cfg = parse_environment_config(env_config)
     tool_specs = parse_tool_specs(tools)
     skill_roots = [p for p in (skills_dir, arsenal_dir / "skills") if p is not None]
-    local_sync_targets = list(judges) if backend == "ssh" else [*builders, *judges]
+    if backend == "ssh":
+        local_builders: List[AgentSpec] = []
+        for b in builders:
+            existing_dirs = [p for p in b.profile_dirs if pathlib.Path(p).expanduser().is_dir()]
+            if existing_dirs:
+                local_builders.append(
+                    AgentSpec(id=b.id, adapter=b.adapter, model=b.model, profile_dirs=existing_dirs)
+                )
+        local_sync_targets = [*local_builders, *judges]
+    else:
+        local_sync_targets = [*builders, *judges]
     sync_all_profiles(
         local_sync_targets,
         rules_file=rules_file,

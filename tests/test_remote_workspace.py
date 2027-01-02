@@ -94,3 +94,26 @@ Path('inbox/r001_'+name+'.md').write_text('Remote peer '+name)
                 batch = sync_ssh_builder_profiles(cfg, specs, home_dir=root, profiles_root=root)
                 self.assertEqual(len(batch), 1)
                 self.assertTrue(batch[0]["synced"])
+
+                # AGY unified login sync auto-creates headless -session marker and includes GEMINI.md + skills
+                agy_src = root / "agy-slot-4"
+                (agy_src / ".gemini" / "antigravity-cli").mkdir(parents=True)
+                (agy_src / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified").write_text(
+                    '{"unified": true, "id_token_email": "agy-sync@example.com"}', encoding="utf-8"
+                )
+                (agy_src / ".gemini" / "GEMINI.md").write_text("# Shared Rules\n", encoding="utf-8")
+                (agy_src / ".gemini" / "config" / "skills" / "graphify").mkdir(parents=True)
+                (agy_src / ".gemini" / "config" / "skills" / "graphify" / "SKILL.md").write_text("# Graphify\n", encoding="utf-8")
+                (agy_src / ".ssh").mkdir()
+                (agy_src / ".ssh" / "id_rsa").write_text("MUST-NOT-SYNC", encoding="utf-8")
+
+                captured.clear()
+                res_agy = sync_ssh_profile_slot(cfg, "agy", agy_src, "/home/foundry/.darkbox-profiles/agy-slot-4")
+                self.assertTrue(res_agy["synced"])
+                tf_agy = tarfile.open(fileobj=io.BytesIO(captured[0][1]), mode="r:")
+                agy_names = set(tf_agy.getnames())
+                self.assertIn(".gemini/antigravity-cli/antigravity-oauth-token-unified", agy_names)
+                self.assertIn(".gemini/antigravity-cli/antigravity-oauth-token-unified-session", agy_names)
+                self.assertIn(".gemini/GEMINI.md", agy_names)
+                self.assertIn(".gemini/config/skills/graphify/SKILL.md", agy_names)
+                self.assertFalse(any(".ssh" in n for n in agy_names))

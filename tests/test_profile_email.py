@@ -174,3 +174,32 @@ class ProfileIdentity(unittest.TestCase):
             "opencode-prov@example.com",
         )
         self.assertIn("'Vision':'Thị giác'", HUD_HTML)
+
+    def test_agy_unified_token_email_and_headless_session_marker_on_clone(self):
+        fake_home = self.root / "agyhome"
+        proot = fake_home / ".darkbox-profiles"
+        src = proot / "agy-slot-4"
+        tok_path = src / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified"
+        tok_path.parent.mkdir(parents=True, exist_ok=True)
+        tok_path.write_text(json.dumps({
+            "token": {"access_token": "secret-agy-tok", "token_type": "Bearer"},
+            "auth_method": "consumer",
+            "unified": True,
+            "id_token_email": "unified-agy@example.com",
+            "tier_display_name": "Google AI Pro",
+        }), encoding="utf-8")
+
+        self.assertEqual(accounts.profile_email("agy", src, home_dir=fake_home), "unified-agy@example.com")
+
+        res = accounts.clone_isolated_profile(
+            "agy",
+            "~/.darkbox-profiles/agy-slot-4",
+            target_slot="~/.darkbox-profiles/agy-slot-5",
+            profiles_root=proot,
+            home_dir=fake_home,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["email"], "unified-agy@example.com")
+        dst = proot / "agy-slot-5"
+        self.assertTrue((dst / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified-session").is_file())
+        self.assertEqual(accounts.profile_email("agy", dst, home_dir=fake_home), "unified-agy@example.com")

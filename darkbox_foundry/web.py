@@ -343,6 +343,28 @@ def create_hud_server(
 
         threading.Thread(target=_run_probe, daemon=True).start()
 
+    def _sync_slot_rules_and_skills(adapter: str, profile_path: pathlib.Path) -> None:
+        if backend == "demo" or closed:
+            return
+        ad = str(adapter or "").strip().lower()
+        if ad not in accounts.SUPPORTED_ADAPTERS:
+            return
+        try:
+            accounts.ensure_adapter_headless_auth_files(ad, profile_path)
+            from .skill_sync import sync_all_profiles
+            skill_roots = [p for p in (skills_dir, arsenal_dir / "skills") if p is not None]
+            sync_all_profiles(
+                [AgentSpec(id=profile_path.name, adapter=ad, model="default", profile_dir=str(profile_path))],
+                rules_file=rules_file,
+                skill_roots=skill_roots,
+                extra_skill_dirs=env_config.extra_skill_dirs,
+                base_dir=config_dir,
+                portable=(backend != "local" or judge_backend == "docker"),
+            )
+        except Exception as exc:
+            import sys as _sys
+            print(f"[darkbox-foundry] slot skill sync skipped adapter={ad}: {type(exc).__name__}", file=_sys.stderr)
+
     def _schedule_ssh_profile_sync(adapter: str, profile_path: pathlib.Path, remote_slot: Optional[str] = None) -> None:
         if backend != "ssh" or ssh_config is None or closed:
             return
@@ -362,6 +384,7 @@ def create_hud_server(
 
         def _run_ssh_sync() -> None:
             try:
+                _sync_slot_rules_and_skills(ad, profile_path)
                 from .remote_workspace import sync_ssh_profile_slot
                 sync_ssh_profile_slot(eff_ssh, ad, profile_path, disp_remote)
             except Exception as exc:
@@ -371,6 +394,7 @@ def create_hud_server(
         threading.Thread(target=_run_ssh_sync, daemon=True).start()
 
     def _on_slot_authed(ad: str, p: pathlib.Path) -> None:
+        _sync_slot_rules_and_skills(ad, p)
         _schedule_quota_probe(ad, p, force=True)
         _schedule_ssh_profile_sync(ad, p)
 
@@ -439,6 +463,28 @@ def create_hud_server(
             copilot_cfg = new_copilot
             pilot = new_pilot
         roles_save_error = ""
+        if backend != "demo" and not closed:
+            roster_specs: List[AgentSpec] = [*new_builders, *new_judges]
+            if new_copilot and str(new_copilot.get("adapter") or "").strip():
+                ad_c = str(new_copilot.get("adapter") or "").strip().lower()
+                c_dirs = [str(p).strip() for p in (new_copilot.get("profile_dirs") or ([new_copilot.get("profile_dir")] if new_copilot.get("profile_dir") else [])) if str(p or "").strip()]
+                if c_dirs:
+                    roster_specs.append(AgentSpec(id="Command Advisor", adapter=ad_c, model="default", profile_dirs=c_dirs))
+            seen_sync: set[tuple[str, str]] = set()
+            for spec in roster_specs:
+                ad_s = str(spec.adapter or "").strip().lower()
+                if ad_s not in accounts.SUPPORTED_ADAPTERS:
+                    continue
+                for raw_p in spec.profile_dirs:
+                    p_str = str(raw_p or "").strip()
+                    if not p_str or p_str == "~" or (ad_s, p_str) in seen_sync:
+                        continue
+                    seen_sync.add((ad_s, p_str))
+                    local_p = (dev_mgr.home_dir / p_str[2:]) if p_str.startswith("~/") else pathlib.Path(p_str).expanduser()
+                    if local_p.is_dir():
+                        _sync_slot_rules_and_skills(ad_s, local_p)
+                        if spec in new_builders:
+                            _schedule_ssh_profile_sync(ad_s, local_p, remote_slot=p_str)
         return preview_text
 
     def _flush_pending_roles():
@@ -1691,6 +1737,7 @@ def create_hud_server(
                     return
                 target_path = res.pop("target_path", None)
                 if isinstance(target_path, pathlib.Path):
+                    _sync_slot_rules_and_skills(adapter, target_path)
                     if adapter in ("codex", "agy", "grok") and "quota_live.json" not in (res.get("copied") or ()):
                         _schedule_quota_probe(adapter, target_path, force=False)
                     _schedule_ssh_profile_sync(adapter, target_path, remote_slot=res.get("target_slot"))

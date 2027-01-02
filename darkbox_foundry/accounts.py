@@ -176,7 +176,8 @@ def profile_email(
         else meta["profile_auth_paths"]
     )
     for rel in rel_paths:
-        if not rel.endswith(".json"):
+        is_agy_unified = ad == "agy" and rel.endswith(("antigravity-oauth-token-unified", "antigravity-oauth-token"))
+        if not rel.endswith(".json") and not is_agy_unified:
             continue
         try:
             path = (root / rel).resolve(strict=True)
@@ -189,7 +190,7 @@ def profile_email(
             data = json.loads(raw)
             if not isinstance(data, dict):
                 continue
-            candidates = [data.get("email")]
+            candidates = [data.get("email"), data.get("id_token_email")]
             for key in ("oauthAccount", "account", "user"):
                 account = data.get(key)
                 if isinstance(account, dict):
@@ -481,6 +482,46 @@ _CLONE_SKIP_DIRS = frozenset({
 _CLONE_SKIP_SUFFIXES = (".db", ".db-wal", ".db-shm", ".db-journal", ".log", ".pb", ".lock")
 
 
+def ensure_adapter_headless_auth_files(
+    adapter: str,
+    profile_dir: str | pathlib.Path,
+) -> List[str]:
+    """Ensure adapter-specific headless marker files exist for SSH/non-interactive execution.
+
+    AGY (`composite_token_storage.go`) switches to file-based token storage when `SSH_CONNECTION`
+    is set and requires the 0-byte marker `.gemini/antigravity-cli/antigravity-oauth-token-unified-session`
+    beside `antigravity-oauth-token-unified`; without it `agy --no-server -p` fails with
+    `silent auth failed under unified login`.
+    """
+    ad = str(adapter or "").strip().lower()
+    if ad != "agy":
+        return []
+    try:
+        root = pathlib.Path(profile_dir).expanduser().resolve(strict=True)
+    except OSError:
+        return []
+    if not root.is_dir():
+        return []
+    token_file = root / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified"
+    if token_file.is_symlink() or not token_file.is_file():
+        return []
+    try:
+        if not token_file.resolve(strict=True).is_relative_to(root):
+            return []
+    except OSError:
+        return []
+    marker = root / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified-session"
+    if marker.is_symlink() or marker.exists():
+        return []
+    try:
+        marker.touch(exist_ok=True)
+        if os.name == "posix":
+            marker.chmod(0o600)
+        return [".gemini/antigravity-cli/antigravity-oauth-token-unified-session"]
+    except OSError:
+        return []
+
+
 def clone_isolated_profile(
     adapter: str,
     source_slot: str,
@@ -541,6 +582,10 @@ def clone_isolated_profile(
     # Only a successful exclusive mkdir gives this invocation ownership of cleanup.
     try:
         copied = _copy_profile_files(ad, src_cand, dst_cand)
+        created_markers = ensure_adapter_headless_auth_files(ad, dst_cand)
+        for m in created_markers:
+            if m not in copied:
+                copied.append(m)
         if not copied or not _check_adapter_auth(ad, dst_cand):
             raise ValueError("No allowlisted OAuth credentials were found to clone.")
     except Exception:
@@ -644,6 +689,8 @@ class DeviceLoginManager:
         cb = self.on_login_success
         slot_path = session.get("_slot_path")
         ad = str(session.get("adapter") or "").strip().lower()
+        if isinstance(slot_path, pathlib.Path):
+            ensure_adapter_headless_auth_files(ad, slot_path)
         if cb is not None and isinstance(slot_path, pathlib.Path):
             threading.Thread(target=cb, args=(ad, slot_path), daemon=True).start()
 
