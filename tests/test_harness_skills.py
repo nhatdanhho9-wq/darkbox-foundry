@@ -316,7 +316,7 @@ profile_dir = "{b_prof.as_posix()}"
             self.assertTrue((prof / ".gemini" / "config" / "skills" / "darkbox-security-hygiene" / "scripts" / "secret_git_gate.py").is_file())
             self.assertTrue((prof / ".gemini" / "config" / "skills" / "darkbox-ui-craft" / "scripts" / "ui_viewport_gate.py").is_file())
 
-        # 4. ui_viewport_gate.py helpers (viewports, WCAG contrast, PNG IEND validation)
+        # 4. ui_viewport_gate.py helpers (viewports, WCAG contrast, gradient/alpha compositing, PNG IEND)
         spec = importlib.util.spec_from_file_location("ui_viewport_gate", ui_script)
         assert spec and spec.loader
         ui_mod = importlib.util.module_from_spec(spec)
@@ -324,7 +324,25 @@ profile_dir = "{b_prof.as_posix()}"
         self.assertEqual(ui_mod.parse_viewports("1440x900,390x844"), [(1440, 900), (390, 844)])
         self.assertEqual(ui_mod.contrast_ratio((255, 255, 255), (0, 0, 0)), 21.0)
         self.assertLess(ui_mod.contrast_ratio((60, 65, 75), (30, 35, 45)), 3.5)
+        # Gradient primary button (dark text on bright amber gradient over dark page) must pass contrast
+        grad_ratio = ui_mod.effective_button_contrast(
+            "rgb(17, 17, 17)",
+            ["rgb(15, 18, 22)"],
+            ["rgb(245, 158, 11)", "rgb(217, 119, 6)"],
+        )
+        self.assertIsNotNone(grad_ratio)
+        self.assertGreaterEqual(grad_ratio, 4.5)
+        # Translucent cyan pill over dark page with light text
+        pill_ratio = ui_mod.effective_button_contrast(
+            "rgb(224, 242, 254)",
+            ["rgba(56, 189, 248, 0.18)", "rgb(15, 18, 22)"],
+        )
+        self.assertIsNotNone(pill_ratio)
+        self.assertGreaterEqual(pill_ratio, 9.0)
         self.assertFalse(ui_mod.verify_png_bytes(b"\x89PNG\r\n\x1a\ntruncated")["valid"])
+        # Package-data must bundle Hard Skill scripts into wheels
+        pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("*/scripts/*.py", pyproject_txt)
 
 
 if __name__ == "__main__":

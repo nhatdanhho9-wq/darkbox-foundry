@@ -46,6 +46,44 @@ def relative_luminance(rgb: Tuple[int, int, int]) -> float:
     return 0.2126 * _chan(r) + 0.7152 * _chan(g) + 0.0722 * _chan(b)
 
 
+def blend_rgba(fg: Tuple[int, int, int, float], bg: Tuple[int, int, int]) -> Tuple[int, int, int]:
+    a = max(0.0, min(1.0, fg[3]))
+    return (
+        int(round(fg[0] * a + bg[0] * (1.0 - a))),
+        int(round(fg[1] * a + bg[1] * (1.0 - a))),
+        int(round(fg[2] * a + bg[2] * (1.0 - a))),
+    )
+
+
+def effective_button_contrast(
+    fg_css: str,
+    bg_layers: Sequence[str],
+    gradient_stops: Sequence[str] = (),
+) -> Optional[float]:
+    """Compute WCAG contrast compositing translucent ancestor/button layers and CSS gradients."""
+    fg = parse_rgb(fg_css)
+    if not fg or fg[3] <= 0.1:
+        return None
+    # Start from opaque canvas fallback (dark or light inferred from bottommost opaque layer)
+    base: Tuple[int, int, int] = (255, 255, 255)
+    for raw in reversed(list(bg_layers)):
+        parsed = parse_rgb(raw)
+        if parsed and parsed[3] > 0.0:
+            base = blend_rgba(parsed, base)
+    if gradient_stops:
+        ratios: List[float] = []
+        for raw_stop in gradient_stops:
+            stop = parse_rgb(raw_stop)
+            if stop and stop[3] > 0.0:
+                stop_rgb = blend_rgba(stop, base)
+                fg_rgb = blend_rgba(fg, stop_rgb)
+                ratios.append(contrast_ratio(fg_rgb, stop_rgb))
+        if ratios:
+            return min(ratios)
+    fg_rgb = blend_rgba(fg, base)
+    return contrast_ratio(fg_rgb, base)
+
+
 def contrast_ratio(fg_rgb: Tuple[int, int, int], bg_rgb: Tuple[int, int, int]) -> float:
     l1 = relative_luminance(fg_rgb)
     l2 = relative_luminance(bg_rgb)
@@ -92,16 +130,29 @@ _DOM_AUDIT_JS = """() => {
   const clipped = [];
   const buttons = [];
   const els = document.querySelectorAll('button, a, select, [role="button"]');
-  const resolveBg = (el) => {
+  const resolveBgLayers = (el) => {
+    const layers = [];
     let cur = el;
     while (cur) {
       const bg = getComputedStyle(cur).backgroundColor;
       if (bg && bg !== 'transparent' && !bg.endsWith(', 0)') && !bg.endsWith(',0)')) {
-        return bg;
+        layers.push(bg);
+        if (!bg.startsWith('rgba(') || bg.endsWith(', 1)') || bg.endsWith(',1)')) {
+          break;
+        }
       }
       cur = cur.parentElement;
     }
-    return getComputedStyle(document.body).backgroundColor || 'rgb(255, 255, 255)';
+    if (!layers.length) {
+      layers.push(getComputedStyle(document.body).backgroundColor || 'rgb(255, 255, 255)');
+    }
+    return layers;
+  };
+  const extractGradientStops = (cs) => {
+    const img = cs.backgroundImage || '';
+    if (!img || img === 'none' || !img.includes('gradient(')) return [];
+    const matches = img.match(/rgba?\\([^)]+\\)/g);
+    return matches ? matches.slice(0, 4) : [];
   };
   for (const el of els) {
     const rect = el.getBoundingClientRect();
@@ -113,8 +164,15 @@ _DOM_AUDIT_JS = """() => {
     if ((cs.overflowX === 'hidden' || cs.overflow === 'hidden') && el.scrollWidth > el.clientWidth + 2) {
       clipped.push({tag: el.tagName.toLowerCase(), id: el.id || '', label, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth});
     }
-    if ((el.tagName === 'BUTTON' || el.getAttribute('role') === 'button') && label) {
-      buttons.push({id: el.id || '', label, fg: cs.color, bg: resolveBg(el)});
+    const isDisabled = Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true';
+    if (!isDisabled && (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button') && label) {
+      buttons.push({
+        id: el.id || '',
+        label,
+        fg: cs.color,
+        bg_layers: resolveBgLayers(el),
+        gradient_stops: extractGradientStops(cs),
+      });
     }
   }
   return {scrollWidth: sw, innerWidth: iw, overflowPx: Math.max(0, sw - iw), clipped: clipped.slice(0, 20), buttons: buttons.slice(0, 40)};
@@ -168,12 +226,13 @@ def run_ui_gate(
 
                 low_contrast: List[Dict[str, Any]] = []
                 for btn in dom.get("buttons", []):
-                    fg = parse_rgb(btn.get("fg", ""))
-                    bg = parse_rgb(btn.get("bg", ""))
-                    if fg and bg and fg[3] > 0.5 and bg[3] > 0.5:
-                        ratio = contrast_ratio(fg[:3], bg[:3])
-                        if ratio < min_contrast:
-                            low_contrast.append({"id": btn.get("id", ""), "label": btn.get("label", ""), "contrast": ratio})
+                    ratio = effective_button_contrast(
+                        btn.get("fg", ""),
+                        btn.get("bg_layers") or ([btn["bg"]] if btn.get("bg") else []),
+                        btn.get("gradient_stops") or (),
+                    )
+                    if ratio is not None and ratio < min_contrast:
+                        low_contrast.append({"id": btn.get("id", ""), "label": btn.get("label", ""), "contrast": ratio})
 
                 shot_meta: Optional[Dict[str, Any]] = None
                 if out_dir is not None:
