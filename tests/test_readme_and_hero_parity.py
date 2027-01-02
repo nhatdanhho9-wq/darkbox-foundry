@@ -1,4 +1,4 @@
-"""Regression tests locking README v0.4.5 parity, EN/VI hero captures, and full trial-pack visibility (#B3/#B5/#B6)."""
+"""Regression tests locking README v0.4.6 parity, EN/VI hero captures, and full trial-pack visibility (#B3/#B5/#B6)."""
 from __future__ import annotations
 
 import pathlib
@@ -24,9 +24,9 @@ class ReadmeAndHeroParityTests(unittest.TestCase):
 
         # #B5: No stale v0.4.4 verification header or obsolete paired-only backup wording
         self.assertNotIn("release verification (`v0.4.4`)", readme_en)
-        self.assertIn("release verification (`v0.4.5`)", readme_en)
+        self.assertIn("release verification (`v0.4.6`)", readme_en)
         self.assertNotIn("Bằng chứng kiểm chứng (`v0.4.4`)", readme_vi)
-        self.assertIn("Bằng chứng kiểm chứng (`v0.4.5`)", readme_vi)
+        self.assertIn("Bằng chứng kiểm chứng (`v0.4.6`)", readme_vi)
 
         self.assertNotIn("replace the primary it is paired with", readme_en)
         self.assertIn("New backups cover all primaries with the same CLI and role", readme_en)
@@ -135,7 +135,7 @@ class ReadmeAndHeroParityTests(unittest.TestCase):
         version = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
         package = (REPO_ROOT / "darkbox_foundry" / "__init__.py").read_text(encoding="utf-8")
 
-        self.assertEqual(version, "0.4.5")
+        self.assertEqual(version, "0.4.6")
         self.assertIn(f'__version__ = "{version}"', package)
         self.assertIn(f"version-{version}", readme_en)
         self.assertIn(f"version-{version}", readme_vi)

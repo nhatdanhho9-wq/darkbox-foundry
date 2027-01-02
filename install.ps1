@@ -1,4 +1,4 @@
-﻿# DarkBox Foundry v0.4.5 — Zero-Prereq Blank-Machine Installer for Windows 10/11
+﻿# DarkBox Foundry v0.4.6 — Zero-Prereq Blank-Machine Installer for Windows 10/11
 # Checks/installs Git, Python 3.12, Node.js LTS + optional vendor CLIs, and optional Docker Desktop via winget,
 # clones or updates darkbox-foundry, and launches `foundry up`.
 #

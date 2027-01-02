@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ReleaseContract(unittest.TestCase):
     def test_council_defaults(self):
-        self.assertEqual(__version__, "0.4.5")
+        self.assertEqual(__version__, "0.4.6")
         example = tomllib.loads((ROOT / "foundry.example.toml").read_text(encoding="utf-8"))
         self.assertEqual(DEFAULT_JUDGE_TIMEOUT_SEC, 960)
         self.assertEqual(example["foundry"]["judge_timeout_sec"], DEFAULT_JUDGE_TIMEOUT_SEC)

@@ -424,11 +424,11 @@ textarea::placeholder,input::placeholder{color:#acadb1}
 .hatch{width:27px;height:10px;background:repeating-linear-gradient(118deg,var(--amber) 0 3px,transparent 3px 6px)}
 h1{font-size:34px;letter-spacing:-1.2px;text-shadow:0 2px 6px #000}
 h2{font-size:17px;letter-spacing:-.35px}
-section,dialog{border-radius:10px;box-shadow:inset 0 1px #ffffff08,0 6px 15px #0002}
-section:hover{border-color:#55565b}
-.head{background:linear-gradient(100deg,#1c1f26,transparent);border-radius:10px 10px 0 0}
-#pipeline{gap:0;border:1px solid #47484a;border-radius:8px;background:#181a1e;margin-bottom:10px;overflow:hidden}
-#pipeline div{display:flex;gap:12px;align-items:center;position:relative;border:0;background:transparent;padding:13px 24px;transition:background .25s,color .25s}
+section,dialog{border-radius:11px;border-color:#3a3e48;box-shadow:inset 0 1px rgba(255,255,255,.07),0 8px 22px rgba(0,0,0,.32)}
+section:hover{border-color:#5a6070}
+.head{background:linear-gradient(100deg,#1d212b,#15171e 72%,transparent);border-radius:11px 11px 0 0}
+#pipeline{gap:0;border:1px solid #474c58;border-radius:9px;background:#161920;margin-bottom:10px;overflow:hidden;box-shadow:inset 0 1px rgba(255,255,255,.05)}
+#pipeline div{display:flex;gap:12px;align-items:center;position:relative;border:0;background:transparent;padding:13px 24px;transition:background .25s,color .25s,opacity .25s}
 #pipeline span{font:700 13px var(--mono);color:var(--accent);border:1px solid #8a5d2c;background:#302317;border-radius:5px;padding:4px 6px;flex-shrink:0}
 #pipeline div:not(:last-child):after{content:"";position:absolute;right:0;width:15px;height:15px;transform:rotate(45deg);border:solid #737477;border-width:1px 1px 0 0;transition:border-color .25s}
 #pipeline div.active{background:linear-gradient(105deg,#4f3116,#2c1e12 55%,#4f3116);background-size:200% 100%;animation:scanSweep 2.4s linear infinite;color:#ffe2b3;box-shadow:inset 0 0 22px #f59e0b22}
@@ -439,6 +439,10 @@ section:hover{border-color:#55565b}
 #pipeline .pipe-dot{width:8px;height:8px;border-radius:50%;background:#fbbf24;margin-left:auto;flex-shrink:0;box-shadow:0 0 0 0 #fbbf2499;animation:pulseRing 1.35s ease-out infinite}
 #pipeline div.paused{background:linear-gradient(105deg,#2e2518,#191714);color:#fde68a}
 #pipeline div.paused span{background:#784f18;color:#fef3c7;border-color:#d97706}
+#pipeline div.draining{background:linear-gradient(105deg,#352612,#1c1813 55%,#352612);background-size:200% 100%;animation:scanSweep 4.8s linear infinite;color:#fef08a;box-shadow:inset 0 0 0 1px rgba(245,158,11,.45)}
+#pipeline div.draining:before{content:"";position:absolute;bottom:0;left:0;width:100%;height:3px;background:repeating-linear-gradient(115deg,#f59e0b 0 10px,#78350f 10px 20px);opacity:.85}
+#pipeline .pipe-stop{margin-left:auto;font:700 10.5px/1.2 var(--mono);padding:3px 7px;border-radius:999px;border:1px dashed #f59e0b;background:#2f1f0a;color:#fde68a;white-space:nowrap}
+#pipeline div.dimmed{opacity:.38;filter:saturate(.35)}
 #pipeline div.done{background:linear-gradient(105deg,#112620,#171c1d);color:#a7f3d0}
 #pipeline div.done:not(:last-child):after{border-color:#287d61}
 #pipeline .done span{color:var(--mint);background:#122f26;border-color:#287d61}
@@ -600,7 +604,8 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 }
 /* Account instruments & v0.4.3 alive multi-color control deck */
 #agents{grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr));gap:9px;margin-bottom:14px}
-#agents .role-card{display:flex;flex-direction:column;--role:#f59e0b;--role-tint:rgba(245,158,11,.14);--role-pill-bg:#2a1d0b;--role-pill-bd:#925810;--role-pill-fg:#fcd34d;position:relative;overflow:hidden;min-width:0;padding:10px 10px 9px;background:linear-gradient(160deg,#161820,#101218);border:1px solid #2d313d;border-radius:10px;box-shadow:inset 0 2px color-mix(in srgb,var(--role) 35%,transparent);transition:border-color .22s,box-shadow .22s,background .22s,opacity .22s}
+#agents .role-card{display:flex;flex-direction:column;--role:#f59e0b;--role-tint:rgba(245,158,11,.14);--role-pill-bg:#2a1d0b;--role-pill-bd:#925810;--role-pill-fg:#fcd34d;position:relative;overflow:hidden;min-width:0;padding:10px 10px 9px;background:linear-gradient(160deg,#161922,#101218);border:1px solid #303544;border-radius:10px;box-shadow:inset 0 2px color-mix(in srgb,var(--role) 35%,transparent),0 4px 12px rgba(0,0,0,.22);transition:border-color .22s,box-shadow .22s,background .22s,opacity .22s,transform .18s}
+#agents .role-card:hover{border-color:color-mix(in srgb,var(--role) 55%,#4b5563);transform:translateY(-1px)}
 #agents .judge-card{--role:#34d399;--role-tint:rgba(16,185,129,.15);--role-pill-bg:#0a2a21;--role-pill-bd:#15785a;--role-pill-fg:#6ee7b7}
 #agents .advisor-card{--role:#fbbf24;--role-tint:rgba(129,140,248,.18);--role-pill-bg:#1e2144;--role-pill-bd:#6366f1;--role-pill-fg:#fde68a;background:linear-gradient(160deg,#181b30,#11131b);border-color:#3a3f66;box-shadow:inset 0 2px rgba(251,191,36,.42)}
 #agents .role-card.idle{background:#0f1116;border-color:#262a34;box-shadow:inset 0 2px color-mix(in srgb,var(--role) 22%,transparent);opacity:.88}
@@ -658,6 +663,19 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #agents .cooldown .role-state .state-pill{border-color:#ef4444;background:#4a131a;color:#fecaca}
 #agents .cooldown .role-state time{color:#fecaca}
 #agents .role-card.paused{background:linear-gradient(160deg,#241d12,#121318);border-color:#d97706;box-shadow:0 0 0 1px rgba(217,119,6,.38);opacity:1}
+#agents .role-card.draining{background:linear-gradient(160deg,#2a1f0f,#12141a);border:1.5px dashed #f59e0b;box-shadow:0 0 0 1px rgba(245,158,11,.35),0 6px 18px rgba(245,158,11,.16);animation:drainBreath 2.4s ease-in-out infinite;opacity:1}
+.role-card.draining:before{content:"";position:absolute;top:0;left:0;width:100%;height:3px;background:repeating-linear-gradient(115deg,#f59e0b 0 10px,#78350f 10px 20px);opacity:.9}
+#agents .draining .role-state{color:#fde68a}
+#agents .draining .role-state i{animation:pulseRing 2.4s ease-out infinite}
+#agents .draining .role-state .state-pill{border-color:#f59e0b;border-style:dashed;background:#3a260a;color:#fef3c7}
+#agents .draining .role-state time{color:#fde68a}
+#agents .role-card.turn-done{background:linear-gradient(160deg,#0f2922,#101419);border-color:#10b981;box-shadow:0 0 0 1px rgba(16,185,129,.35);opacity:1}
+#agents .turn-done .role-state{color:#6ee7b7}
+#agents .turn-done .role-state .state-pill{border-color:#10b981;background:#0c3126;color:#d1fae5}
+#agents .turn-done .role-state time{color:#a7f3d0}
+#agents .role-card.paused-idle{background:#121318;border-color:#4b4336;box-shadow:none;opacity:.82}
+#agents .paused-idle .role-state{color:#cbd5e1}
+#agents .paused-idle .role-state .state-pill{border-color:#5a4d35;background:#221e17;color:#e5d5b5}
 #agents .paused .role-state{color:#fcd34d}
 #agents .paused .role-state .state-pill{border-color:#d97706;background:#3a270c;color:#fef3c7}
 #agents .paused .role-state time{color:#fde68a}
@@ -689,6 +707,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 .gauge-reset time{font-size:9.5px}
 .gauge.full{color:#34d399}.gauge.low{color:#fbbf24}.gauge.critical{color:#f87171}.gauge.critical svg{animation:heat 1.4s ease-in-out infinite}
 @keyframes pulseRing{from{box-shadow:0 0 0 0 currentColor}to{box-shadow:0 0 0 8px transparent}}
+@keyframes drainBreath{0%,100%{box-shadow:0 0 0 1px rgba(245,158,11,.28),0 4px 12px rgba(245,158,11,.10)}50%{box-shadow:0 0 0 1px rgba(251,191,36,.68),0 8px 22px rgba(245,158,11,.26)}}
 @keyframes scanSweep{from{background-position:100% 0}to{background-position:0 0}}
 @keyframes heat{50%{filter:drop-shadow(0 0 5px #ef4444)}}
 .project-title-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -699,6 +718,8 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #simulateLive[aria-pressed=true]:before{background:#140c03;animation:pulseRing 1.4s ease-out infinite}
 #newBtn,button.primary{background:linear-gradient(180deg,#fbbf24 0%,#f59e0b 52%,#ea580c 100%);color:#130b03;font-weight:700;border-color:#fcd34d;box-shadow:inset 0 1px #fef3c785,0 3px 14px rgba(245,158,11,.30)}
 #preview,#pauseBtn.is-paused{color:#6ee7b7;background:linear-gradient(180deg,#123e30,#0c2820);border-color:#10b981;box-shadow:inset 0 1px rgba(167,243,208,.2),0 0 14px rgba(16,185,129,.20)}
+#pauseBtn.is-draining{border-style:dashed;border-color:#f59e0b;color:#fde68a;background:linear-gradient(180deg,#3d2b11,#24190a);box-shadow:inset 0 1px rgba(254,240,138,.18),0 0 14px rgba(245,158,11,.22)}
+#statusPill.is-draining:before{animation:pulseRing 2.2s ease-out infinite}
 #mcpBtn,[data-open="mcpBtn"],#probeBtn,#gitBtn{color:#7dd3fc;background:linear-gradient(180deg,#13364b,#0d2434);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.2),0 0 12px rgba(56,189,248,.16)}
 #switchBtn{color:#bae6fd;background:linear-gradient(180deg,#172d44,#0f1f30);border-color:#38bdf8;box-shadow:inset 0 1px rgba(186,230,253,.16),0 0 10px rgba(56,189,248,.14)}
 #accountsBtn,[data-open="accountsBtn"]{color:#fde68a;background:linear-gradient(180deg,#443217,#2c1f0c);border-color:#fbbf24;box-shadow:inset 0 1px rgba(254,240,138,.2),0 0 12px rgba(251,191,36,.16)}
@@ -1411,10 +1432,13 @@ function renderRoles(d,status){
       if(!showBenched)return '';
     }
     const paused=Boolean(d.paused)&&!sample;
+    const draining=Boolean(d.running)&&paused;
+    const pausedIdle=!d.running&&paused;
     const failed=!sample&&!benched&&!cooling&&r.status==='failed';
+    const turnDone=draining&&!benched&&!cooling&&!failed&&r.status==='done';
     const started=!benched&&!failed&&(q.started_at||(!sample&&r.status==='running'?r.started_at:null));
-    const state=cooling?'cooldown':(failed?'failed':(started&&paused?'paused':(started?'working':'idle')));
-    const timer=(!paused&&started)||(deadline>now)?`<time data-kind="${deadline>now?'cooldown':'elapsed'}" data-epoch="${Number(deadline>now?deadline:started)}"></time>`:
+    const state=cooling?'cooldown':(failed?'failed':(started&&draining?'draining paused':(turnDone?'turn-done':(started&&paused?'paused':(pausedIdle?'paused-idle':(started?'working':'idle'))))));
+    const timer=((draining||!paused)&&started)||(deadline>now)?`<time data-kind="${deadline>now?'cooldown':'elapsed'}" data-epoch="${Number(deadline>now?deadline:started)}"></time>`:
       `<time>${Number(q.elapsed_sec||r.elapsed_sec||0).toFixed(1)}s</time>`;
     const roleTag=role==='builders'?'Builder':advisor?'Advisor':'Judge';
     const ad=String(a.adapter||'').toLowerCase();
@@ -1426,7 +1450,7 @@ function renderRoles(d,status){
     const detail=slot+(a.account_email?' · '+a.account_email:'');
     const extra=[a.failovers?a.failovers+' failovers':'',r.vision?'Vision':''].filter(Boolean).join(' · ');
     const identityHtml=`${esc(slot)}${a.account_email?` <span class="slot-sep">·</span> <span class="slot-email">${esc(a.account_email)}</span>`:''}`;
-    const stateLabel=benched?'BENCHED':cooling?'COOLDOWN':(failed?'FAILED':(started&&paused?'PAUSED':(started?'WORKING':'IDLE')));
+    const stateLabel=benched?'BENCHED':cooling?'COOLDOWN':(failed?'FAILED':(started&&draining?'FINISHING TURN':(turnDone?'TURN DONE':((started&&paused)||pausedIdle?'PAUSED':(started?'WORKING':'IDLE')))));
     return `<div class="role-card ${role==='builders'?'builder':advisor?'advisor':'judge'}-card ${state}" data-role-type="${role}">
       <div class="role-top"><b title="${esc(a.model||a.adapter||'')}">${esc(label)}</b><span class="role-tag">${roleTag}</span></div>
       ${vendorRow}
@@ -1541,16 +1565,18 @@ function render(d){
   $('preview').hidden=!d.preview_url;
   $('preview').href=d.preview_url||'';
   const phase=simActive?0:['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'].indexOf(status.phase);
+  const drainingRun=Boolean(d.running&&d.paused);
   document.body.classList.toggle('running',(!!d.running||simActive)&&!d.paused);
-  const phaseKey=`${phase}:${d.paused?'paused':'live'}`;
+  const phaseKey=`${phase}:${drainingRun?'draining':(d.paused?'paused':'live')}`;
   if($('pipeline').dataset.phase!==phaseKey){
     $('pipeline').dataset.phase=phaseKey;
     $('pipeline').innerHTML=['Builders','Merge & Git','Layer 1 Gate','Zone 2 Council'].map((label,i)=>{
-      const cls=phase===i?(d.paused?'paused':'active'):phase>i?'done':'';
+      const cls=phase===i?(drainingRun?'draining paused':(d.paused?'paused':'active')):phase>i?'done':(drainingRun&&i>Math.max(phase,1)?'dimmed':'');
       const num=phase>i?`✓ 0${i+1}`:`0${i+1}`;
-      const dot=cls==='active'?'<i class="pipe-dot" aria-hidden="true"></i>':'';
-      return `<div class="${cls}"><span>${num}</span><b>${label}</b>${dot}</div>`;
+      const badge=cls==='active'?'<i class="pipe-dot" aria-hidden="true"></i>':(drainingRun&&phase===i?'<em class="pipe-stop">Stop after merge</em>':'');
+      return `<div class="${cls}"><span>${num}</span><b>${label}</b>${badge}</div>`;
     }).join('');
+    if(document.documentElement.lang==='vi')translateTree($('pipeline'));
   }
   renderRoles(d,status);
   const name=d.runs.active_workspace.title.replace(/^Shared Message Board\s*[-—:]?\s*/,'');
@@ -1559,7 +1585,7 @@ function render(d){
   if(d.worker_error && latest.worker_error!==d.worker_error)tell(d.worker_error);
   const gate=d.account_gate||{};
   let engine='HUD idle', engineCls='status';
-  if(d.paused){engine='Paused';engineCls='status warn';}
+  if(d.paused){engine='Paused';engineCls=drainingRun?'status warn is-draining':'status warn';}
   else if(d.running){engine='Running';engineCls='status';}
   else if(simActive){engine='Simulating';engineCls='status warn';}
   else if(!gate.demo && gate.ready){engine='Ready to run';engineCls='status';}
@@ -1580,6 +1606,7 @@ function render(d){
   pauseBtn.disabled=!pauseActive;
   pauseBtn.classList.toggle('is-idle',!pauseActive);
   pauseBtn.classList.toggle('is-paused',!!d.paused);
+  pauseBtn.classList.toggle('is-draining',drainingRun);
   pauseBtn.classList.toggle('is-live',!!d.running&&!d.paused);
   const pauseText=d.paused?'Resume':'Pause';
   if(pauseBtn.dataset.src!==pauseText){
@@ -1587,7 +1614,7 @@ function render(d){
     pauseBtn.textContent=pauseText;
     if(document.documentElement.lang==='vi')translateTree(pauseBtn);
   }
-  const pauseTitle=pauseActive?(d.paused?'Resume the active run':'Pause after the current step'):(simActive?'Pause applies only to active runs, not live simulation':'Pause is available while a run is active');
+  const pauseTitle=pauseActive?(drainingRun?'Cancel pause and continue after this round':(d.paused?'Resume the active run':'Pause after the current step')):(simActive?'Pause applies only to active runs, not live simulation':'Pause is available while a run is active');
   const pauseTitleKey=document.documentElement.lang+':'+pauseTitle;
   if(pauseBtn.dataset.titleKey!==pauseTitleKey){pauseBtn.dataset.titleKey=pauseTitleKey;pauseBtn.title=tr(pauseTitle);}
   renderRunOptions(d);
@@ -3236,7 +3263,7 @@ const vi={
  'Demo chat · simulated replies':'Trò chuyện mô phỏng','Demo · Read-only':'Mô phỏng · Chỉ đọc','idle':'nghỉ','Demo':'Mẫu','local':'Cục bộ','host':'Máy chủ',
  'Active project':'Dự án hiện tại','Connect AI (MCP)':'Kết nối AI (MCP)','Accounts & Roles':'Tài khoản & Vai trò',
  'Open Live App':'Mở ứng dụng','Demo only':'Chỉ mô phỏng','HUD idle':'Đang nghỉ','Ready to run':'Sẵn sàng','Sign in':'Đăng nhập','Accounts OK':'Đã đăng nhập',
- 'Pause':'Tạm dừng','Resume':'Tiếp tục','Paused':'Đã tạm dừng','PAUSED':'TẠM DỪNG','Running':'Đang chạy','Simulating':'Đang mô phỏng','Simulating…':'Đang mô phỏng…','Run paused.':'Đã tạm dừng lượt chạy.','Run resumed.':'Đã tiếp tục lượt chạy.','Connecting':'Đang kết nối','Offline':'Mất kết nối',
+ 'Pause':'Tạm dừng','Resume':'Tiếp tục','Paused':'Đã tạm dừng','PAUSED':'TẠM DỪNG','FINISHING TURN':'ĐANG CHỐT LƯỢT','TURN DONE':'✓ XONG LƯỢT','Stop after merge':'Dừng sau bước Gộp','Cancel pause and continue after this round':'Hủy tạm dừng và tiếp tục sau vòng này','Running':'Đang chạy','Simulating':'Đang mô phỏng','Simulating…':'Đang mô phỏng…','Run paused.':'Đã tạm dừng lượt chạy.','Run resumed.':'Đã tiếp tục lượt chạy.','Connecting':'Đang kết nối','Offline':'Mất kết nối',
  'Pause is available while a run is active':'Chỉ tạm dừng được khi hệ thống đang chạy','Pause applies only to active runs, not live simulation':'Tạm dừng chỉ áp dụng cho lượt chạy thật, không áp dụng khi mô phỏng','Pause after the current step':'Tạm dừng sau bước hiện tại','Resume the active run':'Tiếp tục lượt chạy đang tạm dừng',
  'Saved Projects':'Kho dự án','archived':'đã lưu','Status page':'Trang trạng thái','Current project':'Dự án hiện tại','Saved project':'Dự án đã lưu',
  'This project is running. Switching here waits for the current turn to finish.':'Dự án đang chạy. Nếu đổi tại đây, hệ thống sẽ đợi lượt hiện tại kết thúc.',

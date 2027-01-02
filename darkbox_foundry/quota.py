@@ -676,7 +676,7 @@ def probe_codex_rate_limits(profile_dir, *, binary="codex", timeout_sec: float =
         assert proc.stdin is not None
         for req in (
             {"jsonrpc": "2.0", "id": 1, "method": "initialize",
-             "params": {"clientInfo": {"name": "darkbox-foundry", "version": "0.4.5"}}},
+             "params": {"clientInfo": {"name": "darkbox-foundry", "version": "0.4.6"}}},
             {"jsonrpc": "2.0", "method": "initialized", "params": {}},
             {"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}},
         ):

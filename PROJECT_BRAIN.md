@@ -1,8 +1,12 @@
-# DarkBox Foundry 0.4.5
+# DarkBox Foundry 0.4.6
 
-## Full Council Feedback, Chief-of-Staff Command Advisor & Relay Token Telemetry
+## Hard Box Free Brains, Bidirectional SSH Hard Skills, 3-State Pause HUD & Council Hardening
 
 ### Verified Features
+
+- **v0.4.6 Release Consolidation — 3-State Pause Visual State Machine & Double-Bezel HUD Polish (`hud.py`, `pyproject.toml`, `README*.md`, installers, verified 2027-01-02):**
+  - Added distinct 3-state visual pause UX to `hud.py`: (1) Active running (`working`, glowing border + `scanSweep` + `WORKING`/`ĐANG CHẠY`); (2) Draining/finishing current turn (`running && paused`: still-running worker cards switch to dashed amber `#f59e0b` border with calm `@keyframes drainBreath` pulse, live ticking timer, and `FINISHING TURN`/`ĐANG CHỐT LƯỢT`; finished siblings flip to static emerald `turn-done` `TURN DONE`/`✓ XONG LƯỢT`; pipeline highlights `Stop after merge`/`Dừng sau bước Gộp` and dims downstream steps); (3) Fully paused (`!running && paused`: calm static `paused-idle` cards, zero motion, frozen timers).
+  - Upgraded `section`/`dialog`/`.role-card` double-bezel dark surface depth and hover elevation without increasing `#pilot`/`#shots` heights, bumped package/installers/READMEs to `v0.4.6`, and tagged official GitHub Release `v0.4.6`.
 
 - **3-Layer "Hard Box, Free Brains" Autonomous Mindset Upgrade (`sandbox.py`, `judge.py`, `advisor.py`, `rules/AGENTS.example.md`, verified 2027-01-02):**
   - Restored DarkBox's core autonomy philosophy across ALL 3 layers while preserving hard outer security & verification walls: (1) **Workers** (`build_peer_prompt` + `AGENTS.example.md`) shifted from passive ticket-takers to autonomous Principal Engineers with mandatory cross-module **Ripple Trace** + `>=3` adversarial edge-case probes beyond the brief + lightweight peer file coordination; (2) **Zone 2 Judges** (`build_judge_prompt`, both `blind_user_trial` and technical) elevated from checklist graders to first-principles adversarial Principal Engineers hunting cross-module ripple bugs, fragile assumptions, and user-breaking edge cases; (3) **Command Advisor** (`advisor.py`) elevated from file-by-file traffic cop to outcome-driven Chief Architect (`Hard Box, Free Brains`, lightweight file-collision guardrails only, never micromanaging line-by-line edits).
