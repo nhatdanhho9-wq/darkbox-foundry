@@ -21,6 +21,7 @@ from .accounts import write_toml_atomic
 from .doctor import run_doctor
 from .hud_address import bind_host, client_host, hud_url
 from .mcp_oauth import MCPOAuthProvider
+from .settings import MAX_ROUNDS
 from .http_body import read_http_body
 
 PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
@@ -66,7 +67,7 @@ def resolve_token(host, ops, token=None):
     return token
 
 
-LIMITS = {"max_rounds": (1, 1000), "round_timeout_sec": (1, 86400),
+LIMITS = {"max_rounds": (1, MAX_ROUNDS), "round_timeout_sec": (1, 86400),
           "judge_timeout_sec": (60, 1200), "verify_timeout_sec": (60, 1800),
           "pass_threshold": (0, 100), "consensus_quorum": (1, 100)}
 CHOICES = {"ui_language": ("en", "vi"), "report_language": ("en", "vi"),
@@ -426,7 +427,7 @@ class MCPServer:
             return self.api("live")["capabilities"]
         if name == "darkbox_directive" or (name == "darkbox_run_control" and action == "start"):
             rounds = args.get("extra_rounds", 1) if action == "start" else args.get("trigger_rounds", 0)
-            if not (int(action == "start") <= rounds <= 12):
+            if not (int(action == "start") <= rounds <= MAX_ROUNDS):
                 raise ValueError("Round count outside limit")
             message = args.get("message", "Start requested by Commander.")
             epoch = self.api("live")["project_epoch"]
@@ -483,7 +484,8 @@ class MCPServer:
             health = run_doctor(probe_versions=False)
             return {"isolation": live["isolation"], **self.accounts("check", {}),
                     **{k: health.get(k) for k in ("docker_daemon_running", "docker_image_built", "detected_slots")}}
-        data = {k: live.get(k) for k in ("backend", "running", "paused", "preview_url", "capabilities",
+        data = {k: live.get(k) for k in ("backend", "running", "paused", "resume_stage", "resume_round",
+                                        "remaining_rounds", "preview_url", "capabilities",
                                         "builders", "judges", "advisor_agent", "advisor_quota",
                                         "separate_boxes", "live_status", "account_gate", "worker_error",
                                         "ui_language", "report_language")}

@@ -63,6 +63,18 @@ class AccountGateTests(unittest.TestCase):
             self.assertTrue(home_gate["ready"])
             self.assertEqual(home_gate["label"], "Accounts OK")
 
+    def test_custom_cli_has_no_vendor_login_and_cannot_mask_missing_vendor(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            peer = AgentSpec("Host", "custom", str(root / "cli"), binary=sys.executable)
+            gate = roster_account_gate(backend="local", builders=[peer], judges=[], home_dir=root)
+            self.assertEqual((gate["ready"], gate["required"], gate["logged_in"]), (True, 0, 0))
+            self.assertEqual(gate["label"], "Custom CLI")
+            vendor = AgentSpec("Review", "codex", str(root / "empty"))
+            mixed = roster_account_gate(backend="local", builders=[peer], judges=[vendor], home_dir=root)
+            self.assertEqual((mixed["ready"], mixed["required"], mixed["missing"]), (False, 1, ["Review"]))
+            self.assertFalse(roster_account_gate(backend="local", builders=[], judges=[])["ready"])
+
     def test_agy_slot_command_uses_its_own_server(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)

@@ -48,6 +48,25 @@ class ProjectEpochRetry(unittest.TestCase):
         self.assertEqual(code, 200)
         return state
 
+    @unittest.skipUnless(os.name == "posix", "POSIX links")
+    def test_linked_board_never_feeds_live_or_receives_operator_writes(self):
+        board = self.ws / "BOARD.md"
+        outside = self.ws.parent / "outside"
+        outside.write_text("outside sentinel")
+        for kind in ("symlink", "hardlink", "dangling"):
+            with self.subTest(kind=kind):
+                board.unlink()
+                if kind == "hardlink":
+                    board.hardlink_to(outside)
+                else:
+                    board.symlink_to(outside if kind == "symlink" else self.ws.parent / "missing")
+                self.assertNotIn("outside sentinel", json.dumps(self.live()))
+                status, result = self.request("inject", dict(project_epoch=self.epoch, message="note"))
+                self.assertEqual(status, 409)
+                self.assertFalse(result["ok"])
+                self.assertEqual(outside.read_text(), "outside sentinel")
+                self.assertFalse((self.ws.parent / "missing").exists())
+
     def test_live_does_not_walk_ignored_trees_while_holding_switch_lock(self):
         hidden = [self.ws / ".git", self.ws / "sub" / "node_modules", self.ws / ".cache"]
         for path in hidden:
@@ -82,6 +101,37 @@ class ProjectEpochRetry(unittest.TestCase):
             with urlopen(self.base + "img?path=alias.png", timeout=5):
                 self.fail("image alias accepted")
         self.assertEqual(rejected.exception.code, 404)
+
+    def test_malformed_checkpoint_cannot_launch_or_disconnect_resume(self):
+        checkpoint = self.pause.with_name("pause_checkpoint.json")
+        for raw in ("null", "[]", "{", '{"next_stage":"layer1_council","builders":[{}]}', " " * 1_100_000):
+            self.pause.write_text("paused_from_hud\n")
+            checkpoint.write_text(raw)
+            code, body = self.request("toggle-pause", dict(project_epoch=self.epoch, paused=False))
+            self.assertEqual((code, body["paused"], body["judge_started"]), (200, False, False))
+            self.assertFalse(checkpoint.exists())
+
+    def test_resume_during_worker_teardown_consumes_checkpoint_once(self):
+        from darkbox_foundry.sandbox import _write_pause_checkpoint
+        self.running.set()
+        self.pause.write_text("paused_from_hud\n")
+        _write_pause_checkpoint(self.pause.parent, "layer1_council", 1, 0,
+                                [{"agent": "Alpha", "ok": False, "rc": 42}])
+        self.assertEqual(self.live()["resume_stage"], "layer1_council")
+        with patch("darkbox_foundry.sandbox.run_hybrid_judge", return_value={
+            "layer1": {"checks": {}, "builders": [{"agent": "Alpha", "ok": False, "rc": 42}]}, "layer2": {"skipped": True, "reason": "layer1_failed"}, "final_score": 0, "final_pass": False,
+        }) as judge:
+            for _ in range(2):
+                code, result = self.request("toggle-pause", dict(project_epoch=self.epoch, paused=False))
+                self.assertEqual((code, result["paused"]), (200, False))
+            judge.assert_not_called()
+            self.running.clear()
+            deadline = time.monotonic() + 5
+            while (not judge.called or self.live()["running"]) and time.monotonic() < deadline:
+                time.sleep(.04)
+            judge.assert_called_once()
+            self.assertEqual(judge.call_args.kwargs["builder_results"][0]["rc"], 42)
+            self.assertFalse(self.pause.with_name("pause_checkpoint.json").exists())
 
     def test_bad_epochs_fail_before_archive_lookup_or_pause(self):
         self.running.set()

@@ -31,7 +31,7 @@ import time
 import urllib.parse
 import uuid
 import zipfile
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 
 def _git_command(workspace_dir: pathlib.Path, *args: str) -> List[str]:
@@ -206,12 +206,57 @@ def _untracked_generated_brain(workspace_dir: pathlib.Path) -> bool:
     return bool(expected) and current == expected
 
 
+def _single_file(info: os.stat_result) -> bool:
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+
+
+def board_is_safe(workspace_dir: pathlib.Path) -> bool:
+    try:
+        return _single_file((workspace_dir / "BOARD.md").lstat())
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def _report_opener(path: str, flags: int) -> int:
+    """Reject links and special files before reading or appending to a report."""
+    try:
+        before = os.lstat(path)
+    except FileNotFoundError:
+        before = None
+        flags |= os.O_EXCL
+    if before is not None and not _single_file(before):
+        raise ValueError("Unsafe report file")
+    fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+    try:
+        actual = os.fstat(fd)
+        if not _single_file(actual) or (before is not None and not os.path.samestat(before, actual)):
+            raise ValueError("Report file changed while opening")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read_board(workspace_dir: pathlib.Path, *, strict: bool = False) -> str:
+    try:
+        with open(workspace_dir / "BOARD.md", encoding="utf-8", errors="ignore", opener=_report_opener) as fh:
+            return fh.read()
+    except (ValueError, OSError):
+        if strict:
+            raise
+        return ""
+
+
 def _initialize_project(workspace_dir: pathlib.Path, run_title: str, agent_count: int) -> None:
     workspace_dir.mkdir(parents=True, exist_ok=True)
     (workspace_dir / "inbox").mkdir(exist_ok=True)
     (workspace_dir / "outbox").mkdir(exist_ok=True)
 
     board = workspace_dir / "BOARD.md"
+    if not board_is_safe(workspace_dir):
+        raise ValueError("Unsafe BOARD.md")
     if not board.is_file():
         now_s = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         board.write_text(
@@ -281,8 +326,23 @@ def _check_profile_history(root: pathlib.Path, *, commit: str = "") -> None:
         raise ValueError("Check Git history for credential or profile directories before importing or publishing.")
 
 
+def _resolve_profile_fingerprints(
+    profile_dirs: Sequence[pathlib.Path] = (),
+    fingerprints: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    if fingerprints is not None:
+        return fingerprints
+    if not profile_dirs:
+        return None
+    from .judge import collect_profile_fingerprints
+
+    return collect_profile_fingerprints([pathlib.Path(p).expanduser() for p in profile_dirs if p])
+
+
 def _commit_workspace(workspace_dir: pathlib.Path, message: str, *, include_runtime_files: bool = False,
-                      for_push: bool = False) -> int:
+                      for_push: bool = False,
+                      profile_dirs: Sequence[pathlib.Path] = (),
+                      fingerprints: Optional[Dict[str, Any]] = None) -> int:
     """Commit only deliverable changes, returning the number of staged paths."""
     # Match at every depth, including an unborn branch and already staged entries.
     patterns = _protected_patterns(include_runtime_files)
@@ -301,7 +361,12 @@ def _commit_workspace(workspace_dir: pathlib.Path, message: str, *, include_runt
         if for_push:
             # Also cover tracked build outputs and clean-filter results before
             # creating a local commit that would prevent a simple clean retry.
-            _check_push_objects(workspace_dir, run("write-tree").strip().decode("ascii"))
+            eff_fp = _resolve_profile_fingerprints(profile_dirs, fingerprints)
+            _check_push_objects(
+                workspace_dir,
+                run("write-tree").strip().decode("ascii"),
+                fingerprints=eff_fp,
+            )
         run("commit", "-q", "-m", message)
     return count
 
@@ -399,6 +464,8 @@ def _prepare_import(workspace_dir: pathlib.Path, eff_title: str, agent_count: in
     (workspace_dir / "outbox").mkdir(exist_ok=True)
 
     board = workspace_dir / "BOARD.md"
+    if not board_is_safe(workspace_dir):
+        raise ValueError("Unsafe BOARD.md")
     if not board.is_file():
         now_s = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         skip_note = f" Skipped {skipped} cache/symlink/secret entries." if skipped else ""
@@ -629,10 +696,7 @@ def import_uploaded_project(
 
 
 def _read_board_title(workspace_dir: pathlib.Path) -> str:
-    board = workspace_dir / "BOARD.md"
-    if not board.is_file() or board.is_symlink():
-        return ""
-    lines = board.read_text(encoding="utf-8", errors="ignore").splitlines()
+    lines = read_board(workspace_dir).splitlines()
     if not lines:
         return ""
     first = lines[0].lstrip("# ").strip()
@@ -665,10 +729,8 @@ def list_runs(workspace_dir: pathlib.Path, runs_archive_dir: pathlib.Path, arsen
             if d.is_dir() and not d.is_symlink():
                 title = _read_board_title(d) or d.name.replace("_", " ")
                 archived.append({"name": d.name, "path": str(d), "title": title})
-    title = ""
-    if (workspace_dir / "BOARD.md").is_file():
-        lines = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore").splitlines()
-        title = lines[0].lstrip("# ").strip() if lines else ""
+    lines = read_board(workspace_dir).splitlines()
+    title = lines[0].lstrip("# ").strip() if lines else ""
     return {
         "ok": True,
         "active_workspace": {"path": str(workspace_dir), "title": title},
@@ -747,38 +809,113 @@ def prepare_separate_box(
 def inject_board_note(workspace_dir: pathlib.Path, heading: str, message: str) -> None:
     board = workspace_dir / "BOARD.md"
     now_s = dt.datetime.now().strftime("%H:%M:%S %d/%m")
-    with board.open("a", encoding="utf-8") as fh:
+    with open(board, "a", encoding="utf-8", opener=_report_opener) as fh:
         fh.write(f"\n## [{heading} — {now_s}]\n{message.strip()}\n\n")
 
 
-def merge_inbox_and_commit(workspace_dir: pathlib.Path, round_num: int) -> Dict[str, Any]:
-    """Merge `inbox/*.md` into `BOARD.md`, count `STATUS: MISSION_COMPLETE` votes and substantive file changes, then git commit."""
+def _normalize_agent_vote_key(name: str) -> str:
+    return re.sub(r"[-_]+", "-", str(name or "").strip()).casefold()
+
+
+def merge_inbox_and_commit(
+    workspace_dir: pathlib.Path,
+    round_num: int,
+    *,
+    fallback_reports: Optional[Dict[str, str]] = None,
+    valid_agents: Optional[Sequence[str]] = None,
+    redact_fn: Optional[Callable[[str], str]] = None,
+) -> Dict[str, Any]:
+    """Prefer authored reports, redact secrets, merge the inbox into BOARD.md and commit the round."""
+    from .hygiene import redact_secret_patterns
+
+    eff_redact = redact_fn or redact_secret_patterns
     inbox = workspace_dir / "inbox"
     merged_dir = inbox / "_merged"
-    merged_dir.mkdir(parents=True, exist_ok=True)
     board = workspace_dir / "BOARD.md"
+    if inbox.is_symlink() or merged_dir.is_symlink() or not board_is_safe(workspace_dir):
+        raise ValueError("Unsafe symlink in round report paths")
+    merged_dir.mkdir(parents=True, exist_ok=True)
 
-    files = sorted(f for f in inbox.glob("*.md") if f.is_file()) if inbox.is_dir() else []
+    # A case-sensitive guest can preserve the display ID (Alpha) even
+    # though the prompt requests a lower-case filename (alpha).
+    authored = {fp.name.casefold() for fp in inbox.iterdir() if fp.suffix.lower() == ".md"}
+    for agent, report in (fallback_reports or {}).items():
+        if any(c in agent for c in "/\\:"):
+            raise ValueError("Invalid agent ID for round report")
+        path = inbox / f"r{round_num:03d}_{agent.lower()}.md"
+        if path.name.casefold() in authored:
+            continue
+        clean_report = eff_redact(report)
+        try:
+            with path.open("x", encoding="utf-8") as stream:
+                stream.write(clean_report + "\n")
+        except FileExistsError:
+            pass  # An authored report wins, including a concurrent creation.
+
+    allowed_voters: Optional[set[str]] = (
+        {_normalize_agent_vote_key(a) for a in valid_agents if str(a or "").strip()}
+        if valid_agents is not None
+        else None
+    )
+
+    files = sorted(f for f in inbox.iterdir() if f.suffix.lower() == ".md" and _single_file(f.lstat()))
     merged: List[str] = []
+    redacted_files: List[str] = []
     complete_votes: List[str] = []
+    voted: set[str] = set()
+
+    def _archive_report(src_fp: pathlib.Path, clean_content: str, changed: bool, idx: int) -> str:
+        safe_name = src_fp.name
+        if eff_redact(safe_name) != safe_name:
+            safe_name = f"r{round_num:03d}_redacted_{idx:02d}.md"
+            changed = True
+        dest = merged_dir / safe_name
+        if not changed:
+            src_fp.replace(dest)
+            return safe_name
+        with tempfile.NamedTemporaryFile(dir=merged_dir, mode="w", encoding="utf-8", delete=False) as out:
+            tmp = pathlib.Path(out.name)
+            try:
+                out.write(clean_content)
+                out.close()
+                tmp.replace(dest)
+            finally:
+                out.close()
+                tmp.unlink(missing_ok=True)
+        src_fp.unlink(missing_ok=True)
+        return safe_name
 
     if files:
         now_s = dt.datetime.now().strftime("%H:%M:%S %d/%m")
         parts = [f"\n## [Round {round_num:03d} — {now_s}]\n"]
-        for fp in files:
-            txt = fp.read_text(encoding="utf-8", errors="ignore").strip()
+        for idx, fp in enumerate(files):
+            with open(fp, encoding="utf-8", errors="ignore", opener=_report_opener) as fh:
+                raw_txt = fh.read()
+            clean_txt = eff_redact(raw_txt)
+            changed = clean_txt != raw_txt
+            txt = clean_txt.strip()
+            archived_name = _archive_report(fp, clean_txt, changed, idx)
+            if changed or archived_name != fp.name:
+                redacted_files.append(archived_name)
             if not txt:
-                shutil.move(str(fp), str(merged_dir / fp.name))
                 continue
-            stem = re.sub(r"^r\d+_", "", fp.stem)
-            label = stem.replace("_", "-")
-            if re.search(r"STATUS\s*:\s*MISSION_COMPLETE\b", txt, re.IGNORECASE):
+            m = re.fullmatch(r"r(\d+)_(.+)", fp.stem, re.IGNORECASE)
+            round_matches = bool(m and int(m.group(1)) == round_num)
+            raw_stem = m.group(2) if m else re.sub(r"^r\d+_", "", fp.stem)
+            vote_key = _normalize_agent_vote_key(raw_stem)
+            label = eff_redact(raw_stem.replace("_", "-"))
+            if (
+                round_matches
+                and (allowed_voters is None or vote_key in allowed_voters)
+                and vote_key not in voted
+                and re.search(r"STATUS\s*:\s*MISSION_COMPLETE\b", txt, re.IGNORECASE)
+            ):
+                voted.add(vote_key)
                 complete_votes.append(label)
             parts.append(f"### {label}\n{txt[:3500]}\n")
-            merged.append(fp.name)
-            shutil.move(str(fp), str(merged_dir / fp.name))
+            merged.append(archived_name)
         if len(parts) > 1:
-            with board.open("a", encoding="utf-8") as fh:
+            with open(board, "a", encoding="utf-8", opener=_report_opener) as fh:
                 fh.write("\n".join(parts) + "\n")
 
     code_changes = _commit_workspace(workspace_dir, f"round {round_num:03d}")
@@ -786,6 +923,7 @@ def merge_inbox_and_commit(workspace_dir: pathlib.Path, round_num: int) -> Dict[
         "ok": True,
         "merged_count": len(merged),
         "files": merged,
+        "redacted_files": redacted_files,
         "code_changes": code_changes,
         "complete_votes": complete_votes,
     }
@@ -1348,36 +1486,29 @@ def git_pull_workspace(
     }
 
 
-def _check_push_objects(root: pathlib.Path, commit_id: str) -> None:
+def _check_push_objects(
+    root: pathlib.Path,
+    commit_id: str,
+    *,
+    fingerprints: Optional[Dict[str, Any]] = None,
+) -> None:
     """Scan every unique reachable object, even if origin tracking refs are stale."""
-    from .judge import scan_secret_stream
+    from .hygiene import scan_git_objects
+    from .profile_egress import profile_scan_kwargs
 
-    error = "Secret hygiene check blocked push. Could not verify Git history."
-    # Only object IDs cross this pipe. Never parse filenames as line delimiters.
-    listing = _git_command(root, "--no-replace-objects", "rev-list", "--objects", "--no-object-names", commit_id)
-    batch = _git_command(root, "--no-replace-objects", "cat-file", "--batch")
     try:
-        with subprocess.Popen(listing, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as ids:
-            with subprocess.Popen(batch, cwd=root, stdin=ids.stdout, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL) as reader:
-                ids.stdout.close()
-                stream = reader.stdout
-                count = 0
-                while header := stream.readline(128):
-                    fields = header.split()
-                    if len(fields) != 3 or not fields[2].isdigit() or (not count and fields[0] != commit_id.encode()):
-                        raise ValueError(error)
-                    labels = scan_secret_stream(stream, int(fields[2]))
-                    if stream.read(1) != b"\n":
-                        raise ValueError(error)
-                    if labels:
-                        oid = fields[0][:12].decode("ascii")
-                        raise ValueError(f"Secret hygiene check blocked push ({labels[0]} in Git history, object {oid}).")
-                    count += 1
-                if not count or reader.wait() or ids.wait():
-                    raise ValueError(error)
-    except (EOFError, OSError) as exc:
-        raise ValueError(error) from exc
+        hits = scan_git_objects(
+            root,
+            commit_id,
+            git=_git_command(root),
+            check_private_ips=True,
+            **profile_scan_kwargs(fingerprints),
+        )
+    except (EOFError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise ValueError("Secret hygiene check blocked push. Could not verify Git history.") from exc
+    if hits:
+        oid, label = hits[0]
+        raise ValueError(f"Secret hygiene check blocked push ({label} in Git history, object {oid}).")
 
 
 def git_push_workspace(
@@ -1389,23 +1520,43 @@ def git_push_workspace(
     token: str = "",
     include_runtime_files: bool = False,
     allow_local_remote: bool = False,
+    profile_dirs: Sequence[pathlib.Path] = (),
+    fingerprints: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Safely commit code changes (with secret-hygiene gate) and push non-force to Git remote."""
     from .judge import SECRET_PATTERNS, scan_secret_hygiene
+    from .profile_egress import profile_text_contains_secret
 
     if not workspace_dir.is_dir():
         raise ValueError("Workspace directory not found.")
     if not (workspace_dir / ".git").is_dir():
         _git(workspace_dir, "init", "-q", check=False)
 
-    hygiene = scan_secret_hygiene(workspace_dir, check_private_ips=False)
+    eff_fp = _resolve_profile_fingerprints(profile_dirs, fingerprints)
+    hygiene = scan_secret_hygiene(
+        workspace_dir,
+        check_private_ips=True,
+        profile_dirs=profile_dirs,
+        fingerprints=eff_fp,
+    )
     if not hygiene.get("clean"):
-        hits = hygiene.get("hits") or []
-        sample = "; ".join(
-            f"{h.get('file')}:{h.get('rule')}" if isinstance(h, dict) else str(h)
-            for h in hits[:3]
-        )
-        raise ValueError(f"Secret hygiene check blocked push ({len(hits)} hit(s): {sample}). Remove secrets first.")
+        raw_hits = hygiene.get("hits") or []
+        # `_commit_workspace(..., for_push=True)` excludes `_private_name` files (`.env*`, `*.key`, `*.pem`,
+        # `.ssh`, etc.) from Git staging and checks Git history separately; keep blocking every other
+        # forbidden file (`id_rsa`, `.netrc`, `.npmrc`, `.pypirc`, `.p12`, ...) and every content hit.
+        hits = []
+        for h in raw_hits:
+            if isinstance(h, str) and h.startswith("forbidden_secret_file:"):
+                rel = h.split(":", 1)[1]
+                if any(_private_name(part) for part in pathlib.PurePosixPath(rel).parts):
+                    continue
+            hits.append(h)
+        if hits:
+            sample = "; ".join(
+                f"{h.get('file')}:{h.get('rule')}" if isinstance(h, dict) else str(h)
+                for h in hits[:3]
+            )
+            raise ValueError(f"Secret hygiene check blocked push ({len(hits)} hit(s): {sample}). Remove secrets first.")
 
     clean_remote_arg = str(remote_url or "").strip()
     existing = _git(workspace_dir, "remote", "get-url", "origin", capture_output=True, text=True, check=False)
@@ -1430,9 +1581,21 @@ def git_push_workspace(
     eff_branch = _validate_git_branch(target_branch) if target_branch.strip() else f"darkbox/sync-{dt.datetime.now().strftime('%Y%m%d-%H%M')}"
 
     msg = str(commit_message or "").strip()[:160] or f"DarkBox Foundry AI update ({eff_branch})"
-    if any(pattern.search(value) for _, pattern in SECRET_PATTERNS for value in (msg, eff_branch)):
+    if (
+        any(pattern.search(value) for _, pattern in SECRET_PATTERNS for value in (msg, eff_branch))
+        or any(profile_text_contains_secret(value, eff_fp) for value in (msg, eff_branch))
+    ):
         raise ValueError("Secret hygiene check blocked push. Check the branch and commit message.")
-    committed = bool(_commit_workspace(workspace_dir, msg, include_runtime_files=include_runtime_files, for_push=True))
+    committed = bool(
+        _commit_workspace(
+            workspace_dir,
+            msg,
+            include_runtime_files=include_runtime_files,
+            for_push=True,
+            profile_dirs=profile_dirs,
+            fingerprints=eff_fp,
+        )
+    )
     revision = _git(workspace_dir, "rev-parse", "--verify", "HEAD", capture_output=True, text=True)
     if revision.returncode:
         raise ValueError("Nothing to commit in workspace before pushing.")
@@ -1452,7 +1615,7 @@ def git_push_workspace(
     # Even an existing remote ref or a template called .env.example must
     # never exempt a credential directory from the history check.
     _check_profile_history(workspace_dir, commit=commit_id)
-    _check_push_objects(workspace_dir, commit_id)
+    _check_push_objects(workspace_dir, commit_id, fingerprints=eff_fp)
     gh_args = _gh_credential_git_args(remote_raw, token)
     with _ephemeral_git_env(token) as (env, scrub):
         push = _git(
@@ -1491,12 +1654,21 @@ class ZipSecretError(ValueError):
         self.line = line
 
 
-def export_workspace_zip(workspace_dir: pathlib.Path, *, max_bytes: int = 80 * 1024 * 1024) -> bytes:
+def export_workspace_zip(
+    workspace_dir: pathlib.Path,
+    *,
+    max_bytes: int = 80 * 1024 * 1024,
+    profile_dirs: Sequence[pathlib.Path] = (),
+    fingerprints: Optional[Dict[str, Any]] = None,
+) -> bytes:
     """Filter paths, then check the exact bytes archived against the shared secret rules."""
-    from .judge import SECRET_PATTERNS, redact_secret_patterns
+    from .hygiene import SECRET_PATTERNS, scan_payload
+    from .profile_egress import profile_scan_kwargs, redact_profile_text
 
     if not workspace_dir.is_dir():
         raise ValueError("Workspace directory not found.")
+    eff_fp = _resolve_profile_fingerprints(profile_dirs, fingerprints)
+    fp_kwargs = profile_scan_kwargs(eff_fp)
     buf = io.BytesIO()
     total = 0
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -1530,11 +1702,23 @@ def export_workspace_zip(workspace_dir: pathlib.Path, *, max_bytes: int = 80 * 1
                 total += len(payload)
                 if total > max_bytes:
                     raise ValueError("Workspace exceeds 80 MB export limit.")
-                text = payload.decode("utf-8", errors="replace")
-                for label, pattern in SECRET_PATTERNS:
-                    match = pattern.search(text)
-                    if match:
-                        safe_name = redact_secret_patterns(arcname)
-                        raise ZipSecretError(safe_name, text.count("\n", 0, match.start()) + 1, label)
+                safe_name = redact_profile_text(arcname, eff_fp)
+                if safe_name != arcname:
+                    raise ZipSecretError(safe_name, 1, "sensitive_path")
+                hits = scan_payload(
+                    io.BytesIO(payload),
+                    len(payload),
+                    suffix=fp.suffix.lower(),
+                    check_private_ips=True,
+                    **fp_kwargs,
+                )
+                if hits:
+                    member, label = hits[0]
+                    # Locate the first offending line for the HUD only after classification.
+                    pattern = dict(SECRET_PATTERNS).get(label)
+                    text = payload.decode("utf-8", errors="replace") if not member and pattern else ""
+                    match = pattern.search(text) if pattern else None
+                    line = text.count("\n", 0, match.start()) + 1 if match else 1
+                    raise ZipSecretError(safe_name, line, label)
                 zf.writestr(info, payload, compress_type=zipfile.ZIP_DEFLATED)
     return buf.getvalue()

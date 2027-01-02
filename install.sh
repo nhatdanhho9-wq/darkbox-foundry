@@ -123,11 +123,12 @@ No local GUI display detected (\$DISPLAY is empty). Keep the Web HUD bound to 12
 2. On this server (or via Web HUD -> Accounts & Roles -> Sign in on each row),
    sign in at least 2 isolated CLI slots (for example codex-main and codex-slot-2):
   - OpenAI Codex CLI:    codex login --device-auth
-  - Claude Code CLI:     claude login
+  - Claude Code CLI:     claude auth login
   - Antigravity CLI:     agy login --no-browser
   - Grok CLI:            grok login --device-auth
   - OpenCode CLI:        opencode auth login
   Example isolated slot: HOME="\$HOME/.darkbox-profiles/codex-main" codex login --device-auth
+  Claude Code slot: CLAUDE_CONFIG_DIR="\$HOME/.darkbox-profiles/claude-main/.claude" HOME="\$HOME/.darkbox-profiles/claude-main" claude auth login
 EOF
 }
 

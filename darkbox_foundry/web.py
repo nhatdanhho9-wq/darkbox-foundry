@@ -41,12 +41,14 @@ from .judge import (
     run_hybrid_judge,
 )
 from .mcp_server import PROTOCOL_VERSIONS, stdio_entry, validate_patch
-from .sandbox import run_foundry_loop
+from .profile_egress import collect_roster_profile_fingerprints, redact_profile_text
+from .sandbox import clear_pause_state, read_pause_checkpoint, run_foundry_loop
 from .separate_box import SeparateBoxManager
 from .ssh_backend import SSHConfig, parse_ssh_config
 from .workspace import (
     GitHubDeviceLoginManager,
     _private_name,
+    board_is_safe,
     ensure_arsenal,
     export_workspace_zip,
     ZipSecretError,
@@ -59,6 +61,7 @@ from .workspace import (
     inject_board_note,
     list_runs,
     prepare_separate_box,
+    read_board,
     resolve_archived_run,
     switch_run,
     workspace_git_status,
@@ -96,7 +99,7 @@ def _safe_workspace_path(workspace_dir: pathlib.Path, rel: str) -> Optional[path
             target /= part
             if target.is_symlink():
                 return None
-        if target.resolve().is_relative_to(root) and target.is_file():
+        if target.resolve().is_relative_to(root) and target.is_file() and target.stat().st_nlink == 1:
             return target
     except (OSError, RuntimeError, ValueError):
         return None
@@ -111,11 +114,15 @@ def _collect_workspace_state(
     runs_archive_dir: pathlib.Path,
     arsenal_dir: pathlib.Path,
     ops_room_dir: pathlib.Path,
+    fingerprints: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     pause_file = ops_room_dir / "PAUSE_FOUNDRY"
-    board_md = ""
-    if (workspace_dir / "BOARD.md").is_file():
-        board_md = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore")[-40000:]
+    paused = pause_file.exists()
+    checkpoint = read_pause_checkpoint(ops_room_dir) if paused else {}
+    raw_board = read_board(workspace_dir)
+    if backend != "demo":
+        raw_board = redact_profile_text(raw_board, fingerprints)
+    board_md = raw_board[-40000:]
 
     screenshots: List[str] = []
     files: List[str] = []
@@ -135,7 +142,7 @@ def _collect_workspace_state(
                     info = path.lstat()
                 except FileNotFoundError:
                     continue
-                if stat.S_ISREG(info.st_mode):
+                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
                     all_files.append((info.st_mtime, path))
         for _, fp in sorted(all_files, reverse=True):
             rel = fp.relative_to(workspace_dir).as_posix()
@@ -152,9 +159,35 @@ def _collect_workspace_state(
         if vs:
             try:
                 latest_verdict = json.loads(vs[-1].read_text(encoding="utf-8"))
-                # Keep a bounded transcript in the HTTP body. The verdict file keeps the full log.
+                # Redact profile & pattern secrets BEFORE bounding the HTTP transcript.
                 layer = latest_verdict.get("layer1") or {}
-                evidence = layer.get("verification")
+                evidence = layer.get("verification") if isinstance(layer, dict) else None
+                if backend != "demo":
+                    if isinstance(layer, dict):
+                        if isinstance(evidence, dict):
+                            for key in ("stdout", "stderr"):
+                                if key in evidence and isinstance(evidence[key], str):
+                                    evidence[key] = redact_profile_text(evidence[key], fingerprints)
+                        if isinstance(layer.get("verify_tail"), str):
+                            layer["verify_tail"] = redact_profile_text(layer["verify_tail"], fingerprints)
+                        checks = layer.get("checks")
+                        if isinstance(checks, dict) and isinstance(checks.get("secret_hits"), list):
+                            checks["secret_hits"] = [
+                                redact_profile_text(str(item), fingerprints) for item in checks["secret_hits"]
+                            ]
+                    l2 = latest_verdict.get("layer2")
+                    if isinstance(l2, dict) and isinstance(l2.get("judges"), list):
+                        for jrow in l2["judges"]:
+                            if not isinstance(jrow, dict):
+                                continue
+                            if isinstance(jrow.get("summary"), str):
+                                jrow["summary"] = redact_profile_text(jrow["summary"], fingerprints)
+                            for list_key in ("blockers", "strengths", "advisories"):
+                                if isinstance(jrow.get(list_key), list):
+                                    jrow[list_key] = [
+                                        redact_profile_text(str(item), fingerprints) for item in jrow[list_key]
+                                    ]
+                # Keep a bounded transcript in the HTTP body. The verdict file keeps the full log.
                 if isinstance(evidence, dict):
                     for key in ("stdout", "stderr"):
                         raw = str(evidence.get(key) or "")
@@ -167,7 +200,10 @@ def _collect_workspace_state(
         "ok": True,
         "name": name,
         "backend": backend,
-        "paused": pause_file.exists(),
+        "paused": paused,
+        "resume_stage": checkpoint.get("next_stage", ""),
+        "resume_round": checkpoint.get("round", 0),
+        "remaining_rounds": checkpoint.get("remaining_rounds", 0),
         "board_md": board_md,
         "screenshots": screenshots,
         "files": files,
@@ -248,12 +284,14 @@ def create_hud_server(
     ui_language: str = "en",
     report_language: str = "en",
     max_rounds: int = 3,
+    stagnation_limit: int = 2,
     consensus_quorum: int = 2,
     round_timeout_sec: int = 1800,
     judge_timeout_sec: int = DEFAULT_JUDGE_TIMEOUT_SEC,
     verify_timeout_sec: int = DEFAULT_VERIFY_TIMEOUT_SEC,
     mcp_token: Optional[str] = None,
     external_running: Optional[threading.Event] = None,
+    external_mission: str = "",
     executor: Callable[..., ExecResult] = run_agent_local,
 ) -> ThreadingHTTPServer:
     from .mcp_server import MCPServer, resolve_token
@@ -267,7 +305,7 @@ def create_hud_server(
     env_config = parse_environment_config(env_config)
     tools = parse_tool_specs(tools)
     languages = {"ui_language": settings.language(ui_language), "report_language": settings.language(report_language)}
-    tuning = dict(max_rounds=max_rounds, consensus_quorum=consensus_quorum,
+    tuning = dict(max_rounds=settings.round_count(max_rounds), consensus_quorum=consensus_quorum,
                   round_timeout_sec=round_timeout_sec, pass_threshold=pass_threshold,
                   judge_timeout_sec=normalize_judge_timeout(judge_timeout_sec),
                   verify_timeout_sec=normalize_verify_timeout(verify_timeout_sec))
@@ -505,12 +543,42 @@ def create_hud_server(
             return (list(builders_list), list(judges_list), pilot,
                     dict(copilot_cfg) if copilot_cfg else None, status)
 
+    def _active_profile_dirs(
+        cur_builders: Sequence[AgentSpec],
+        cur_judges: Sequence[AgentSpec],
+        cur_pilot: Optional[AgentSpec],
+    ) -> List[pathlib.Path]:
+        if backend == "demo":
+            return []
+        return [
+            pathlib.Path(p).expanduser()
+            for agent in (*cur_builders, *cur_judges, *([cur_pilot] if cur_pilot else ()))
+            for p in agent.profile_dirs
+            if p
+        ]
+
+    def _active_profile_fingerprints(
+        cur_builders: Sequence[AgentSpec],
+        cur_judges: Sequence[AgentSpec],
+        cur_pilot: Optional[AgentSpec],
+    ) -> Dict[str, Any]:
+        if backend == "demo":
+            return {}
+        b_dirs = [pathlib.Path(p).expanduser() for b in cur_builders for p in b.profile_dirs]
+        other_dirs = [
+            pathlib.Path(p).expanduser()
+            for agent in (*cur_judges, *([cur_pilot] if cur_pilot else ()))
+            for p in agent.profile_dirs
+        ]
+        return collect_roster_profile_fingerprints(b_dirs, other_dirs)
+
     def state():
         cur_builders, cur_judges, cur_pilot, cur_copilot, status = _roster_snapshot()
+        active_fp = _active_profile_fingerprints(cur_builders, cur_judges, cur_pilot)
         data = _collect_workspace_state(
             name=name, backend=backend, workspace_dir=workspace_dir,
             runs_archive_dir=runs_archive_dir, arsenal_dir=arsenal_dir,
-            ops_room_dir=ops_room_dir,
+            ops_room_dir=ops_room_dir, fingerprints=active_fp,
         )
         data["live_status"] = live.snapshot(ops_room_dir)
         data["stop_reason"] = (worker_state.get("last_result") or {}).get("stop_reason", "")
@@ -673,10 +741,16 @@ def create_hud_server(
     # Old tabs can survive a HUD restart on the same port. Keep the random
     # starting point and subsequent increments exact in JavaScript numbers.
     project_epoch = secrets.randbits(52)
+    workspace_write_seq = 0
+
+    def _mark_workspace_write() -> None:
+        nonlocal workspace_write_seq
+        workspace_write_seq += 1
 
     def _clear_advisor_brief() -> None:
         nonlocal project_epoch
         project_epoch += 1
+        _mark_workspace_write()
         advisor_brief.update({"text": "", "ts": "", "source_verdict_ts": "", "running": False, "error": ""})
         if backend != "demo":
             try:
@@ -744,6 +818,8 @@ def create_hud_server(
                         if brief_epoch != project_epoch:
                             return
                         ctx = state()
+                        ctx["running"] = _running()
+                        start_write_seq = workspace_write_seq
                     ctx["copilot"] = cur_pilot.adapter
                     ctx["judge_backend"] = judge_backend
                     reply = advisor_api.advise(
@@ -753,6 +829,9 @@ def create_hud_server(
                         ops_room_dir=ops_room_dir, mode="executive_brief",
                         judge_backend=judge_backend, report_language=languages["report_language"],
                         allow_oauth_egress=allow_oauth_egress,
+                        tamper_check_valid=lambda: (
+                            not _running() and project_epoch == brief_epoch and workspace_write_seq == start_write_seq
+                        ),
                     )
                     _publish_brief(brief_epoch, ctx, reply)
             except Exception as exc:
@@ -768,15 +847,16 @@ def create_hud_server(
     worker_state: Dict[str, Any] = {"running": False, "last_result": None, "thread": None}
 
     def _infer_current_slug() -> str:
-        if (workspace_dir / "BOARD.md").is_file():
-            first = ((workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore").splitlines() or [""])[0]
+        board = read_board(workspace_dir)
+        if board:
+            first = board.splitlines()[0]
             first = re.sub(r"^#\s*Shared Message Board\s*[-—:]?\s*", "", first, flags=re.IGNORECASE).strip()[:48]
             slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", first).strip("_").lower()
             if slug:
                 return slug
         return "saved_project"
 
-    def _launch_background_rounds(extra_rounds: int) -> bool:
+    def _launch_background_rounds(extra_rounds: int, checkpoint=None) -> bool:
         with worker_lock:
             if not builders_list:
                 return False
@@ -785,15 +865,19 @@ def create_hud_server(
             run_builders = list(builders_list)
             run_language = languages["report_language"]
             limits = dict(tuning)
-            limits["max_rounds"] = max(1, min(int(extra_rounds or tuning["max_rounds"]), 12))
+            limits["max_rounds"] = settings.round_count(extra_rounds or tuning["max_rounds"])
             run_judges = list(judges_list)
+            run_advisor = pilot
             preview.stop()
+            if not checkpoint:
+                clear_pause_state(ops_room_dir)
+            worker_state["resume_pending"] = False
+            if not checkpoint:
+                worker_state["rounds_before_pause"] = []
             worker_state["last_result"] = None
             worker_state["running"] = True
             worker_state["error"] = ""
-        if pause_file.exists():
-            pause_file.unlink()
-        (ops_room_dir / "pause_checkpoint.json").unlink(missing_ok=True)
+            _mark_workspace_write()
 
         def _bg() -> None:
             try:
@@ -801,17 +885,24 @@ def create_hud_server(
                 brief = ""
                 if mission.is_file() and not mission.is_symlink() and mission.stat().st_size <= 1_000_000:
                     brief = mission.read_text(encoding="utf-8", errors="replace")
+                if checkpoint and external_mission and project_epoch == initial_epoch:
+                    brief = external_mission
                 res = run_foundry_loop(
                     mission_text=brief, report_language=run_language, **limits,
+                    resume_checkpoint=checkpoint, stagnation_limit=stagnation_limit,
+                    checkpoint_before_dispatch=True,
                     workspace_dir=workspace_dir,
                     runs_archive_dir=runs_archive_dir,
                     arsenal_dir=arsenal_dir,
                     ops_room_dir=ops_room_dir,
                     builders=run_builders,
                     judges=run_judges,
+                    advisor=run_advisor,
                     rules_file=rules_file,
                     skills_dir=skills_dir,
-                    judge_backend=judge_backend, verify_cmd=_effective_verify_cmd(),
+                    judge_backend=judge_backend,
+                    verify_cmd=(verify_cmd if checkpoint and external_running is not None
+                                and project_epoch == initial_epoch else _effective_verify_cmd()),
                     backend=backend,
                     docker_image=docker_image,
                     docker_network=docker_network,
@@ -822,6 +913,10 @@ def create_hud_server(
                     ssh_config=ssh_config,
                     executor=executor,
                 )
+                if checkpoint and worker_state.get("rounds_before_pause"):
+                    res["rounds"] = worker_state["rounds_before_pause"] + res["rounds"]
+                    res["rounds_completed"] = len(res["rounds"])
+                worker_state["rounds_before_pause"] = res.get("rounds", [])
                 worker_state["last_result"] = res
             except Exception as error:
                 worker_state["error"] = f"Run failed ({type(error).__name__}). Check the server log."
@@ -831,10 +926,20 @@ def create_hud_server(
                 with worker_lock:
                     worker_state["running"] = False
                     worker_state["thread"] = None
+                    # A late Pause may arrive between the terminal verdict and this lock.
+                    stopped = (worker_state["last_result"] or {}).get("stop_reason", "")
+                    held = stopped.startswith("PAUSED_BY_OPERATOR")
+                    if worker_state["error"] and checkpoint and read_pause_checkpoint(ops_room_dir):
+                        # An interrupted review is retryable until the verdict is recorded.
+                        pause_file.touch(exist_ok=True)
+                        worker_state["resume_pending"] = False
+                    elif not held:
+                        clear_pause_state(ops_room_dir)
+                        worker_state["resume_pending"] = False
                     _flush_pending_roles()
-                    if not closed and not worker_state["error"]:
+                    if not closed and not worker_state["error"] and not _resume_if_pending():
                         preview.start()
-                        should_brief = True
+                        should_brief = not held
                 if should_brief:
                     _trigger_auto_brief()
                     _refresh_active_roster_quotas()
@@ -844,6 +949,19 @@ def create_hud_server(
             worker_state["thread"] = bg_thread
         bg_thread.start()
         return True
+
+    def _resume_if_pending() -> str:
+        # Request and teardown both hold worker_lock. Only one may restart the loop.
+        if closed or _running() or not worker_state.pop("resume_pending", False) or pause_file.exists():
+            return ""
+        checkpoint = read_pause_checkpoint(ops_room_dir)
+        if not checkpoint:
+            (ops_room_dir / "pause_checkpoint.json").unlink(missing_ok=True)
+            return ""
+        if not _launch_background_rounds(0, checkpoint):
+            pause_file.touch(exist_ok=True)
+            return ""
+        return checkpoint["next_stage"]
 
     def _launch_judge_only(mode: str = "council") -> bool:
         with worker_lock:
@@ -855,12 +973,12 @@ def create_hud_server(
             pass_thr = int(tuning["pass_threshold"])
             judge_timeout = tuning["judge_timeout_sec"]
             verify_timeout = tuning["verify_timeout_sec"]
+            clear_pause_state(ops_room_dir)
+            worker_state["resume_pending"] = False
             worker_state["last_result"] = None
             worker_state["running"] = True
             worker_state["error"] = ""
-        if pause_file.exists():
-            pause_file.unlink()
-        (ops_room_dir / "pause_checkpoint.json").unlink(missing_ok=True)
+            _mark_workspace_write()
 
         def _bg_judge() -> None:
             pipeline = live.Pipeline(ops_room_dir)
@@ -879,7 +997,6 @@ def create_hud_server(
                     arsenal_dir=arsenal_dir,
                     profile_dirs=builder_profiles,
                     executor=executor,
-                    builder_results=None,
                     pipeline=pipeline,
                     demo=backend == "demo",
                     backend=backend,
@@ -908,6 +1025,8 @@ def create_hud_server(
                     with worker_lock:
                         worker_state["running"] = False
                         worker_state["thread"] = None
+                        clear_pause_state(ops_room_dir)
+                        worker_state["resume_pending"] = False
                         _flush_pending_roles()
                         should_brief = not closed and not worker_state["error"]
                 if should_brief:
@@ -1044,7 +1163,10 @@ def create_hud_server(
                 data["advisor_brief"] = brief_snapshot
                 data["project_epoch"] = active_epoch
                 data["separate_boxes"] = box_manager.list_boxes()
-                data["worker_error"] = worker_err or preview_err
+                data["worker_error"] = redact_profile_text(
+                    worker_err or preview_err,
+                    _active_profile_fingerprints(*_roster_snapshot()[:3]),
+                ) if backend != "demo" and (worker_err or preview_err) else (worker_err or preview_err)
                 data["isolation"] = describe_isolation(
                     backend=backend,
                     docker_network=docker_network,
@@ -1136,7 +1258,18 @@ def create_hud_server(
                         if "project_epoch" in qs and qs["project_epoch"] != [str(project_epoch)]:
                             self._send(409, b'{"ok":false,"error":"PROJECT_CHANGED"}', "application/json")
                             return
-                        raw_zip = export_workspace_zip(workspace_dir)
+                        _flush_pending_roles()
+                        active_dirs = _active_profile_dirs(list(builders_list), list(judges_list), pilot)
+                        active_fp = (
+                            _active_profile_fingerprints(list(builders_list), list(judges_list), pilot)
+                            if backend != "demo"
+                            else None
+                        )
+                        raw_zip = export_workspace_zip(
+                            workspace_dir,
+                            profile_dirs=active_dirs,
+                            fingerprints=active_fp,
+                        )
                         slug = _infer_current_slug() or "workspace"
                 except ZipSecretError as exc:
                     self._send(400, json.dumps({"ok": False, "error": str(exc), "file": exc.filename,
@@ -1160,7 +1293,12 @@ def create_hud_server(
                     self._send(404, b'{"ok":false,"error":"not_found"}', "application/json")
                     return
                 with fp.open(encoding="utf-8", errors="replace") as stream:
-                    content = stream.read(120000)
+                    content = stream.read(120512)
+                if backend != "demo":
+                    cur_builders, cur_judges, cur_pilot, _, _ = _roster_snapshot()
+                    active_fp = _active_profile_fingerprints(cur_builders, cur_judges, cur_pilot)
+                    content = redact_profile_text(content, active_fp, include_patterns=False)
+                content = content[:120000]
                 self._send(200, json.dumps({"ok": True, "path": rel, "content": content}, ensure_ascii=False).encode("utf-8"), "application/json")
                 return
             if parsed.path == "/api/img":
@@ -1277,6 +1415,7 @@ def create_hud_server(
                     tools = updated
                     env_config = dataclasses.replace(env_config, **overrides)
             caps = _capabilities(refresh=True)
+            _mark_workspace_write()
             write_capability_map(workspace_dir, caps)
             return dict(ok=True, tools_online=caps["tools_online"], tools_total=caps["tools_total"],
                         saved_to_disk=persistent and path != "/api/capabilities/refresh")
@@ -1313,7 +1452,7 @@ def create_hud_server(
                 body = json.loads(self.rfile.read(n) or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError
-                rounds = int(body.get("extra_rounds") or tuning["max_rounds"])
+                rounds = body.get("extra_rounds", tuning["max_rounds"])
             except (ValueError, TypeError, OverflowError):
                 self._send(400, b'{"ok":false,"error":"invalid_request"}', "application/json")
                 return
@@ -1373,6 +1512,8 @@ def create_hud_server(
                                 self._send(409, b'{"ok":false,"error":"PROJECT_CHANGED"}', "application/json")
                                 return
                             context = state()
+                            context["running"] = _running()
+                            start_write_seq = workspace_write_seq
                         if backend != "demo":
                             context["copilot"] = cur_pilot.adapter
                         context["judge_backend"] = judge_backend
@@ -1383,6 +1524,9 @@ def create_hud_server(
                             mode="executive_brief" if is_brief else "chat",
                             judge_backend=judge_backend, report_language=languages["report_language"],
                             allow_oauth_egress=allow_oauth_egress,
+                            tamper_check_valid=lambda: (
+                                not _running() and project_epoch == request_epoch and workspace_write_seq == start_write_seq
+                            ),
                         )
                         if is_brief:
                             current = _publish_brief(request_epoch, context, reply)
@@ -1394,12 +1538,15 @@ def create_hud_server(
                         return
                     payload = dict(ok=True, reply=reply, label=context["copilot"], mode="executive_brief" if is_brief else "chat")
                     self._send(200, json.dumps(payload).encode(), "application/json")
-                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                    hint = (
-                        "Command Advisor CLI failed in host mode. Check the CLI login, binary on PATH, and network."
-                        if judge_backend == "host"
-                        else "Check the Docker image, CLI login and network."
-                    )
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                    if "ADVISOR_READONLY_VIOLATION" in str(exc):
+                        hint = "Command Advisor read-only guard blocked a workspace modification."
+                    else:
+                        hint = (
+                            "Command Advisor CLI failed in host mode. Check the CLI login, binary on PATH, and network."
+                            if judge_backend == "host"
+                            else "Check the Docker image, CLI login and network."
+                        )
                     self._send(502, json.dumps({"ok": False, "error": hint}).encode("utf-8"), "application/json")
                 return
             if parsed.path == "/api/accounts/connect":
@@ -1434,6 +1581,7 @@ def create_hud_server(
                         return
                     try:
                         if parsed.path == "/api/git/pull":
+                            _mark_workspace_write()
                             res = git_pull_workspace(
                                 workspace_dir,
                                 branch=str(body.get("branch") or ""),
@@ -1445,6 +1593,10 @@ def create_hud_server(
                                 else f"Already up to date on {res['branch']} ({res['new_head']})."
                             )
                         else:
+                            _mark_workspace_write()
+                            _flush_pending_roles()
+                            active_dirs = _active_profile_dirs(list(builders_list), list(judges_list), pilot)
+                            active_fp = _active_profile_fingerprints(list(builders_list), list(judges_list), pilot)
                             res = git_push_workspace(
                                 workspace_dir,
                                 target_branch=str(body.get("branch") or ""),
@@ -1452,6 +1604,8 @@ def create_hud_server(
                                 commit_message=str(body.get("commit_message") or ""),
                                 token=str(body.get("token") or ""),
                                 include_runtime_files=bool(body.get("include_runtime_files", False)),
+                                profile_dirs=active_dirs,
+                                fingerprints=active_fp,
                             )
                             res["message"] = f"Pushed {res['head']} to origin/{res['branch']}."
                     except ValueError as exc:
@@ -1506,6 +1660,16 @@ def create_hud_server(
                         )
                     )
                 )
+                if starts_run:
+                    try:
+                        settings.round_count(rounds)
+                    except ValueError as exc:
+                        self._send(400, json.dumps(dict(ok=False, error=str(exc))).encode(), "application/json")
+                        return
+                if (parsed.path in ("/api/start", "/api/judge") or (parsed.path == "/api/inject" and starts_run)):
+                    if pause_file.exists() and read_pause_checkpoint(ops_room_dir):
+                        self._send(409, b'{"ok":false,"error":"Resume the paused run before starting another run or review."}', "application/json")
+                        return
                 if starts_run and not _running():
                     slots = validate_cli_slots(builders_list, judges_list, judge_backend=judge_backend)
                     if not slots["ok"]:
@@ -2267,7 +2431,10 @@ def create_hud_server(
         def _project_activated(self, archived_to: str, cmd=None, restore: str = "") -> bool:
             # Under worker_lock, expire old tabs before any fallible post-switch I/O.
             _clear_advisor_brief()
+            worker_state["rounds_before_pause"] = []
             worker_state["last_result"] = None
+            worker_state["resume_pending"] = False
+            worker_state["error"] = ""
             try:
                 # A timed-out stop must remain effective until the worker exits. The
                 # successful activation may be a later request, including a retry.
@@ -2306,15 +2473,21 @@ def create_hud_server(
                     self._send(400, b'{"ok":false,"error":"empty_message"}', "application/json")
                     return
                 workspace_dir.mkdir(parents=True, exist_ok=True)
+                if not board_is_safe(workspace_dir):
+                    self._send(409, b'{"ok":false,"error":"Use a regular file without links for BOARD.md."}', "application/json")
+                    return
+                _mark_workspace_write()
                 if body.get("update_mission") and not self._save_mission(msg):
                     return
-                inject_board_note(workspace_dir, "HUMAN OPERATOR", msg)
+                try:
+                    inject_board_note(workspace_dir, "HUMAN OPERATOR", msg)
+                except (OSError, ValueError):
+                    self._send(409, b'{"ok":false,"error":"Check write access to BOARD.md and try again."}', "application/json")
+                    return
                 started = _launch_background_rounds(rounds) if body.get("auto_run") else False
                 self._send(200, json.dumps({"ok": True, "engine_started": started}).encode("utf-8"), "application/json")
                 return
             if parsed.path == "/api/start":
-                if pause_file.exists():
-                    pause_file.unlink()
                 started = _launch_background_rounds(rounds)
                 self._send(200, json.dumps({"ok": True, "engine_started": started, "rounds": rounds}).encode("utf-8"), "application/json")
                 return
@@ -2448,43 +2621,66 @@ def create_hud_server(
                     self._send(400, b'{"ok":false,"error":"invalid_pause_state"}', "application/json")
                     return
                 resumed_stage = ""
-                judge_started = False
                 if target and not paused:
-                    pause_file.write_text("paused_from_hud\n", encoding="utf-8")
+                    worker_state["resume_pending"] = False
+                    if not _running():
+                        (ops_room_dir / "pause_checkpoint.json").unlink(missing_ok=True)
+                    with pause_file.open("x", encoding="utf-8") as signal:
+                        signal.write("paused_from_hud\n")
                 elif paused and not target:
-                    pause_file.unlink()
-                    ckpt_file = ops_room_dir / "pause_checkpoint.json"
-                    if not _running() and ckpt_file.is_file() and not ckpt_file.is_symlink():
-                        try:
-                            ckpt = json.loads(ckpt_file.read_text(encoding="utf-8"))
-                        except (OSError, ValueError):
-                            ckpt = {}
-                        ckpt_file.unlink(missing_ok=True)
-                        if ckpt.get("next_stage") == "layer1_council":
-                            judge_started = _launch_judge_only("council")
-                            if judge_started:
-                                resumed_stage = "layer1_council"
+                    pause_file.unlink(missing_ok=True)
+                    worker_state["resume_pending"] = True
+                    resumed_stage = _resume_if_pending()
                 self._send(
                     200,
                     json.dumps({
                         "ok": True,
                         "paused": pause_file.exists(),
                         "resumed_stage": resumed_stage,
-                        "judge_started": judge_started,
+                        "judge_started": resumed_stage == "layer1_council",
+                        "engine_started": bool(resumed_stage),
+                        "running": _running(),
                     }).encode("utf-8"),
                     "application/json",
                 )
                 return
             self._send(404, b'{"ok":false}', "application/json")
 
+    initial_epoch = project_epoch
+
     class HudServer(ThreadingHTTPServer):
         address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
 
+        def finish_foreground(self, result):
+            """Keep run --serve available for Resume until this project finishes."""
+            with worker_lock:
+                worker_state["last_result"] = result
+                worker_state["rounds_before_pause"] = result.get("rounds", [])
+                external_running.clear()
+                if not result.get("stop_reason", "").startswith("PAUSED_BY_OPERATOR"):
+                    clear_pause_state(ops_room_dir)
+                    worker_state["resume_pending"] = False
+                    return result
+                _flush_pending_roles()
+                _resume_if_pending()
+            while True:
+                with worker_lock:
+                    if closed or project_epoch != initial_epoch:
+                        return result
+                    if not _running():
+                        if worker_state.get("error"):
+                            return dict(result, ok=False, error=worker_state["error"])
+                        latest = worker_state["last_result"] or result
+                        if not pause_file.exists() or not read_pause_checkpoint(ops_room_dir):
+                            return latest
+                time.sleep(0.1)
+
         def service_actions(self):
             # run --serve has an external completion event instead of a HUD worker.
-            if external_running is not None and pending_roles_save is not None:
+            if external_running is not None and (pending_roles_save is not None or worker_state.get("resume_pending")):
                 with worker_lock:
                     _flush_pending_roles()
+                    _resume_if_pending()
 
         def _stop_preview(self):
             nonlocal closed

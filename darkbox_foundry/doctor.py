@@ -67,7 +67,7 @@ VENDOR_CATALOG: Tuple[Dict[str, Any], ...] = (
             ".claude.json",
             ".config/claude/credentials.json",
         ),
-        "login_cmd": "claude login",
+        "login_cmd": "claude auth login",
         "install_hint": "npm install -g @anthropic-ai/claude-code",
     },
     {

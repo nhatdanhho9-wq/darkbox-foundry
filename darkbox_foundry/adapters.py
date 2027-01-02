@@ -21,6 +21,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,8 @@ import time
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from .capabilities import EnvironmentConfig, normalize_mount_spec, parse_environment_config
-from .quota import cooldown_seconds, quota_backoff_seconds
+from .contained_copy import copy_contained_hardlink_groups
+from .quota import cooldown_seconds, has_codex_relay_config, profile_quota_status, quota_backoff_seconds
 from .ssh_backend import SSHConfig, build_ssh_command, parse_ssh_config
 
 
@@ -101,13 +103,24 @@ def run_with_failover(executor, spec, prompt, cwd, *, on_slot=None, **kwargs):
             spec._elapsed_sec = round(elapsed, 2)
         finally:
             spec._turn_started = None
+        if result.rc == 42:
+            # A promotion refusal cannot be retried away by a quota message.
+            return dataclasses.replace(result, elapsed_sec=round(elapsed, 2), rate_limited=False)
         is_rl = bool(result.rate_limited or detect_rate_limit(result.stdout, result.stderr))
         # Do not falsely mark a clean rc=0 full agent report as rate-limited just because test logs mention "429"
         if result.ok and len((result.stdout or "").strip()) >= 300:
             is_rl = False
         if not is_rl:
             return dataclasses.replace(result, elapsed_sec=round(elapsed, 2), rate_limited=False)
-        spec._cooldowns[path] = time.monotonic() + cooldown_seconds(f"{result.stderr}\n{result.stdout}")
+        slot_status = profile_quota_status(spec.adapter, path)
+        is_relay = bool(
+            slot_status.get("source") == "relay"
+            or (str(spec.adapter or "").strip().lower() == "codex" and has_codex_relay_config(path))
+        )
+        spec._cooldowns[path] = time.monotonic() + cooldown_seconds(
+            f"{result.stderr}\n{result.stdout}",
+            is_relay=is_relay,
+        )
     spec._active = 0
     detail = ", ".join(dict.fromkeys(skipped_reasons)) if skipped_reasons else "rate limited"
     return ExecResult(False, 75, "", f"Auto-benched ({detail})", round(elapsed, 2), True, [])
@@ -386,6 +399,10 @@ def build_command_and_env(
                 dcmd.extend(["-e", f"{k}={v}"])
         if mount_oauth and adapter == "codex":
             dcmd.extend(["-e", "CODEX_HOME=/profile"])
+        if adapter == "claude":
+            # Pin Claude Code away from a host CLAUDE_CONFIG_DIR. Denied mounts
+            # stay on the empty container home so OAuth files are not read.
+            dcmd.extend(["-e", "CLAUDE_CONFIG_DIR=/profile/.claude" if mount_oauth else "CLAUDE_CONFIG_DIR=/tmp/foundry-no-oauth/.claude"])
         if mount_oauth and adapter == "agy":
             dcmd.extend([
                 "-e", "XDG_CONFIG_HOME=/profile/.config",
@@ -410,6 +427,7 @@ def build_command_and_env(
                 'mkdir -p /tmp/foundry-home && cp -a /profile/. /tmp/foundry-home/ 2>/dev/null || true; '
                 'export HOME=/tmp/foundry-home; '
                 'if [ -n "${CODEX_HOME:-}" ]; then export CODEX_HOME=/tmp/foundry-home; fi; '
+                'if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then export CLAUDE_CONFIG_DIR=/tmp/foundry-home/.claude; fi; '
                 'if [ -n "${XDG_CONFIG_HOME:-}" ]; then '
                 'export XDG_CONFIG_HOME=/tmp/foundry-home/.config '
                 'XDG_DATA_HOME=/tmp/foundry-home/.local/share '
@@ -460,6 +478,9 @@ def build_command_and_env(
         return _wrap(cmd)
 
     if adapter == "claude":
+        # Claude Code reads CLAUDE_CONFIG_DIR before $HOME/.claude. Always pin
+        # the slot so an inherited host value cannot mix two accounts.
+        env["CLAUDE_CONFIG_DIR"] = str(eff_prof / ".claude")
         bin_name = spec.binary or "claude"
         cmd = [bin_name, "-p", prompt, "--output-format", "text"]
         if spec.model:
@@ -525,24 +546,246 @@ def build_command_and_env(
     raise ValueError(f"Unsupported adapter: {spec.adapter!r} (expected codex|grok|claude|agy|opencode|custom)")
 
 
+_SCRATCH_SKIP_NAMES = frozenset({".git", "__pycache__"})
+
+
+def _symlink_target_inside(src_root: pathlib.Path, link: pathlib.Path) -> bool:
+    """True only when the final symlink target stays inside ``src_root``.
+
+    ``realpath`` collapses ``..`` and chained links. An absolute link to ``~/.ssh``
+    or a relative link that leaves the tree is outside, even if an intermediate
+    hop still looks local. Dangling targets are judged by the normalized path.
+    """
+    try:
+        raw = os.readlink(link)
+    except OSError:
+        return False
+    if not raw or "\x00" in raw:
+        return False
+    try:
+        resolved = pathlib.Path(os.path.realpath(link, strict=False))
+    except (OSError, ValueError):
+        return False
+    try:
+        resolved.relative_to(src_root)
+    except ValueError:
+        return False
+    return True
+
+
+def _place_scratch_link(dest: pathlib.Path, target: str) -> None:
+    try:
+        if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+            dest.unlink()
+        elif dest.is_dir():
+            return
+        os.symlink(target, dest)
+    except OSError:
+        return
+
+
 def _copy_tree_for_scratch(src: pathlib.Path, dst: pathlib.Path) -> None:
-    """Copy a host tree into a Zone 1 scratch dir. Skip VCS metadata."""
+    """Copy a host tree into a Zone 1 scratch dir without following symlinks.
+
+    External and dangling-outside links are omitted. Their bytes are never
+    materialized, so a later Docker OAuth mount cannot receive ``~/.ssh`` or
+    ``~/.aws`` content and promote it when the secret scanner misses the shape.
+    Internal links are recreated as links. ``.git`` and ``__pycache__`` are skipped.
+    Only copy a multiply-linked inode if all its names are in the included tree.
+    Sockets, FIFOs, and device nodes are skipped.
+    """
     dst.mkdir(parents=True, exist_ok=True)
-    if src.is_dir():
-        shutil.copytree(
-            src,
-            dst,
-            dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns(".git", "__pycache__"),
-        )
+    if not src.is_dir():
+        return
+    src_root = src.resolve()
+    aliases = {}
+    for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
+        current = pathlib.Path(dirpath)
+        out_dir = dst / current.relative_to(src)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        kept: List[str] = []
+        for name in dirnames:
+            if name in _SCRATCH_SKIP_NAMES:
+                continue
+            cand = current / name
+            try:
+                st = cand.lstat()
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                if _symlink_target_inside(src_root, cand):
+                    _place_scratch_link(out_dir / name, os.readlink(cand))
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                kept.append(name)
+        dirnames[:] = kept
+        for name in filenames:
+            if name in _SCRATCH_SKIP_NAMES:
+                continue
+            src_fp = current / name
+            dst_fp = out_dir / name
+            try:
+                st = src_fp.lstat()
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                if _symlink_target_inside(src_root, src_fp):
+                    _place_scratch_link(dst_fp, os.readlink(src_fp))
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            if st.st_nlink > 1:
+                aliases.setdefault((st.st_dev, st.st_ino), []).append((src_fp, dst_fp, st))
+                continue
+            shutil.copy2(src_fp, dst_fp, follow_symlinks=False)
+    copy_contained_hardlink_groups(aliases)
     if hasattr(os, "geteuid") and os.geteuid() == 0:
-        for dirpath, _dirnames, filenames in os.walk(dst):
-            os.chmod(dirpath, 0o777)
+        for dirpath, _dirnames, filenames in os.walk(dst, followlinks=False):
+            try:
+                os.chmod(dirpath, 0o777)
+            except OSError:
+                pass
             for name in filenames:
+                fp = os.path.join(dirpath, name)
                 try:
-                    os.chmod(os.path.join(dirpath, name), 0o666)
+                    if os.path.islink(fp):
+                        continue
+                    os.chmod(fp, 0o666 | (os.lstat(fp).st_mode & 0o111))
                 except OSError:
                     pass
+
+
+_ENCLAVE_PROFILE_SKIP_DIRS = frozenset({
+    "brain", "conversations", "cache", "caches", "gpucache", "code cache",
+    "extensions", "browser", "crashes", "crashpad", "log", "logs",
+    "media_cas", "persistent_terminals", "updater", "sessions",
+    "indexeddb", "local storage", "session storage", "blob_storage",
+    "service worker", "webrtc_logs", "site characteristics", "history",
+    "telemetry", "updates", "backups", ".foundry-backups",
+})
+
+
+def _needs_uid_10001_staging(
+    path: pathlib.Path,
+    *,
+    skip_dirs: frozenset[str] = frozenset(),
+    case_insensitive_skip: bool = False,
+) -> bool:
+    """Return True on POSIX when container UID 10001 lacks read/traverse bits on `path`."""
+    if os.name != "posix" or not hasattr(os, "geteuid") or os.geteuid() == 10001:
+        return False
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode):
+        return False
+    if (st.st_mode & 0o005) != 0o005:
+        return True
+    for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
+        dp = pathlib.Path(dirpath)
+        kept_dirs: List[str] = []
+        for d in dirnames:
+            key = d.lower() if case_insensitive_skip else d
+            if key in skip_dirs:
+                continue
+            cand = dp / d
+            try:
+                dst = cand.lstat()
+            except OSError:
+                continue
+            if stat.S_ISLNK(dst.st_mode):
+                continue
+            if stat.S_ISDIR(dst.st_mode):
+                if (dst.st_mode & 0o005) != 0o005:
+                    return True
+                kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+        for fname in filenames:
+            try:
+                fst = (dp / fname).lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(fst.st_mode) and (fst.st_mode & 0o004) != 0o004:
+                return True
+    return False
+
+
+def _stage_enclave_tree(
+    src: pathlib.Path,
+    dst: pathlib.Path,
+    *,
+    skip_dirs: frozenset[str] = frozenset(),
+    case_insensitive_skip: bool = False,
+) -> None:
+    """Copy `src` into a UID-10001-readable tree inside a private 0700 staging parent.
+
+    Preserves symlinks without following them, skips non-regular special files
+    (sockets/FIFOs), preserves executable bits (0755 vs 0644), and leaves host
+    source permissions completely untouched. Hard-linked inodes are copied only
+    when every name is inside this walk.
+    """
+    dst.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        os.chmod(dst, 0o755)
+    aliases: dict = {}
+    for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
+        dp = pathlib.Path(dirpath)
+        rel = dp.relative_to(src)
+        out_dir = dst / rel
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if os.name == "posix":
+            os.chmod(out_dir, 0o755)
+        kept_dirs: List[str] = []
+        for d in dirnames:
+            key = d.lower() if case_insensitive_skip else d
+            if key in skip_dirs:
+                continue
+            cand = dp / d
+            try:
+                lst = cand.lstat()
+            except OSError:
+                continue
+            if stat.S_ISLNK(lst.st_mode):
+                try:
+                    os.symlink(os.readlink(cand), out_dir / d)
+                except OSError:
+                    pass
+                continue
+            if stat.S_ISDIR(lst.st_mode):
+                kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+        for fname in filenames:
+            src_fp = dp / fname
+            dst_fp = out_dir / fname
+            try:
+                lst = src_fp.lstat()
+            except OSError:
+                continue
+            if stat.S_ISLNK(lst.st_mode):
+                try:
+                    os.symlink(os.readlink(src_fp), dst_fp)
+                except OSError:
+                    pass
+            elif stat.S_ISREG(lst.st_mode):
+                if lst.st_nlink > 1:
+                    aliases.setdefault((lst.st_dev, lst.st_ino), []).append((src_fp, dst_fp, lst))
+                    continue
+                try:
+                    shutil.copy2(src_fp, dst_fp)
+                    if os.name == "posix":
+                        os.chmod(dst_fp, 0o755 if (lst.st_mode & 0o111) else 0o644)
+                except OSError:
+                    pass
+
+    def _chmod_staged(path: pathlib.Path, st: os.stat_result) -> None:
+        if os.name == "posix":
+            os.chmod(path, 0o755 if (st.st_mode & 0o111) else 0o644)
+
+    try:
+        copy_contained_hardlink_groups(aliases, after_copy=_chmod_staged)
+    except OSError:
+        pass
 
 
 def run_agent_local(
@@ -569,108 +812,147 @@ def run_agent_local(
 
     When Docker mounts `/profile` (`allow_oauth_egress=True`), the container writes to a
     scratch copy. Profile credential bytes are refused before promote back to the host.
+    When Docker read-only enclave (`read_only=True, judge_backend="docker"`) targets
+    mode-0700/0600 host trees on POSIX, stages UID-10001-readable `:ro` copies inside a
+    private `0700` temporary parent so container UID 10001 can read without mutating host modes.
     """
     use_scratch = backend.strip().lower() == "docker" and not read_only and bool(allow_oauth_egress)
+    enclave = bool(read_only) and judge_backend.strip().lower() == "docker"
     scratch_root: Optional[pathlib.Path] = None
+    enclave_stage_root: Optional[pathlib.Path] = None
+    exec_spec = spec
     exec_cwd = cwd
     exec_ars = arsenal_dir
-    baseline_cwd: Optional[Dict[str, str]] = None
-    baseline_ars: Optional[Dict[str, str]] = None
-    if use_scratch:
-        from .judge import _snapshot_workspace
-
-        scratch_root = pathlib.Path(tempfile.mkdtemp(prefix="foundry-z1-"))
-        exec_cwd = scratch_root / "workspace"
-        _copy_tree_for_scratch(cwd, exec_cwd)
-        baseline_cwd = _snapshot_workspace(exec_cwd)
-        if arsenal_writable and arsenal_dir is not None:
-            exec_ars = scratch_root / "arsenal"
-            _copy_tree_for_scratch(arsenal_dir, exec_ars)
-            baseline_ars = _snapshot_workspace(exec_ars)
-    cmd, env = build_command_and_env(
-        spec,
-        prompt,
-        exec_cwd,
-        read_only=read_only,
-        images=images,
-        arsenal_dir=exec_ars,
-        backend=backend,
-        judge_backend=judge_backend,
-        docker_image=docker_image,
-        docker_network=docker_network,
-        allow_oauth_egress=allow_oauth_egress,
-        arsenal_writable=arsenal_writable,
-        env_config=env_config,
-        config_dir=config_dir,
-        ssh_config=ssh_config,
-        ssh_binary=ssh_binary,
-    )
-    uses_stdin = (
-        spec.adapter.strip().lower() == "codex"
-        and ((bool(cmd) and cmd[-1] == "-") or (backend.strip().lower() == "ssh" and not read_only))
-    )
-    if os.name == "nt" and cmd:
-        resolved = shutil.which(cmd[0], path=env.get("PATH"))
-        if resolved:
-            cmd = [resolved, *cmd[1:]]
-    t0 = time.time()
-    host_cwd = cwd if cwd.is_dir() else exec_cwd
-    popen_kwargs: Dict[str, object] = {
-        "stdin": subprocess.PIPE if uses_stdin else subprocess.DEVNULL,
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.PIPE,
-        "text": True,
-        "encoding": "utf-8",
-        "errors": "replace",
-        "cwd": str(host_cwd),
-        "env": env,
-    }
-    if os.name != "nt":
-        popen_kwargs["start_new_session"] = True
-
-    proc = subprocess.Popen(cmd, **popen_kwargs)  # type: ignore[arg-type]
+    baseline_cwd: Optional[Dict[str, tuple]] = None
+    baseline_ars: Optional[Dict[str, tuple]] = None
     try:
-        out, err = proc.communicate(input=prompt if uses_stdin else None, timeout=timeout_sec)
-        rc = int(proc.returncode)
-    except subprocess.TimeoutExpired:
-        if os.name != "nt":
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except Exception:
-                proc.kill()
-        else:
-            proc.kill()
-        try:
-            out, err = proc.communicate(timeout=5)
-        except Exception:
-            out, err = "", ""
-        err = f"timeout>{timeout_sec}s\n{err}"
-        rc = -9
+        if use_scratch:
+            from .judge import snapshot_oauth_tree
 
-    refused: List[str] = []
-    if use_scratch and scratch_root is not None:
+            scratch_root = pathlib.Path(tempfile.mkdtemp(prefix="foundry-z1-"))
+            exec_cwd = scratch_root / "workspace"
+            _copy_tree_for_scratch(cwd, exec_cwd)
+            baseline_cwd = snapshot_oauth_tree(exec_cwd)
+            if arsenal_writable and arsenal_dir is not None:
+                exec_ars = scratch_root / "arsenal"
+                _copy_tree_for_scratch(arsenal_dir, exec_ars)
+                baseline_ars = snapshot_oauth_tree(exec_ars)
+        elif enclave:
+            prof_orig = pathlib.Path(spec.profile_dir).expanduser().resolve()
+            home_res = pathlib.Path.home().resolve()
+            if prof_orig == home_res or home_res.is_relative_to(prof_orig):
+                raise ValueError(
+                    "Refusing to mount host $HOME (or a parent directory containing $HOME) directly into Docker Zone 1 `/profile` "
+                    "(would expose ~/.ssh, ~/.aws, and ~/.gnupg). Use an isolated profile_dir "
+                    "via `foundry doctor --seed-profiles`."
+                )
+            need_ws = cwd.is_dir() and _needs_uid_10001_staging(cwd)
+            need_prof = prof_orig.is_dir() and _needs_uid_10001_staging(
+                prof_orig, skip_dirs=_ENCLAVE_PROFILE_SKIP_DIRS, case_insensitive_skip=True
+            )
+            need_ars = arsenal_dir is not None and arsenal_dir.is_dir() and _needs_uid_10001_staging(arsenal_dir)
+            if need_ws or need_prof or need_ars:
+                enclave_stage_root = pathlib.Path(tempfile.mkdtemp(prefix="foundry-enclave-"))
+                if os.name == "posix":
+                    os.chmod(enclave_stage_root, 0o700)
+                if need_ws:
+                    exec_cwd = enclave_stage_root / "workspace"
+                    _stage_enclave_tree(cwd, exec_cwd)
+                if need_prof:
+                    staged_prof = enclave_stage_root / "profile"
+                    _stage_enclave_tree(
+                        prof_orig, staged_prof,
+                        skip_dirs=_ENCLAVE_PROFILE_SKIP_DIRS, case_insensitive_skip=True,
+                    )
+                    exec_spec = dataclasses.replace(spec, profile_dir=str(staged_prof), profile_dirs=[str(staged_prof)])
+                if need_ars and arsenal_dir is not None:
+                    exec_ars = enclave_stage_root / "arsenal"
+                    _stage_enclave_tree(arsenal_dir, exec_ars)
+        cmd, env = build_command_and_env(
+            exec_spec,
+            prompt,
+            exec_cwd,
+            read_only=read_only,
+            images=images,
+            arsenal_dir=exec_ars,
+            backend=backend,
+            judge_backend=judge_backend,
+            docker_image=docker_image,
+            docker_network=docker_network,
+            allow_oauth_egress=allow_oauth_egress,
+            arsenal_writable=arsenal_writable,
+            env_config=env_config,
+            config_dir=config_dir,
+            ssh_config=ssh_config,
+            ssh_binary=ssh_binary,
+        )
+        uses_stdin = (
+            spec.adapter.strip().lower() == "codex"
+            and ((bool(cmd) and cmd[-1] == "-") or (backend.strip().lower() == "ssh" and not read_only))
+        )
+        if os.name == "nt" and cmd:
+            resolved = shutil.which(cmd[0], path=env.get("PATH"))
+            if resolved:
+                cmd = [resolved, *cmd[1:]]
+        t0 = time.time()
+        host_cwd = cwd if cwd.is_dir() else exec_cwd
+        popen_kwargs: Dict[str, object] = {
+            "stdin": subprocess.PIPE if uses_stdin else subprocess.DEVNULL,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "cwd": str(host_cwd),
+            "env": env,
+        }
+        if os.name != "nt":
+            popen_kwargs["start_new_session"] = True
+
+        proc = subprocess.Popen(cmd, **popen_kwargs)  # type: ignore[arg-type]
         try:
-            from .judge import promote_clean_tree
+            out, err = proc.communicate(input=prompt if uses_stdin else None, timeout=timeout_sec)
+            rc = int(proc.returncode)
+        except subprocess.TimeoutExpired:
+            if os.name != "nt":
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                except Exception:
+                    proc.kill()
+            else:
+                proc.kill()
+            try:
+                out, err = proc.communicate(timeout=5)
+            except Exception:
+                out, err = "", ""
+            err = f"timeout>{timeout_sec}s\n{err}"
+            rc = -9
+
+        refused: List[str] = []
+        if use_scratch and scratch_root is not None:
+            from .judge import promote_clean_trees
 
             prof = pathlib.Path(spec.profile_dir).expanduser()
+            trees = [(exec_cwd, cwd, baseline_cwd)]
+            if exec_ars is not arsenal_dir and exec_ars is not None and arsenal_dir is not None:
+                trees.append((exec_ars, arsenal_dir, baseline_ars))
             with _PROMOTE_LOCK:
-                refused.extend(promote_clean_tree(exec_cwd, cwd, [prof], baseline_hashes=baseline_cwd))
-                if exec_ars is not arsenal_dir and exec_ars is not None and arsenal_dir is not None:
-                    for rel in promote_clean_tree(exec_ars, arsenal_dir, [prof], baseline_hashes=baseline_ars):
-                        refused.append(f"arsenal/{rel}")
-        finally:
-            shutil.rmtree(scratch_root, ignore_errors=True)
-    if refused:
-        err = (err or "") + "\nprofile staging refused on promote: " + ",".join(refused[:12])
-        if rc == 0:
+                refused = promote_clean_trees(trees, [prof])
+        if refused:
+            err = (err or "") + "\nprofile staging refused on promote: " + ",".join(refused[:12])
             rc = 42
 
-    return ExecResult(
-        ok=(rc == 0),
-        rc=rc,
-        stdout=out or "",
-        stderr=err or "",
-        elapsed_sec=round(time.time() - t0, 2),
-        rate_limited=detect_rate_limit(out or "", err or ""),
-        cmd=[shlex.quote(c) if i > 0 else c for i, c in enumerate(cmd[:-1])] + ["<prompt>"],
-    )
+        return ExecResult(
+            ok=(rc == 0),
+            rc=rc,
+            stdout=out or "",
+            stderr=err or "",
+            elapsed_sec=round(time.time() - t0, 2),
+            rate_limited=detect_rate_limit(out or "", err or ""),
+            cmd=[shlex.quote(c) if i > 0 else c for i, c in enumerate(cmd[:-1])] + ["<prompt>"],
+        )
+    finally:
+        if scratch_root is not None:
+            shutil.rmtree(scratch_root, ignore_errors=True)
+        if enclave_stage_root is not None:
+            shutil.rmtree(enclave_stage_root, ignore_errors=True)

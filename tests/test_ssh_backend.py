@@ -17,8 +17,11 @@ import unittest.mock
 
 from darkbox_foundry.adapters import AgentSpec, ExecResult, build_command_and_env, describe_isolation, run_agent_local
 from darkbox_foundry.doctor import generate_auto_config, run_doctor
-from darkbox_foundry.judge import _snapshot_workspace, scan_secret_hygiene
-from darkbox_foundry.remote_workspace import download_round, upload_round
+from darkbox_foundry.judge import scan_secret_hygiene
+from darkbox_foundry.remote_workspace import (
+    download_remote_arsenal_skills, download_round, snapshot_ssh_workspace, sync_ssh_profile_slot, upload_round,
+)
+from darkbox_foundry.skill_sync import sync_all_profiles
 from darkbox_foundry.sandbox import run_foundry_loop
 from darkbox_foundry.ssh_backend import (
     SSHConfig,
@@ -156,6 +159,17 @@ class TestSSHBackend(unittest.TestCase):
             self.assertIn('export CODEX_HOME="$HOME"', codex_cmd[-1])
             self.assertIn("export EVO_ARSENAL=/opt/evo-arsenal", codex_cmd[-1])
             self.assertIn("export FOUNDRY_TAG='v0.4.0;safe'", codex_cmd[-1])
+            claude_spec = AgentSpec("Agent-Claude", "claude", "~/.darkbox-profiles/claude-1")
+            claude_cmd, _ = build_command_and_env(
+                claude_spec,
+                "inspect",
+                ws,
+                backend="ssh",
+                ssh_config=cfg,
+                env_config={"extra_env": {"CLAUDE_CONFIG_DIR": "/tmp/other-account"}},
+            )
+            self.assertIn('export CLAUDE_CONFIG_DIR="$HOME/.claude"', claude_cmd[-1])
+            self.assertNotIn("/tmp/other-account", claude_cmd[-1])
 
             # 2. Custom/Claude/Grok non-stdin CLI with hostile prompt executed under real POSIX /bin/sh
             probe_ws = root / "remote_ws"
@@ -572,9 +586,16 @@ class TestSSHBackend(unittest.TestCase):
                 self.assertTrue(probe["reachable"], f"Loopback SSH probe failed: {probe}")
                 self.assertTrue(probe["workspace_exists"], f"Remote workspace check failed: {probe}")
 
-                baseline = _snapshot_workspace(local_ws)
+                (local_ws / "seed.txt").chmod(0o600)
+                (local_ws / ".next").mkdir()
+                (local_ws / ".next" / "cache.json").write_text("host-next-keep\n", encoding="utf-8")
+                (local_ws / "dist").mkdir()
+                (local_ws / "dist" / "bundle.js").write_text("v1\n", encoding="utf-8")
+                baseline = snapshot_ssh_workspace(local_ws)
                 round_cfg = upload_round(cfg, local_ws)
                 self.assertTrue((pathlib.Path(round_cfg.remote_workspace) / "seed.txt").is_file())
+                self.assertFalse((pathlib.Path(round_cfg.remote_workspace) / ".next").exists())
+                self.assertTrue((pathlib.Path(round_cfg.remote_workspace) / "dist" / "bundle.js").is_file())
 
                 spec = AgentSpec(
                     "Agent-Loopback",
@@ -606,7 +627,13 @@ class TestSSHBackend(unittest.TestCase):
                 self.assertTrue(res.ok, f"Loopback SSH command failed: rc={res.rc} stderr={res.stderr}")
                 self.assertIn("LOOPBACK_SSH_EXEC_OK", res.stdout)
 
+                (local_ws / "seed.txt").write_text("concurrent host edit")
+                (pathlib.Path(round_cfg.remote_workspace) / "dist" / "bundle.js").write_text("v2-from-ssh\n", encoding="utf-8")
                 download_round(round_cfg, local_ws, baseline)
+                self.assertEqual((local_ws / "seed.txt").read_text(), "concurrent host edit")
+                self.assertEqual((local_ws / "seed.txt").stat().st_mode & 0o777, 0o600)
+                self.assertEqual((local_ws / ".next" / "cache.json").read_text(encoding="utf-8"), "host-next-keep\n")
+                self.assertEqual((local_ws / "dist" / "bundle.js").read_text(encoding="utf-8"), "v2-from-ssh\n")
                 self.assertTrue((local_ws / "remote_output.txt").is_file())
                 out_txt = (local_ws / "remote_output.txt").read_text(encoding="utf-8")
                 self.assertIn("from-local-zone1|prompt=verify-real-ssh;echo_safe|", out_txt)
@@ -615,6 +642,92 @@ class TestSSHBackend(unittest.TestCase):
                     (local_ws / "inbox" / "r001_agent-loopback.md").read_text(encoding="utf-8").strip(),
                     "loopback ok",
                 )
+                # Pull the guest's executable through sshd, then send it to another profile.
+                guest_skill = remote_ars / "skills" / "review"
+                (guest_skill / "scripts").mkdir(parents=True)
+                (guest_skill / "SKILL.md").write_text("# Review")
+                tool = guest_skill / "scripts" / "check"
+                tool.write_text("#!/bin/sh\necho verified\n")
+                tool.chmod(0o755)
+                local_ars = root / "host-arsenal"
+                pulled = download_remote_arsenal_skills(cfg, local_ars)
+                self.assertEqual(pulled["synced_skills"], ["review"])
+                slot = root / "isolated"
+                sync_all_profiles([AgentSpec("builder", "codex", str(slot))], rules_file=None,
+                                  skill_roots=[local_ars / "skills"], portable=True)
+                (slot / "auth.json").write_text("{}")
+                (slot / "skills/review/.env").write_text("private")
+                pushed = sync_ssh_profile_slot(cfg, "codex", slot, str(remote_prof))
+                self.assertTrue(pushed["synced"])
+                self.assertFalse((remote_prof / "skills/review/.env").exists())
+                result = subprocess.check_output([remote_prof / "skills/review/scripts/check"], timeout=5)
+                self.assertEqual(result, b"verified\n")
+
+                # Real OpenSSH 3-way conflict check: concurrent new file on host & guest blocks before any write.
+                conflict_base = snapshot_ssh_workspace(local_ws)
+                round_cfg2 = upload_round(cfg, local_ws)
+                (local_ws / "concurrent_new.md").write_text("host new note\n", encoding="utf-8")
+                (pathlib.Path(round_cfg2.remote_workspace) / "000_guest_first.txt").write_text("nope\n", encoding="utf-8")
+                (pathlib.Path(round_cfg2.remote_workspace) / "concurrent_new.md").write_text("guest new note\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "concurrent"):
+                    download_round(round_cfg2, local_ws, conflict_base)
+                self.assertEqual((local_ws / "concurrent_new.md").read_text(encoding="utf-8"), "host new note\n")
+                self.assertFalse((local_ws / "000_guest_first.txt").exists())
+
+                # Real OpenSSH Arsenal conflict check: stale guest skill cannot overwrite newer host skill.
+                from darkbox_foundry.remote_workspace import snapshot_arsenal_baseline
+                (local_ars / "skills" / "review" / "scripts" / "check").write_text("#!/bin/sh\necho host-v2\n")
+                ars_base = snapshot_arsenal_baseline(cfg, local_ars)
+                stale_pull = download_remote_arsenal_skills(
+                    cfg,
+                    local_ars,
+                    baseline=ars_base["host"],
+                    remote_baseline=ars_base["remote"],
+                    remote_catalog_lines=ars_base["remote_catalog_lines"],
+                )
+                self.assertIn("review", stale_pull["conflicts"])
+                self.assertIn("host-v2", (local_ars / "skills" / "review" / "scripts" / "check").read_text(encoding="utf-8"))
+
+                # Real OpenSSH hard-link round-trip (#B3): contained host hard link, external hard link omission,
+                # and guest-created hard-link pair packed by real POSIX tar over loopback sshd.
+                hl_a = local_ws / "hl_a.txt"
+                hl_a.write_text("internal-hl-v1\n", encoding="utf-8")
+                hl_b = local_ws / "hl_b.txt"
+                os.link(hl_a, hl_b)
+                outside_hl = root / "outside_hl_secret.txt"
+                outside_hl.write_text("MUST_NOT_UPLOAD_SSH\n", encoding="utf-8")
+                os.link(outside_hl, local_ws / "hl_external.txt")
+
+                hl_base = snapshot_ssh_workspace(local_ws)
+                self.assertEqual(hl_base["hl_external.txt"], ("external_hardlink",))
+                hl_round = upload_round(cfg, local_ws)
+                hl_guest = pathlib.Path(hl_round.remote_workspace)
+                self.assertTrue((hl_guest / "hl_a.txt").is_file())
+                self.assertTrue((hl_guest / "hl_b.txt").is_file())
+                self.assertFalse((hl_guest / "hl_external.txt").exists())
+                # Create a brand-new hard-link pair inside the remote SSH workspace so real tar emits LNKTYPE!
+                (hl_guest / "guest_hl1.txt").write_text("from-ssh-guest-hl\n", encoding="utf-8")
+                os.link(hl_guest / "guest_hl1.txt", hl_guest / "guest_hl2.txt")
+                download_round(hl_round, local_ws, hl_base)
+                self.assertEqual((local_ws / "hl_a.txt").read_text(encoding="utf-8"), "internal-hl-v1\n")
+                self.assertEqual((local_ws / "hl_b.txt").read_text(encoding="utf-8"), "internal-hl-v1\n")
+                self.assertEqual((local_ws / "hl_external.txt").read_text(encoding="utf-8"), "MUST_NOT_UPLOAD_SSH\n")
+                self.assertEqual((local_ws / "guest_hl1.txt").read_text(encoding="utf-8"), "from-ssh-guest-hl\n")
+                self.assertEqual((local_ws / "guest_hl2.txt").read_text(encoding="utf-8"), "from-ssh-guest-hl\n")
+                self.assertEqual((local_ws / "guest_hl2.txt").lstat().st_nlink, 1)
+
+                # Real OpenSSH profile-fingerprint Arsenal gate (#B1): opaque OAuth secret blocked before write/sync.
+                opaque_tok = "opaque_sshd_" + ("9a8b7c6d" * 4)
+                (slot / "auth.json").write_text(f'{{"access_token":"{opaque_tok}"}}', encoding="utf-8")
+                dirty_sk = remote_ars / "skills" / "opaque-leak"
+                dirty_sk.mkdir(parents=True)
+                (dirty_sk / "SKILL.md").write_text(f"---\nname: opaque-leak\n---\n{opaque_tok}\n", encoding="utf-8")
+                (remote_ars / "CATALOG.md").write_text(f"# Catalog\n- {opaque_tok}\n", encoding="utf-8")
+                fp_pull = download_remote_arsenal_skills(cfg, local_ars, profile_dirs=[slot])
+                self.assertNotIn("opaque-leak", fp_pull["synced_skills"])
+                self.assertFalse((local_ars / "skills" / "opaque-leak").exists())
+                self.assertFalse(fp_pull["catalog_synced"])
+                self.assertIn("CATALOG.md:secret_hygiene", fp_pull["rejected"])
             finally:
                 proc.terminate()
                 try:

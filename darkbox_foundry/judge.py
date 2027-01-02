@@ -16,26 +16,38 @@ import base64
 import codecs
 import concurrent.futures
 import datetime as dt
-import gzip
 import hashlib
-import io
 import json
+import math
 import os
 import pathlib
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.parse
 import uuid
-import zipfile
-from typing import Any, BinaryIO, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from .contained_copy import copy_contained_hardlink_groups, raise_walk_error
+from .hygiene import (
+    PRIVATE_IP_PATTERNS,
+    SECRET_PATTERNS,
+    SKIP_DIRS as HYGIENE_SKIP_DIRS,
+    forbidden_name,
+    iter_files,
+    redact_secret_patterns,
+    scan_payload,
+    scan_secret_stream,
+)
 from .live import tracked
 from .settings import report_name
+from .workspace import _report_opener, read_board
+from .workspace_merge import MergeConflict, _preflight_workspace_merge, apply_workspace_merge
 from .adapters import UNSAFE_ZONE2_ADAPTERS, AgentSpec, ExecResult, run_agent_local, run_with_failover
 from .ssh_backend import SSHConfig, build_ssh_argv, build_ssh_command, parse_ssh_config
 
@@ -44,35 +56,10 @@ DEFAULT_JUDGE_TIMEOUT_SEC = 960
 # uid 10001 could not read a mode-0700 workspace and discovery imported nothing.
 DEFAULT_VERIFY_TIMEOUT_SEC = 300
 
-SECRET_PATTERNS = (
-    ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
-    # These distinctive prefixes also occur next to arbitrary bytes in binary files.
-    ("github_token", re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}")),
-    ("openai_key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b")),
-    ("anthropic_key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b")),
-    ("aws_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}\b")),
-    ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
-)
-PRIVATE_IP_PATTERNS = (
-    (
-        "private_lan_ip",
-        re.compile(r"(?<![\d.])192\.168\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"),
-    ),
-    (
-        "private_lan_ip",
-        re.compile(r"(?<![\d.])10\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"),
-    ),
-    (
-        "private_cgnat_ip",
-        re.compile(r"(?<![\d.])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"),
-    ),
-    (
-        "private_lan_ip",
-        re.compile(r"(?<![\d.])172\.(?:1[6-9]|2\d|3[01])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"),
-    ),
-)
-SKIP_DIRS = {".git", "node_modules", "target", ".venvs", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "build", "external_tools"}
+# Single canonical skip list shared with secret_git_gate.py and SSH sync.
+# Generated release artifacts are eligible for promotion and must also be scanned.
+_OAUTH_SKIP_DIRS = HYGIENE_SKIP_DIRS
+SKIP_DIRS = set(_OAUTH_SKIP_DIRS) | {"dist", "build", "external_tools"}
 _PROFILE_SKIP_DIRS = frozenset({
     ".git", "node_modules", "target", ".venvs", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
     "dist", "build", "external_tools", "skills", ".foundry-backups", "antigravity", "cache", "caches",
@@ -80,7 +67,6 @@ _PROFILE_SKIP_DIRS = frozenset({
     "indexeddb", "local storage", "session storage", "blob_storage", "service worker", "webrtc_logs",
     "site characteristics", "brain", "history", "telemetry", "updates", "backups",
 })
-BINARY_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".pdf", ".zip", ".tar", ".gz", ".whl", ".pyc", ".so", ".dylib", ".dll", ".exe", ".wasm", ".db", ".sqlite", ".sqlite3"}
 _PROFILE_NON_SECRET_KEYS = frozenset({
     "type", "token_type", "scope", "scopes", "url", "base_url", "issuer", "audience",
     "model", "default_model", "name", "email", "provider", "version", "path",
@@ -158,8 +144,13 @@ def collect_profile_fingerprints(
                 if not _is_profile_auth_file(rel, fp.suffix.lower()):
                     continue
                 try:
-                    sz = fp.stat().st_size
-                    if sz < 8 or sz > max_file_bytes:
+                    st = fp.stat()
+                    if not stat.S_ISREG(st.st_mode) or st.st_size < 8:
+                        continue
+                    if st.st_size > max_file_bytes:
+                        # Cap parsing, never exact-copy detection.
+                        with fp.open("rb") as stream:
+                            file_hashes.add(hashlib.file_digest(stream, "sha256").hexdigest())
                         continue
                     raw = fp.read_bytes()
                 except OSError:
@@ -234,107 +225,35 @@ def collect_profile_fingerprints(
     }
 
 
-def _match_fingerprint_payload(
-    raw_bytes: bytes,
-    fingerprints: Dict[str, Any],
-    *,
-    suffix: str = "",
-    max_file_bytes: int = 250_000,
-) -> Optional[str]:
-    """Match raw, whitespace-wrapped (e.g. 76-col base64/hex), gzip, or zip payloads against profile fingerprints."""
-    if not raw_bytes:
+def _match_fingerprint_payload(buf: bytes, fingerprints: Dict[str, Any]) -> Optional[str]:
+    """Match raw or whitespace-wrapped profile data, including decoded archive members."""
+    if not buf:
         return None
-
-    def _scan_one(buf: bytes) -> Optional[str]:
-        if not buf:
-            return None
-        if hashlib.sha256(buf).hexdigest() in fingerprints["file_hashes"]:
-            return "profile_auth_file_copy"
-        buf_lower: Optional[bytes] = None
-        compact: Optional[bytes] = None
-        compact_lower: Optional[bytes] = None
-        for kind, needle, ci in fingerprints["encoded_variants"]:
-            if ci:
-                if buf_lower is None:
-                    buf_lower = buf.lower()
-                matched = needle in buf_lower
-                if not matched:
-                    if compact is None:
-                        compact = _WS_BYTES_RE.sub(b"", buf)
-                    if compact_lower is None:
-                        compact_lower = compact.lower()
-                    matched = needle in compact_lower
-            else:
-                matched = needle in buf
-                if not matched:
-                    if compact is None:
-                        compact = _WS_BYTES_RE.sub(b"", buf)
-                    matched = needle in compact
-            if matched:
-                return "profile_secret_staged" if kind == "raw" else f"profile_secret_obfuscated_{kind}"
-        return None
-
-    direct = _scan_one(raw_bytes)
-    if direct:
-        return direct
-    if raw_bytes[:2] == b"\x1f\x8b" or suffix == ".gz":
-        try:
-            decomp = gzip.decompress(raw_bytes)[: max_file_bytes * 2]
-            ghit = _scan_one(decomp)
-            if ghit:
-                return f"{ghit}_gz"
-        except Exception:
-            pass
-    if raw_bytes[:4] == b"PK\x03\x04" or suffix == ".zip":
-        try:
-            with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
-                for info in zf.infolist()[:64]:
-                    if info.is_dir() or info.file_size > max_file_bytes * 2:
-                        continue
-                    zhit = _scan_one(zf.read(info)[: max_file_bytes * 2])
-                    if zhit:
-                        return f"{zhit}_zip"
-        except Exception:
-            pass
+    if hashlib.sha256(buf).hexdigest() in fingerprints["file_hashes"]:
+        return "profile_auth_file_copy"
+    buf_lower: Optional[bytes] = None
+    compact: Optional[bytes] = None
+    compact_lower: Optional[bytes] = None
+    for kind, needle, ci in fingerprints["encoded_variants"]:
+        if ci:
+            if buf_lower is None:
+                buf_lower = buf.lower()
+            matched = needle in buf_lower
+            if not matched:
+                if compact is None:
+                    compact = _WS_BYTES_RE.sub(b"", buf)
+                if compact_lower is None:
+                    compact_lower = compact.lower()
+                matched = needle in compact_lower
+        else:
+            matched = needle in buf
+            if not matched:
+                if compact is None:
+                    compact = _WS_BYTES_RE.sub(b"", buf)
+                matched = needle in compact
+        if matched:
+            return "profile_secret_staged" if kind == "raw" else f"profile_secret_obfuscated_{kind}"
     return None
-
-
-# Byte patterns also work after non-UTF8 data. A chunk overlap covers the
-# longest required token prefix and its context, including a split PEM header.
-# Search for required literals first. This avoids repeating a regex word
-# boundary check at every byte of media files. New rules default to a full scan.
-_SECRET_LITERALS = {
-    "private_key": b"-----BEGIN ", "openai_key": b"sk-",
-    "anthropic_key": b"sk-ant-", "aws_key": b"AKIA", "slack_token": b"xox", "google_api_key": b"AIza",
-}
-_SECRET_BYTES = tuple((label, _SECRET_LITERALS.get(label, b""), re.compile(rx.pattern.encode("ascii")))
-                      for label, rx in SECRET_PATTERNS)
-
-
-def redact_secret_patterns(text: str) -> str:
-    for _, pattern in SECRET_PATTERNS:
-        text = pattern.sub("[redacted]", text)
-    return text
-
-
-def scan_secret_stream(stream: BinaryIO, size: Optional[int] = None) -> List[str]:
-    """Read a file or exactly one length-delimited Git object in bounded memory."""
-    tail = b""
-    found: List[str] = []
-    while size is None or size > 0:
-        chunk = stream.read(262144 if size is None else min(size, 262144))
-        if not chunk:
-            if size is not None:
-                raise EOFError("Incomplete Git object")
-            break
-        if size is not None:
-            size -= len(chunk)
-        data = tail + chunk
-        for label, literal, rx in _SECRET_BYTES:
-            if label not in found and literal in data and rx.search(data):
-                found.append(label)
-        tail = data[-128:]
-    return found
 
 
 _NATIVE_EXEC_MAGICS = (
@@ -367,72 +286,80 @@ def scan_secret_hygiene(
     check_private_ips: bool = True,
     profile_dirs: Sequence[pathlib.Path] = (),
     skip_compiled_arsenal_bins: bool = False,
+    compiled_baseline: Optional[Dict[str, bytes]] = None,
+    fingerprints: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Scan workspace files for private keys, API tokens, private LAN IPs, and staged profile secrets."""
     workspace_dir = pathlib.Path(workspace_dir)
-    fingerprints = collect_profile_fingerprints(profile_dirs, max_file_bytes=max_file_bytes) if profile_dirs else None
+    if fingerprints is None and profile_dirs:
+        fingerprints = collect_profile_fingerprints(profile_dirs, max_file_bytes=max_file_bytes)
     has_fp = bool(fingerprints and (fingerprints["file_hashes"] or fingerprints["encoded_variants"]))
+    overlap = max((len(v) for _, v, _ in fingerprints["encoded_variants"]), default=1) if has_fp else 1
+    # A slot nested under the candidate is excluded. A parent such as the
+    # operator's home directory must never exempt the entire project.
+    root = workspace_dir.resolve()
     resolved_profiles = {pathlib.Path(p).expanduser().resolve() for p in profile_dirs if p}
+    resolved_profiles = {p for p in resolved_profiles if p != root and p.is_relative_to(root)}
     hits: List[str] = []
-    if workspace_dir.is_dir():
-        for dp, dirs, filenames in os.walk(workspace_dir, followlinks=False):
-            dp_path = pathlib.Path(dp)
-            dirs[:] = [
-                d for d in sorted(dirs)
-                if d not in SKIP_DIRS and not (dp_path / d).is_symlink()
-            ]
-            for name in sorted(filenames):
-                fp = dp_path / name
-                if fp.is_symlink():
+    # Build outputs may be created by verify_cmd and shipped with the candidate.
+    for fp in iter_files(workspace_dir, _OAUTH_SKIP_DIRS, onerror=lambda err: hits.append("unreadable_directory")):
+        filename = fp.relative_to(workspace_dir).as_posix()
+        rel = redact_secret_patterns(filename)
+        if has_fp and _match_fingerprint_payload(os.fsencode(filename), fingerprints):
+            rel = "[redacted]"
+        try:
+            fp_res = fp.resolve()
+            if any(fp_res.is_relative_to(p) for p in resolved_profiles):
+                continue
+            if not fp.is_file():
+                continue
+        except OSError:
+            if rel != filename:
+                hits.append(f"sensitive_path:{rel}")
+            hits.append(f"unreadable_file:{rel}")
+            if len(hits) >= 20:
+                return {"clean": False, "hits": hits[:20]}
+            continue
+        if rel != filename:
+            hits.append(f"sensitive_path:{rel}")
+        # Classify forbidden secret filenames with the shared gate before reading content.
+        if forbidden_name(fp.name):
+            hits.append(f"forbidden_secret_file:{rel}")
+            if len(hits) >= 20:
+                return {"clean": False, "hits": hits[:20]}
+        try:
+            sz = fp.stat().st_size
+            if (skip_compiled_arsenal_bins or compiled_baseline is not None) and _is_compiled_arsenal_binary(fp, rel, sz):
+                if compiled_baseline is None:
                     continue
-                rel = redact_secret_patterns(fp.relative_to(workspace_dir).as_posix())
-                try:
-                    fp_res = fp.resolve()
-                    if any(fp_res.is_relative_to(p) for p in resolved_profiles):
-                        continue
-                    if not fp.is_file():
-                        continue
-                    sz = fp.stat().st_size
-                    if skip_compiled_arsenal_bins and _is_compiled_arsenal_binary(fp, rel, sz):
-                        continue
-                    with fp.open("rb") as stream:
-                        labels = scan_secret_stream(stream)
-                except OSError:
-                    labels = ["unreadable_file"]
-                    sz = max_file_bytes + 1
-                for label in labels:
-                    hits.append(f"{label}:{rel}")
-                    if len(hits) >= 20:
-                        return {"clean": False, "hits": hits}
-                # Only profile decoding and optional IP checks use the small-file budget.
-                if sz > max_file_bytes:
+                # Only preinstalled tools at the same path with identical bytes
+                # retain the native binary exception after verify_cmd.
+                with fp.open("rb") as binary:
+                    digest = hashlib.file_digest(binary, "sha256").digest()
+                if skip_compiled_arsenal_bins:
+                    compiled_baseline[rel] = digest
+                if compiled_baseline.get(rel) == digest:
                     continue
+            with fp.open("rb") as stream:
+                labels = scan_payload(
+                    stream, os.fstat(stream.fileno()).st_size, suffix=fp.suffix.lower(),
+                    check_private_ips=check_private_ips, max_profile_bytes=max_file_bytes,
+                    profile_match=(lambda data: _match_fingerprint_payload(data, fingerprints)) if has_fp else None,
+                    profile_overlap=overlap, profile_hashes=fingerprints["file_hashes"] if has_fp else (),
+                )
+        except (OSError, EOFError):
+            labels = [("", "unreadable_file")]
+        for label in dict.fromkeys(kind for _, kind in labels):
+            hits.append(f"{label}:{rel}")
+        if len(hits) >= 20:
+            return {"clean": False, "hits": hits[:20]}
 
-                if has_fp and fingerprints is not None:
-                    try:
-                        raw_bytes = fp.read_bytes()
-                    except OSError:
-                        raw_bytes = b""
-                    fp_hit = _match_fingerprint_payload(
-                        raw_bytes, fingerprints, suffix=fp.suffix.lower(), max_file_bytes=max_file_bytes
-                    )
-                    if fp_hit:
-                        hits.append(f"{fp_hit}:{rel}")
-                        if len(hits) >= 20:
-                            return {"clean": False, "hits": hits}
+    return {"clean": len(hits) == 0, "hits": hits[:20]}
 
-                if not check_private_ips or fp.suffix.lower() in BINARY_EXTS:
-                    continue
-                try:
-                    txt = fp.read_text(encoding="utf-8", errors="ignore")
-                except OSError:
-                    continue
-                for label, rx in PRIVATE_IP_PATTERNS:
-                    if rx.search(txt):
-                        hits.append(f"{label}:{rel}")
-                        if len(hits) >= 20:
-                            return {"clean": False, "hits": hits}
-    return {"clean": len(hits) == 0, "hits": hits}
+
+def snapshot_oauth_tree(tree: pathlib.Path) -> Dict[str, tuple]:
+    """Use the same eligible files at scratch creation, scan and merge."""
+    return _snapshot_workspace(tree, skip_dirs=_OAUTH_SKIP_DIRS)
 
 
 def promote_clean_tree(
@@ -440,51 +367,61 @@ def promote_clean_tree(
     dest: pathlib.Path,
     profile_dirs: Sequence[pathlib.Path] = (),
     *,
-    baseline_hashes: Optional[Dict[str, str]] = None,
+    baseline_hashes: Optional[Dict[str, tuple | str]] = None,
 ) -> List[str]:
-    """Copy clean created/modified files from `src` onto `dest`, skipping files carrying profile secrets.
+    """Promote clean creations and edits. Without a baseline, never replace existing content."""
+    return promote_clean_trees([(src, dest, baseline_hashes)], profile_dirs)
 
-    Docker Zone 1 writes the opt-in OAuth mount into a scratch tree. Only files that
-    pass `scan_secret_hygiene` (and differ from `baseline_hashes` when provided, so
-    parallel builders never overwrite a peer's edits to untouched files) are copied back.
-    Returns the relative paths that were refused.
-    """
-    refused: List[str] = []
-    if not src.is_dir():
-        return refused
-    report = scan_secret_hygiene(src, profile_dirs=profile_dirs)
-    blocked = set()
-    for hit in report["hits"]:
-        _, _, rel = hit.partition(":")
-        if rel:
-            blocked.add(rel)
-            refused.append(rel)
-    dest.mkdir(parents=True, exist_ok=True)
-    for fp in src.rglob("*"):
-        if not fp.is_file() or any(part in SKIP_DIRS for part in fp.parts):
-            continue
-        rel = fp.relative_to(src).as_posix()
-        if rel in blocked:
-            continue
-        if baseline_hashes is not None and rel in baseline_hashes:
-            try:
-                cur_hash = hashlib.sha256(fp.read_bytes()).hexdigest()
-                base_val = baseline_hashes[rel]
-                base_hash = base_val[1] if isinstance(base_val, tuple) else str(base_val)
-                if cur_hash == base_hash:
-                    continue
-            except OSError:
-                continue
-        target = dest / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(fp, target)
+
+def promote_clean_trees(
+    trees: Sequence[Tuple[pathlib.Path, pathlib.Path, Optional[Dict[str, tuple | str]]]],
+    profile_dirs: Sequence[pathlib.Path],
+) -> List[str]:
+    """Preflight the workspace and writable Arsenal together under the caller's promotion lock."""
+    plans = []
+    refused = []
+    fingerprints = collect_profile_fingerprints(profile_dirs)
+    for index, (src, dest, baseline) in enumerate(trees):
+        prefix = "arsenal/" if index else ""
+        try:
+            if src.is_symlink() or dest.is_symlink() or not src.is_dir():
+                return [prefix + "invalid_tree"]
+            dest.mkdir(parents=True, exist_ok=True)
+            report = scan_secret_hygiene(src, profile_dirs=profile_dirs, fingerprints=fingerprints)
+            blocked = set()
+            for hit in report["hits"]:
+                label, _, rel = hit.partition(":")
+                entry = prefix + (rel or label)
+                if entry not in refused:
+                    refused.append(entry)
+                blocked.add(rel)
+                # Redacted paths cannot be used as exclusion keys. A capped or
+                # incomplete scan cannot establish which siblings are safe either.
+                if label == "sensitive_path" or not rel:
+                    return refused
+            if len(report["hits"]) >= 20:
+                return refused
+            # OAuth scratch has always been additive. Omissions (links, special
+            # files, skipped directories or blocked payloads) must never unlink host files.
+            guest = {name: value for name, value in snapshot_oauth_tree(src).items()
+                     if name not in blocked and value[0] != "symlink"}
+            original = {name: value for name, value in (baseline or {}).items() if name in guest}
+            current = snapshot_oauth_tree(dest)
+            plan = _preflight_workspace_merge(dest, original, current, guest, normalized_modes=True)
+            plans.append((src, dest, plan))
+        except MergeConflict as exc:
+            return refused + [prefix + _safe_output(exc.name, fingerprints["raw_secrets"])]
+        except OSError:
+            return refused + [prefix + "incomplete_snapshot"]
+
+    for src, dest, plan in plans:
+        apply_workspace_merge(src, dest, plan)
     return refused
 
 
 def _safe_output(text: str, extra_secrets: Sequence[str] = ()) -> str:
     """Filter known secrets, opaque profile secrets, and private addresses before publishing verification logs."""
-    for _, pattern in SECRET_PATTERNS + PRIVATE_IP_PATTERNS:
-        text = pattern.sub("[redacted]", text)
+    text = redact_secret_patterns(text)
     for sec in extra_secrets:
         if sec and sec in text:
             text = text.replace(sec, "[redacted]")
@@ -554,12 +491,42 @@ def stage_docker_verify_tree(src: pathlib.Path) -> pathlib.Path:
 
     The Docker verifier mounts this copy read-only. The original tree is not chmodded.
     The caller must delete the returned path's parent. Symlinks stay links.
+    A hard-linked inode is copied only when every name sits inside ``src``.
     """
     parent = pathlib.Path(tempfile.mkdtemp(prefix="foundry-verify-stage-"))
     try:
         dest = parent / "ws"
-        shutil.copytree(src, dest, symlinks=True, copy_function=shutil.copy2)
-        for dirpath, _dirnames, filenames in os.walk(dest, followlinks=False):
+        dest.mkdir()
+        groups: Dict[tuple, list] = {}
+        for dirpath, dirnames, filenames in os.walk(src, followlinks=False, onerror=raise_walk_error):
+            current = pathlib.Path(dirpath)
+            out_dir = dest / current.relative_to(src)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            kept: List[str] = []
+            for name in dirnames:
+                cand = current / name
+                st = cand.lstat()
+                if stat.S_ISLNK(st.st_mode):
+                    os.symlink(os.readlink(cand), out_dir / name)
+                    continue
+                if stat.S_ISDIR(st.st_mode):
+                    kept.append(name)
+            dirnames[:] = kept
+            for name in filenames:
+                src_fp = current / name
+                dst_fp = out_dir / name
+                st = src_fp.lstat()
+                if stat.S_ISLNK(st.st_mode):
+                    os.symlink(os.readlink(src_fp), dst_fp)
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                if st.st_nlink > 1:
+                    groups.setdefault((st.st_dev, st.st_ino), []).append((src_fp, dst_fp, st))
+                    continue
+                shutil.copy2(src_fp, dst_fp, follow_symlinks=False)
+        copy_contained_hardlink_groups(groups, strict=True)
+        for dirpath, _dirnames, filenames in os.walk(dest, followlinks=False, onerror=raise_walk_error):
             os.chmod(dirpath, 0o755)
             for name in filenames:
                 fp = os.path.join(dirpath, name)
@@ -587,30 +554,27 @@ def run_layer1_checks(
     ssh_config: Optional[SSHConfig] = None,
 ) -> Dict[str, Any]:
     """Run deterministic 0-token checks: secret/LAN-IP/profile-staging hygiene (workspace + arsenal) + verify_cmd."""
-    profile_raw_secrets: List[str] = (
-        collect_profile_fingerprints(profile_dirs)["raw_secrets"] if profile_dirs else []
-    )
-    hygiene = scan_secret_hygiene(workspace_dir, check_private_ips=check_private_ips, profile_dirs=profile_dirs)
-    hits = list(hygiene["hits"])
-    if arsenal_dir is not None and arsenal_dir.is_dir():
-        try:
-            same_dir = arsenal_dir.resolve() == workspace_dir.resolve()
-        except OSError:
-            same_dir = False
-        if not same_dir:
-            ars_hyg = scan_secret_hygiene(
-                arsenal_dir,
-                check_private_ips=check_private_ips,
-                profile_dirs=profile_dirs,
-                skip_compiled_arsenal_bins=True,
+    fingerprints = collect_profile_fingerprints(profile_dirs)
+    profile_raw_secrets = fingerprints["raw_secrets"]
+
+    compiled_baseline: Dict[str, bytes] = {}
+
+    def scan_candidate(*, initial: bool) -> List[str]:
+        hits = []
+        for tree, prefix in ((workspace_dir, ""), (arsenal_dir, "arsenal/")):
+            if tree is None or (prefix and (not tree.is_dir() or tree.resolve() == workspace_dir.resolve())):
+                continue
+            report = scan_secret_hygiene(
+                tree, check_private_ips=check_private_ips, profile_dirs=profile_dirs,
+                skip_compiled_arsenal_bins=initial and bool(prefix),
+                compiled_baseline=compiled_baseline if prefix else None, fingerprints=fingerprints,
             )
-            for h in ars_hyg["hits"]:
-                label, _, rel = h.partition(":")
-                hits.append(f"{label}:arsenal/{rel}" if rel else f"arsenal:{h}")
-                if len(hits) >= 20:
-                    break
-    hygiene_clean = len(hits) == 0
-    score = 50 if hygiene_clean else 0
+            for hit in report["hits"]:
+                label, _, rel = hit.partition(":")
+                hits.append(f"{label}:{prefix}{rel}" if prefix else hit)
+        return hits
+
+    hits = scan_candidate(initial=True)
     verify_ok = None
     verify_tail = "not configured"
     evidence: Dict[str, Any] = {"status": "not_configured", "exit_code": None, "stdout": "", "stderr": ""}
@@ -639,19 +603,20 @@ def run_layer1_checks(
         if use_docker:
             if not docker_image or docker_image.startswith("-"):
                 raise ValueError("Invalid Docker image")
-            staged_copy = stage_docker_verify_tree(workspace_dir)
-            container = "foundry-verify-" + uuid.uuid4().hex
-            command = ["docker", "run", "--rm", "--init", "--name", container,
-                       "--network", "none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                       "--user", "10001:10001", "-v", f"{staged_copy.resolve()}:/workspace:ro",
-                       "-w", "/workspace", "-e", "PYTHONDONTWRITEBYTECODE=1", docker_image, *command]
             evidence["backend"] = "docker"
         elif use_ssh and parsed_ssh is not None:
             evidence["backend"] = "ssh"
         else:
             evidence["backend"] = "host"
         try:
-            if use_ssh and parsed_ssh is not None:
+            if use_docker:
+                staged_copy = stage_docker_verify_tree(workspace_dir)
+                container = "foundry-verify-" + uuid.uuid4().hex
+                command = ["docker", "run", "--rm", "--init", "--name", container,
+                           "--network", "none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                           "--user", "10001:10001", "-v", f"{staged_copy.resolve()}:/workspace:ro",
+                           "-w", "/workspace", "-e", "PYTHONDONTWRITEBYTECODE=1", docker_image, *command]
+            elif use_ssh and parsed_ssh is not None:
                 from .remote_workspace import upload_round
 
                 remote_verify_cfg = upload_round(parsed_ssh, workspace_dir)
@@ -670,13 +635,7 @@ def run_layer1_checks(
             empty_suite = bool(re.search(r"^Ran 0 tests? in ", proc.stderr, re.MULTILINE))
             verify_ok = proc.returncode == 0 and not empty_suite
             status = "no_tests" if empty_suite else "passed" if verify_ok else "failed"
-            evidence.update(
-                status=status,
-                exit_code=proc.returncode,
-                stdout=_safe_output(proc.stdout, profile_raw_secrets)[-16384:],
-                stderr=_safe_output(proc.stderr, profile_raw_secrets)[-16384:],
-            )
-            verify_tail = (evidence["stdout"] + "\n" + evidence["stderr"]).strip()[-400:]
+            evidence.update(status=status, exit_code=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
         except subprocess.TimeoutExpired:
             verify_ok = False
             if container:
@@ -684,8 +643,10 @@ def run_layer1_checks(
             verify_tail = f"timeout>{timeout_sec}s"
             evidence.update(status="timeout", stderr=verify_tail)
         except (OSError, subprocess.CalledProcessError) as exc:
+            from .profile_egress import redact_profile_text
+
             verify_ok = False
-            verify_tail = _safe_output(f"exec_error: {exc}", profile_raw_secrets)
+            verify_tail = redact_profile_text(f"exec_error: {exc}", fingerprints)
             evidence.update(status="exec_error", stderr=verify_tail)
         finally:
             if staged_copy is not None:
@@ -698,10 +659,27 @@ def run_layer1_checks(
                     subprocess.run(cleanup, capture_output=True, timeout=15)
                 except (OSError, subprocess.SubprocessError):
                     pass
-    if verify_ok:
-        score += 50
-    if not hygiene_clean:
-        score = 0
+
+        # Verification can write to both trees. Keep pre-existing findings even if
+        # the command removes them, and cover credentials rotated while it ran.
+        from .profile_egress import merge_profile_fingerprints, redact_profile_text
+
+        if profile_dirs:
+            final = collect_profile_fingerprints(profile_dirs)
+            fingerprints = merge_profile_fingerprints(fingerprints, final)
+            profile_raw_secrets[:] = fingerprints["raw_secrets"]
+        # Redact raw, encoded, and file-hash profile secrets before slicing.
+        for field in ("stdout", "stderr"):
+            evidence[field] = redact_profile_text(evidence[field], fingerprints)[-16384:]
+        verify_tail = redact_profile_text(
+            (evidence["stdout"] + "\n" + evidence["stderr"]).strip(),
+            fingerprints,
+        )[-400:]
+        hits.extend(scan_candidate(initial=False))
+
+    hits = list(dict.fromkeys(hits))[:20]
+    hygiene_clean = not hits
+    score = (100 if verify_ok else 50) if hygiene_clean else 0
 
     return {
         "ok": True,
@@ -1115,15 +1093,50 @@ def recover_judge_verdict(stdout: str, stderr: str) -> Dict[str, Any]:
     return {"pass": False, "score": 0, "blockers": ["UNPARSEABLE_JUDGE_JSON"], "advisories": [], "strengths": [], "summary": "UNPARSEABLE_JUDGE_JSON"}
 
 
+# Recognize only a leading severity, with optional list and Markdown markup.
+_SEVERITY_PREFIX = r"^(?:(?:[-*+] |\d+[.)] )\s*)?(?:\*\*|__|\x60)?(?:\[\s*P{levels}\s*\]|P{levels}(?=$|[\s:\-–—*\x60]|__))"
+_EXPLICIT_RELEASE_BLOCKER_RE = re.compile(_SEVERITY_PREFIX.format(levels="[01]"), re.IGNORECASE)
+_EXPLICIT_P2_ADVISORY_RE = re.compile(_SEVERITY_PREFIX.format(levels="[23]"), re.IGNORECASE)
+
+
+def _coerce_verdict_text_list(raw_val: Any) -> List[str]:
+    """Validate and normalize a Judge list field (`None`, `str`, or `list[str]`); reject malformed types."""
+    if raw_val is None:
+        return []
+    if isinstance(raw_val, str):
+        cleaned = redact_secret_patterns(" ".join(raw_val.split()).strip())
+        return [cleaned] if cleaned else []
+    if isinstance(raw_val, list):
+        out: List[str] = []
+        for item in raw_val:
+            if not isinstance(item, str):
+                raise ValueError("Non-string entry in judge verdict list")
+            cleaned = redact_secret_patterns(" ".join(item.split()).strip())
+            if cleaned:
+                out.append(cleaned)
+        return out
+    raise ValueError(f"Unsupported judge verdict list type: {type(raw_val).__name__}")
+
+
 def parse_judge_json(raw: str) -> Dict[str, Any]:
-    """Balanced-brace JSON extractor (immune to prose or multiple `{...}` blocks)."""
+    """Balanced-brace JSON extractor with strict P0/P1 vs P2 normalization and secret redaction."""
     txt = (raw or "").strip()
     decoder = json.JSONDecoder()
-    starts = [i for i, ch in enumerate(txt) if ch == "{"]
-    for pos in reversed(starts):
+    # Decode whole records in order. An example or metadata object nested in
+    # a verdict must never be treated as a later, independent vote.
+    records = []
+    offset = 0
+    while (pos := txt.find("{", offset)) >= 0:
         try:
-            obj, _ = decoder.raw_decode(txt, pos)
-            if isinstance(obj, dict):
+            obj, offset = decoder.raw_decode(txt, pos)
+        except (ValueError, RecursionError):
+            offset = pos + 1
+            continue
+        if isinstance(obj, dict):
+            records.append(obj)
+    for obj in reversed(records):
+        try:
+            if "pass" not in obj and "score" not in obj:
                 for wrap_key in ("structured_output", "result", "response", "text", "output"):
                     inner = obj.get(wrap_key)
                     if isinstance(inner, dict) and ("score" in inner or "pass" in inner):
@@ -1133,18 +1146,56 @@ def parse_judge_json(raw: str) -> Dict[str, Any]:
                         sub = parse_judge_json(inner)
                         if "UNPARSEABLE_JUDGE_JSON" not in sub.get("blockers", []):
                             return sub
-            if isinstance(obj, dict) and type(obj.get("pass")) is bool and type(obj.get("score")) in (int, float):
+            if (
+                isinstance(obj, dict)
+                and type(obj.get("pass")) is bool
+                and type(obj.get("score")) in (int, float)
+                and math.isfinite(obj["score"])
+            ):
+                raw_summary = obj.get("summary")
+                if raw_summary is not None and not isinstance(raw_summary, str):
+                    raise ValueError("Judge summary must be a string")
+                raw_blockers = _coerce_verdict_text_list(obj.get("blockers"))
+                raw_advisories = _coerce_verdict_text_list(obj.get("advisories"))
+                raw_strengths = _dedupe_blockers(_coerce_verdict_text_list(obj.get("strengths")))
+                blockers_out: List[str] = []
+                advisories_out: List[str] = []
+                for item in raw_blockers:
+                    if _EXPLICIT_P2_ADVISORY_RE.match(item) and not _EXPLICIT_RELEASE_BLOCKER_RE.match(item):
+                        advisories_out.append(item)
+                    else:
+                        blockers_out.append(item)
+                for item in raw_advisories:
+                    if _EXPLICIT_RELEASE_BLOCKER_RE.match(item):
+                        blockers_out.append(item)
+                    else:
+                        advisories_out.append(item)
+                clean_blockers = _dedupe_blockers(blockers_out)
+                blocker_keys = {b.lower() for b in clean_blockers}
+                clean_advisories = [
+                    a for a in _dedupe_blockers(advisories_out)
+                    if a.lower() not in blocker_keys
+                ]
                 return {
-                    "pass": obj["pass"],
+                    "pass": bool(obj["pass"]) and len(clean_blockers) == 0,
                     "score": max(0, min(100, int(obj.get("score", 0)))),
-                    "blockers": [str(x) for x in (obj.get("blockers") or [])],
-                    "advisories": [str(x) for x in (obj.get("advisories") or [])],
-                    "strengths": [str(x) for x in (obj.get("strengths") or [])],
-                    "summary": str(obj.get("summary") or ""),
+                    "blockers": clean_blockers,
+                    "advisories": clean_advisories,
+                    "strengths": raw_strengths,
+                    "summary": redact_secret_patterns(raw_summary or ""),
                 }
-        except Exception:
-            continue
-    return {"pass": False, "score": 0, "blockers": ["UNPARSEABLE_JUDGE_JSON"], "advisories": [], "strengths": [], "summary": txt[-200:]}
+            if isinstance(obj, dict) and ("pass" in obj or "score" in obj):
+                break  # Invalid final vote. Do not reuse an earlier success.
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            break
+    return {
+        "pass": False,
+        "score": 0,
+        "blockers": ["UNPARSEABLE_JUDGE_JSON"],
+        "advisories": [],
+        "strengths": [],
+        "summary": redact_secret_patterns(txt)[-200:],
+    }
 
 
 _TRIAL_INTERNAL_ROOTS = frozenset({"inbox", "outbox", "ops_room", "release-ops"})
@@ -1334,10 +1385,11 @@ def _prepare_trial_view(
     readme_text = ""
     try:
         if readme.is_file() and not readme.is_symlink() and readme.resolve().is_relative_to(ws_root):
-            readme_bytes = readme.read_bytes()
+            with open(readme, "rb", opener=_report_opener) as stream:
+                readme_bytes = stream.read()
             (view / "README.md").write_bytes(readme_bytes)
             readme_text = readme_bytes.decode("utf-8", errors="ignore")
-    except OSError:
+    except (OSError, ValueError):
         pass
     copied: List[str] = []
     originals: List[str] = []
@@ -1371,7 +1423,7 @@ def _prepare_trial_view(
     translated = ws_root / "README.vi.md"
     if translated.is_file() and not translated.is_symlink():
         try:
-            readme_text += "\n" + translated.read_text(encoding="utf-8", errors="ignore")
+            readme_text += "\n" + _review_text(translated)
         except OSError:
             pass
     for rel in _collect_additional_screenshots(ws_root, originals, readme_text):
@@ -1386,22 +1438,135 @@ def _prepare_trial_view(
     return view, copied, extra_rel_paths
 
 
-def _snapshot_workspace(workspace_dir: pathlib.Path) -> Dict[str, Tuple[int, str]]:
-    """Capture deterministic `(size, sha256)` state of workspace files before/after Zone 2 judging."""
-    snap: Dict[str, Tuple[int, str]] = {}
-    if not workspace_dir.is_dir():
-        return snap
-    for fp in sorted(workspace_dir.rglob("*")):
-        path = fp.relative_to(workspace_dir)
-        if not fp.is_file() or any(part in SKIP_DIRS for part in path.parts):
+def _review_text(path: pathlib.Path) -> str:
+    """Read a single regular report, excluding links and special files."""
+    try:
+        with open(path, encoding="utf-8", errors="replace", opener=_report_opener) as stream:
+            return stream.read()
+    except (FileNotFoundError, ValueError):
+        return ""
+
+
+def _collect_workspace_files(workspace_dir: pathlib.Path) -> List[str]:
+    """Single-source-of-truth workspace file walker shared by Zone 2 Judges and Command Advisor."""
+    ws_files: List[str] = []
+    if not workspace_dir.is_dir() or workspace_dir.is_symlink():
+        return ws_files
+    ws_root = workspace_dir.resolve()
+    for dp, dirs, filenames in os.walk(workspace_dir, followlinks=False):
+        dp_path = pathlib.Path(dp)
+        dirs[:] = [
+            d for d in sorted(dirs)
+            if d not in SKIP_DIRS and not d.startswith(".") and not (dp_path / d).is_symlink()
+        ]
+        for name in sorted(filenames):
+            if name.startswith("."):
+                continue
+            fp = dp_path / name
+            if fp.is_symlink() or not fp.is_file():
+                continue
+            try:
+                if not fp.resolve().is_relative_to(ws_root):
+                    continue
+            except OSError:
+                continue
+            ws_files.append(fp.relative_to(workspace_dir).as_posix())
+    ws_files.sort()
+    return ws_files
+
+
+def _snapshot_workspace(
+    workspace_dir: pathlib.Path,
+    *,
+    integrity: bool = False,
+    skip_dirs: Optional[AbstractSet[str]] = None,
+) -> Dict[str, Tuple[Any, ...]]:
+    """Fingerprint a transfer baseline, or every entry for read-only review.
+
+    Keep the transfer tuple format and exclusions for SSH and OAuth promotion.
+    In integrity mode even the root, empty directories and special files matter.
+    Never read through links or open a FIFO, and propagate incomplete reads.
+    """
+    excluded = SKIP_DIRS if skip_dirs is None else skip_dirs
+    snap: Dict[str, Tuple[Any, ...]] = {}
+    # Recheck each directory after its descendants. A file added after
+    # scandir would otherwise be absent from a seemingly complete snapshot.
+    pending = [(workspace_dir, None)]
+    while pending:
+        path, initial = pending.pop()
+        st = path.lstat()
+        if initial is not None:
+            if (not os.path.samestat(st, initial) or st.st_mode != initial.st_mode
+                    or st.st_mtime_ns != initial.st_mtime_ns or st.st_ctime_ns != initial.st_ctime_ns):
+                raise OSError("Workspace directory changed during inspection")
             continue
-        rel = path.as_posix()
-        try:
-            raw_b = fp.read_bytes()
-            snap[rel] = (len(raw_b), hashlib.sha256(raw_b).hexdigest())
-        except OSError:
+        rel = path.relative_to(workspace_dir).as_posix()
+        mode = st.st_mode
+        if path == workspace_dir and not stat.S_ISDIR(mode):
+            raise NotADirectoryError("Invalid workspace root")
+        if not integrity and path != workspace_dir and path.name in excluded and (stat.S_ISDIR(mode) or stat.S_ISLNK(mode)):
             continue
+        if stat.S_ISLNK(mode) or getattr(st, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1):
+            value = ("symlink", os.readlink(path))
+        elif stat.S_ISDIR(mode):
+            if integrity:
+                pending.append((path, st))
+            with os.scandir(path) as entries:
+                pending.extend((path / entry.name, None) for entry in entries)
+            if not integrity:
+                continue
+            value = ("directory",)
+        elif stat.S_ISREG(mode):
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            with open(path, "rb", opener=lambda name, base: os.open(name, base | flags)) as stream:
+                before = os.fstat(stream.fileno())
+                if not os.path.samestat(st, before):
+                    raise OSError("Workspace entry changed during inspection")
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                after = os.fstat(stream.fileno())
+                if os.name == "nt":
+                    # On Windows, CRT fstat() truncates timestamps to whole seconds while lstat() has 100ns precision.
+                    after_path = path.lstat()
+                    if (
+                        before.st_size != st.st_size
+                        or (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                        != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                        or not os.path.samestat(st, after_path)
+                        or (st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+                        != (after_path.st_size, after_path.st_mtime_ns, after_path.st_ctime_ns)
+                    ):
+                        raise OSError("Workspace file changed during inspection")
+                elif (st.st_size, st.st_mtime_ns, st.st_ctime_ns) != (
+                        after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                    raise OSError("Workspace file changed during inspection")
+            value = (st.st_size, digest, mode & 0o777)
+        elif integrity:
+            value = ("special", st.st_rdev)
+        else:
+            continue
+        if integrity:
+            value += (mode, st.st_uid, st.st_gid, st.st_dev, st.st_ino, st.st_nlink,
+                      st.st_mtime_ns, st.st_ctime_ns)
+        snap[rel] = value
     return snap
+
+
+def _review_snapshot(workspace_dir: pathlib.Path) -> Optional[Dict[str, Tuple[Any, ...]]]:
+    """None is an incomplete inspection, never an empty or comparable tree."""
+    try:
+        return _snapshot_workspace(workspace_dir, integrity=True)
+    except OSError:
+        return None
+
+
+def _review_changes(before: dict, after: dict) -> List[str]:
+    # Compare actual keys first. Publish only single-line, redacted path names.
+    names = []
+    for name in sorted(before.keys() | after.keys()):
+        if before.get(name) != after.get(name):
+            clean = redact_secret_patterns(name)
+            names.append(clean if clean.isprintable() else ascii(clean)[1:-1])
+    return names
 
 
 def normalize_judge_timeout(value: Any) -> int:
@@ -1535,40 +1700,20 @@ def run_hybrid_judge(
     workspace_dir = workspace_dir.absolute()
     ops_room_dir = ops_room_dir.absolute()
     selected = list(judges[:1]) if mode == "fast" else list(judges)
-    board_tail = ""
-    if (workspace_dir / "BOARD.md").is_file() and not (workspace_dir / "BOARD.md").is_symlink():
-        board_tail = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore")[-8000:]
-    cap_map_excerpt = ""
-    if (workspace_dir / "CAPABILITY_MAP.md").is_file() and not (workspace_dir / "CAPABILITY_MAP.md").is_symlink():
-        cap_map_excerpt = (workspace_dir / "CAPABILITY_MAP.md").read_text(encoding="utf-8", errors="ignore")[:3000]
-    readme_text = ""
-    if (workspace_dir / "README.md").is_file() and not (workspace_dir / "README.md").is_symlink():
-        readme_text = (workspace_dir / "README.md").read_text(encoding="utf-8", errors="ignore")
-    readme_excerpt = readme_text[:4000]
-    shots = _collect_screenshots(workspace_dir, limit=6)
-    extra_workspace_shots = _collect_additional_screenshots(workspace_dir, shots, readme_text)
-    ws_files: List[str] = []
-    if workspace_dir.is_dir():
-        ws_root = workspace_dir.resolve()
-        for dp, dirs, filenames in os.walk(workspace_dir, followlinks=False):
-            dp_path = pathlib.Path(dp)
-            dirs[:] = [
-                d for d in sorted(dirs)
-                if d not in SKIP_DIRS and not d.startswith(".") and not (dp_path / d).is_symlink()
-            ]
-            for name in sorted(filenames):
-                if name.startswith("."):
-                    continue
-                fp = dp_path / name
-                if fp.is_symlink():
-                    continue
-                try:
-                    if not fp.resolve().is_relative_to(ws_root):
-                        continue
-                except OSError:
-                    continue
-                ws_files.append(fp.relative_to(workspace_dir).as_posix())
-        ws_files.sort()
+    pre_ws_snap = _review_snapshot(workspace_dir)
+    shots = []
+    if pre_ws_snap is not None:
+        try:
+            board_tail = redact_secret_patterns(read_board(workspace_dir))[-8000:]
+            cap_map_excerpt = redact_secret_patterns(_review_text(workspace_dir / "CAPABILITY_MAP.md"))[:3000]
+            readme_text = _review_text(workspace_dir / "README.md")
+            readme_excerpt = redact_secret_patterns(readme_text)[:4000]
+            shots = _collect_screenshots(workspace_dir, limit=6)
+            extra_workspace_shots = _collect_additional_screenshots(workspace_dir, shots, readme_text)
+            ws_files = _collect_workspace_files(workspace_dir)
+        except OSError:
+            # A file disappeared or became unreadable after the baseline.
+            pre_ws_snap = None
 
     # Keep the detailed streams in the verdict. Send only the bounded tail to reviewers.
     summary = {k: v for k, v in l1.items() if k != "verification"}
@@ -1641,7 +1786,7 @@ def run_hybrid_judge(
                                     read_only=True, images=imgs,
                                     arsenal_dir=None if trial_role else arsenal_dir,
                                     timeout_sec=judge_timeout_sec, **extra)
-        except OSError as exc:
+        except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:
             return unavailable(f"JUDGE_LAUNCH_FAILED:{type(exc).__name__}", -1,
                                round(time.monotonic() - started, 2), bool(imgs))
         if not res.ok or res.rc != 0:
@@ -1671,19 +1816,17 @@ def run_hybrid_judge(
             "verdict": verdict,
         }
 
-    pre_ws_snap = _snapshot_workspace(workspace_dir)
     judge_results: List[Dict[str, Any]] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(selected)) as ex:
-        for fut in concurrent.futures.as_completed([ex.submit(_run_one, s) for s in selected]):
-            judge_results.append(fut.result())
-    judge_results.sort(key=lambda r: r["judge"])
-
-    post_ws_snap = _snapshot_workspace(workspace_dir)
-    mutated_files = sorted(
-        k for k in (set(pre_ws_snap) | set(post_ws_snap))
-        if pre_ws_snap.get(k) != post_ws_snap.get(k)
-    )
-    workspace_untouched = len(mutated_files) == 0
+    post_ws_snap = None
+    if pre_ws_snap is not None:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(selected)) as ex:
+            for fut in concurrent.futures.as_completed([ex.submit(_run_one, s) for s in selected]):
+                judge_results.append(fut.result())
+        judge_results.sort(key=lambda r: r["judge"])
+        post_ws_snap = _review_snapshot(workspace_dir)
+    snapshot_failed = pre_ws_snap is None or post_ws_snap is None
+    mutated_files = [] if snapshot_failed else _review_changes(pre_ws_snap, post_ws_snap)
+    workspace_untouched = not snapshot_failed and not mutated_files
 
     valid = [r for r in judge_results if r["ok"]]
     scores = [int(r["verdict"].get("score") or 0) for r in valid]
@@ -1702,17 +1845,29 @@ def run_hybrid_judge(
         for a in ((r.get("verdict") or {}).get("advisories") or [])
         if str(a).strip()
     ]
-    if not workspace_untouched:
+    if snapshot_failed:
+        blockers.insert(0, "[Zone2-Guard] ZONE2_SNAPSHOT_FAILED: cannot verify workspace integrity")
+    elif not workspace_untouched:
         blockers.insert(
             0,
             f"[Zone2-Guard] ZONE2_READONLY_VIOLATION: workspace modified during read-only audit ({', '.join(mutated_files[:5])})",
         )
 
+    has_explicit_release_blocker = any(
+        _EXPLICIT_RELEASE_BLOCKER_RE.match(str(b).strip())
+        for r in valid
+        for b in ((r.get("verdict") or {}).get("blockers") or [])
+    )
     final_score = round(0.30 * float(l1["score"]) + 0.70 * avg_ai, 1) if workspace_untouched else 0.0
     # A fast review is advisory when the loop has a larger Council available.
     provisional = builder_results is not None and len(selected) < len(judges)
     final_pass = bool(
-        workspace_untouched and not provisional and l1["pass"] and sum(passes) >= quorum and avg_ai >= pass_threshold
+        workspace_untouched
+        and not provisional
+        and not has_explicit_release_blocker
+        and l1["pass"]
+        and sum(passes) >= quorum
+        and avg_ai >= pass_threshold
     )
 
     out = {
@@ -1724,6 +1879,7 @@ def run_hybrid_judge(
             "provisional": provisional,
             "workspace_untouched": workspace_untouched,
             "workspace_mutated_files": mutated_files,
+            "release_blocker_veto": has_explicit_release_blocker,
             "judges_ok": len(valid),
             "judges_total": len(selected),
             "pass_votes": sum(passes),
@@ -1753,4 +1909,7 @@ def run_hybrid_judge(
         all_unique = _dedupe_blockers(blockers)
         if all_unique:
             fh.write("- Blockers (" + str(len(all_unique)) + "):\n" + "\n".join(f"  - #B{i}: {b}" for i, b in enumerate(all_unique, start=1)) + "\n")
+        all_unique_adv = _dedupe_blockers(advisories)
+        if all_unique_adv:
+            fh.write("- Advisories P2 (" + str(len(all_unique_adv)) + "):\n" + "\n".join(f"  - #P2-{i}: {a}" for i, a in enumerate(all_unique_adv, start=1)) + "\n")
     return out

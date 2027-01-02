@@ -998,16 +998,22 @@ _UNIT = re.compile(r"(\d{1,8}(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?
                    r"(?:[\s,]*(?:and\s+)?)", re.I)
 
 
-def cooldown_seconds(message):
-    """Called only for a rate-limited turn. Default to the existing five-hour backoff."""
+def cooldown_seconds(message, *, is_relay=False):
+    """Called only for a rate-limited turn.
+
+    Window-based plans default to the existing five-hour backoff when no retry
+    delay is stated. Token-metered relay APIs hit short RPM/TPM bursts rather
+    than 5-hour windows, so cap their transient cooldown to 30–180s (default 90s).
+    """
     for marker in _RETRY.finditer(message):
         pos, seconds = marker.end(), 0
         while unit := _UNIT.match(message, pos):
             seconds += float(unit[1]) * {"d": 86400, "h": 3600, "m": 60, "s": 1}[unit[2][0].lower()]
             pos = unit.end()
         if seconds:
-            return math.ceil(seconds)
-    return 5 * 3600
+            parsed = math.ceil(seconds)
+            return max(30, min(parsed, 180)) if is_relay else parsed
+    return 90 if is_relay else 5 * 3600
 
 
 def _read_profile_quota(adapter, profile_dir):

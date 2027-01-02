@@ -152,6 +152,20 @@ class HudRuntimeSettingsAndStatusTests(unittest.TestCase):
         self.assertFalse(demo_res["saved_to_disk"])
         self.assertEqual(self.cfg.read_text(encoding="utf-8"), self.original)
 
+    @unittest.skipUnless(shutil.which("node"), "Node is required for JS syntax checks")
+    def test_hud_script_parses(self):
+        for script in re.findall(r"<script>(.*?)</script>", HUD_HTML, re.S):
+            result = subprocess.run(["node", "--check"], input=script, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_claude_command_comes_from_doctor_catalog(self):
+        from darkbox_foundry.accounts import VENDOR_LOGIN_CMDS, VENDOR_META
+        self.assertEqual(VENDOR_LOGIN_CMDS["claude"], "claude auth login")
+        for vendor, cmd in VENDOR_LOGIN_CMDS.items():
+            self.assertEqual(cmd, VENDOR_META[vendor]["login_cmd"])
+        self.assertIn("Claude Code", HUD_HTML)
+        self.assertIn("đăng nhập trong trình duyệt", HUD_HTML)
+
     def test_hud_contracts_for_status_mcp_powershell_git_vi_and_mobile(self) -> None:
         for snippet in (
             # #B14 Git VI labels
@@ -178,8 +192,8 @@ class HudRuntimeSettingsAndStatusTests(unittest.TestCase):
             "@keyframes drainBreath{",
             "'PAUSED':'TẠM DỪNG'",
             "'FINISHING TURN':'ĐANG CHỐT LƯỢT'",
-            "'TURN DONE':'✓ XONG LƯỢT'",
-            "'Stop after merge':'Dừng sau bước Gộp'",
+            "'TURN DONE':'XONG LƯỢT'",
+            "'Stop after merge':'Dừng sau hợp nhất'",
             "'Simulating':'Đang mô phỏng'",
             "'Simulating…':'Đang mô phỏng…'",
             "'Run paused.':'Đã tạm dừng lượt chạy.'",
@@ -227,7 +241,7 @@ class HudRuntimeSettingsAndStatusTests(unittest.TestCase):
         self.assertIsNotNone(match, "Could not locate slotLoginCommand / slotLoginCommandPs in HUD_HTML")
         js = match.group(1) + "\n" + """
 const cases = [
-  {adapter: 'claude', login_cmd: 'claude login', path: '~/.darkbox-profiles/claude-main'},
+  {adapter: 'claude', login_cmd: 'claude auth login', path: '~/.darkbox-profiles/claude-main'},
   {adapter: 'codex', login_cmd: 'codex login --device-auth', path: '~/.darkbox-profiles/codex-main/'},
   {adapter: 'grok', login_cmd: 'grok login --device-auth', path: '~/.darkbox-profiles/grok-main'},
   {adapter: 'grok', login_cmd: 'grok login --device-auth', path: '/srv/profiles/grok-2/'},
@@ -248,13 +262,17 @@ process.stdout.write(JSON.stringify(out));
 
         # Claude / AGY / OpenCode: save + try/finally restore HOME and USERPROFILE
         claude = by_key[("claude", "~/.darkbox-profiles/claude-main")]
-        self.assertEqual(claude["posix"], 'HOME="$HOME/.darkbox-profiles/claude-main" claude login')
+        self.assertEqual(
+            claude["posix"],
+            'CLAUDE_CONFIG_DIR="$HOME/.darkbox-profiles/claude-main/.claude" '
+            'HOME="$HOME/.darkbox-profiles/claude-main" claude auth login',
+        )
         self.assertEqual(
             claude["ps"],
             '$p="$env:USERPROFILE\\.darkbox-profiles\\claude-main"; '
-            "$oh=$env:HOME; $ou=$env:USERPROFILE; "
-            "try { $env:HOME=$p; $env:USERPROFILE=$p; claude login } "
-            "finally { $env:HOME=$oh; $env:USERPROFILE=$ou }",
+            "$oh=$env:HOME; $ou=$env:USERPROFILE; $occ=$env:CLAUDE_CONFIG_DIR; "
+            "try { $env:HOME=$p; $env:USERPROFILE=$p; $env:CLAUDE_CONFIG_DIR=\"$p\\.claude\"; claude auth login } "
+            "finally { $env:HOME=$oh; $env:USERPROFILE=$ou; $env:CLAUDE_CONFIG_DIR=$occ }",
         )
 
         # Codex: strips trailing slash, sets + restores CODEX_HOME=$p

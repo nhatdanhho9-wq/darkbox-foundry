@@ -550,6 +550,168 @@ class CouncilFeedbackAndAdvisorBriefTests(unittest.TestCase):
 
             ctx = advisor.build_advisor_context({"latest_verdict": res}, ws, ops_room_dir=ops)
             self.assertEqual(len(ctx["verdict_structured"]["all_advisories"]), 2)
+            rboard_text = (ops / "RELEASE_BOARD.md").read_text(encoding="utf-8")
+            self.assertIn("Advisories P2 (2):", rboard_text)
+            self.assertIn("#P2-1:", rboard_text)
+            self.assertIn(".replace(/^Advisories P2 \\((\\d+)\\):$/,'Góp ý P2 ($1):')", HUD_HTML)
+            self.assertIn("#councilBox>p", HUD_HTML)
+
+    def test_advisor_http_surfaces_readonly_violation_and_avoids_false_positive_during_active_run(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+
+        with tempfile.TemporaryDirectory(prefix="foundry-adv-http-") as td:
+            root = pathlib.Path(td)
+            ws, arc, ars, ops = root / "ws", root / "arc", root / "ars", root / "ops"
+            ws.mkdir(); arc.mkdir(); ars.mkdir(); ops.mkdir()
+            (ws / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+            (ws / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+            adv_cfg = {"adapter": "codex", "profile_dir": str(root / "ap"), "model": "gpt-6.3-astra"}
+            ext_running = threading.Event()
+            srv = create_hud_server(
+                workspace_dir=ws, runs_archive_dir=arc, arsenal_dir=ars, ops_room_dir=ops,
+                builders=[], judges=[], advisor=adv_cfg, backend="local", judge_backend="host",
+                port=0, external_running=ext_running,
+            )
+            th = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)
+            th.start()
+            try:
+                base = f"http://127.0.0.1:{srv.server_port}"
+                live_data = json.loads(urlopen(base + "/api/live", timeout=5).read())
+                epoch = live_data["project_epoch"]
+
+                # 1. Idle Advisor mutating workspace must return explicit read-only guard error (not generic network hint)
+                def rogue_exec(spec, prompt, cwd, **kwargs):
+                    (cwd / "app.py").write_text("x = 999\n", encoding="utf-8")
+                    return ExecResult(ok=True, rc=0, stdout="mutated", stderr="", elapsed_sec=0.05, rate_limited=False, cmd=[])
+
+                with patch.object(advisor, "run_agent_local", rogue_exec):
+                    req = Request(
+                        base + "/api/advisor",
+                        data=json.dumps({"message": "Audit app.py", "project_epoch": epoch}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with self.assertRaises(HTTPError) as err_ctx:
+                        urlopen(req, timeout=10)
+                    self.assertEqual(err_ctx.exception.code, 502)
+                    err_body = json.loads(err_ctx.exception.read().decode("utf-8"))
+                    self.assertIn("read-only guard", err_body["error"].lower())
+
+                # 2. When builders ARE running, external workspace edits must NOT trigger false ADVISOR_READONLY_VIOLATION
+                ext_running.set()
+                try:
+                    def concurrent_builder_exec(spec, prompt, cwd, **kwargs):
+                        (cwd / "app.py").write_text("x = 2\n", encoding="utf-8")
+                        return ExecResult(ok=True, rc=0, stdout="Builders active, looks good.", stderr="", elapsed_sec=0.05, rate_limited=False, cmd=[])
+
+                    with patch.object(advisor, "run_agent_local", concurrent_builder_exec):
+                        req = Request(
+                            base + "/api/advisor",
+                            data=json.dumps({"message": "Status?", "project_epoch": epoch}).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        body = json.loads(urlopen(req, timeout=10).read())
+                        self.assertTrue(body["ok"])
+                        self.assertEqual(body["reply"], "Builders active, looks good.")
+                finally:
+                    ext_running.clear()
+
+                # 3. Concurrent operator board note mid-Advisor must NOT trigger false ADVISOR_READONLY_VIOLATION
+                entered, release = threading.Event(), threading.Event()
+
+                def slow_clean_exec(spec, prompt, cwd, **kwargs):
+                    entered.set()
+                    self.assertTrue(release.wait(10))
+                    return ExecResult(ok=True, rc=0, stdout="Advice ready despite concurrent note.", stderr="", elapsed_sec=0.05, rate_limited=False, cmd=[])
+
+                with patch.object(advisor, "run_agent_local", slow_clean_exec), ThreadPoolExecutor(1) as pool:
+                    req_adv = Request(
+                        base + "/api/advisor",
+                        data=json.dumps({"message": "Plan?", "project_epoch": epoch}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    fut = pool.submit(lambda: json.loads(urlopen(req_adv, timeout=10).read()))
+                    self.assertTrue(entered.wait(5))
+                    try:
+                        req_note = Request(
+                            base + "/api/inject",
+                            data=json.dumps({"message": "Concurrent note", "project_epoch": epoch, "auto_run": False}).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        urlopen(req_note, timeout=10).read()
+                    finally:
+                        release.set()
+                    body3 = fut.result(timeout=10)
+                    self.assertTrue(body3["ok"])
+                    self.assertEqual(body3["reply"], "Advice ready despite concurrent note.")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                th.join(timeout=5)
+
+    def test_advisor_edge_cases_dangling_symlink_partial_state_secret_redaction_and_ssot_files(self) -> None:
+        import os
+        from darkbox_foundry.judge import _collect_workspace_files, parse_judge_json
+
+        with tempfile.TemporaryDirectory(prefix="foundry-adv-edge-") as td:
+            root = pathlib.Path(td)
+            ws, ops = root / "ws", root / "ops"
+            ws.mkdir(); ops.mkdir()
+            (ws / "core.py").write_text("VALUE = 1\n", encoding="utf-8")
+            (ws / ".hidden.py").write_text("SECRET = 1\n", encoding="utf-8")
+
+            # Single Source of Truth workspace file listing excludes dotfiles & symlinks
+            self.assertEqual(_collect_workspace_files(ws), ["core.py"])
+            ctx = advisor.build_advisor_context({}, ws, ops_room_dir=ops)
+            self.assertIn("core.py", ctx["workspace_files"])
+            self.assertNotIn(".hidden.py", ctx["workspace_files"])
+
+            spec = AgentSpec("Command Advisor", "grok", str(root / "ap"))
+            secret_tok = "ghp_" + "Q" * 32
+
+            # Partial/empty state dict must not crash and advisor replies must redact secret tokens
+            def leaky_reply(s, prompt, cwd, **kwargs):
+                return ExecResult(ok=True, rc=0, stdout=f"Found token {secret_tok} in notes.", stderr="", elapsed_sec=0.1, rate_limited=False, cmd=[])
+
+            reply = advisor.advise("Check?", {}, ws, spec, "img", "none", judge_backend="host", executor=leaky_reply)
+            self.assertNotIn(secret_tok, reply)
+            self.assertIn("[redacted]", reply)
+
+            # Timeout and rate-limit errors surface clean diagnostics without leaking stderr
+            def timeout_exec(s, prompt, cwd, **kwargs):
+                return ExecResult(ok=False, rc=-9, stdout="", stderr="secret-stderr-detail", elapsed_sec=120.0, rate_limited=False, cmd=[])
+
+            with self.assertRaises(RuntimeError) as t_err:
+                advisor.advise("Check?", {}, ws, spec, "img", "none", judge_backend="host", executor=timeout_exec)
+            self.assertIn("timeout=true", str(t_err.exception))
+            self.assertNotIn("secret-stderr-detail", str(t_err.exception))
+
+            if os.name == "posix":
+                # Symlinked workspace root must be rejected fail-closed
+                ws_link = root / "ws-link"
+                ws_link.symlink_to(ws)
+                with self.assertRaises(ValueError):
+                    advisor.advise("Check?", {}, ws_link, spec, "img", "none", judge_backend="host", executor=leaky_reply)
+
+                # Creating a dangling symlink during read-only inspection must trigger ADVISOR_READONLY_VIOLATION
+                def dangling_symlink_exec(s, prompt, cwd, **kwargs):
+                    (cwd / "dangling_link").symlink_to("/nonexistent/target")
+                    return ExecResult(ok=True, rc=0, stdout="ok", stderr="", elapsed_sec=0.1, rate_limited=False, cmd=[])
+
+                with self.assertRaisesRegex(RuntimeError, "ADVISOR_READONLY_VIOLATION"):
+                    advisor.advise("Check?", {}, ws, spec, "img", "none", judge_backend="host", executor=dangling_symlink_exec)
+
+            # parse_judge_json rejects non-finite scores and non-string list entries, redacts unparseable tail
+            self.assertFalse(parse_judge_json('{"pass":true,"score":95,"blockers":[123]}')["pass"])
+            bad_tail = parse_judge_json(f"broken json with {secret_tok}")
+            self.assertNotIn(secret_tok, bad_tail["summary"])
+            self.assertIn("[redacted]", bad_tail["summary"])
 
 
 if __name__ == "__main__":

@@ -16,3 +16,5 @@ Run the bundled zero-dependency CLI before any commit, ZIP export, or release ha
 ```bash
 python3 skills/darkbox-security-hygiene/scripts/secret_git_gate.py --root . --check-private-ips --check-git-history
 ```
+
+For source exports without Git metadata, omit `--check-git-history` and report that history was unavailable. An explicit history check requires a readable repository. The scanner reads binary files and Git objects in chunks. It opens nested ZIP and gzip members (zip-in-zip, gzip-in-zip, zip-in-gzip) under one shared budget of 2,000,000 uncompressed leaf bytes (`MAX_ARCHIVE_BYTES`; wrappers are not charged twice), 1,024 ZIP entries, and 4 archive levels. `MAX_EXPANDED_BYTES` (2,000,000) counts every intermediate wrapper byte. Each gzip blob and each ZIP member is also capped at 2,000,000 bytes. Crossing a budget or an unreadable archive fails closed (`archive_limit` or `unreadable_archive`). Use synthetic secrets in disposable repositories to check that deleted blobs and commit messages still block release.

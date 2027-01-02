@@ -378,7 +378,7 @@ def check(browser, base, out, device, width, height):
         manual.click()
         code = modal.locator(".acc-cmd code").first
         expect(code).to_be_visible()
-        expect(code).to_contain_text("claude login")
+        expect(code).to_contain_text("claude auth login")
         expect(code).to_have_css("font-size", "15px")
         expect(loc("#copyManualCmdBtn")).to_be_visible()
         expect(loc("#copyManualPsBtn")).to_be_visible()
@@ -503,7 +503,7 @@ def check_live(browser, host, out):
                 pause = page.locator("#pauseBtn")
                 expect(pause).to_be_enabled()
                 pause.click()
-                expect(page.locator("#statusPill")).to_have_text("Paused")
+                expect(page.locator("#statusPill")).to_have_text("Finishing turn")
                 expect(pause).to_have_text("Resume")
                 pause.click()
                 expect(page.locator("#statusPill")).to_have_text("Running")
@@ -526,7 +526,8 @@ def check_live(browser, host, out):
             expect(page.locator("#councilBox")).to_contain_text("Verified both peer files", timeout=30000)
             expect(page.locator("#councilPill")).to_have_text("PASS")
             expect(page.locator("#slotState")).to_contain_text("Alpha · Slot 2/2 · 1 failover")
-            expect(page.locator("#statusPill")).to_have_text("HUD idle")
+            expect(page.locator("#statusPill")).to_have_text("Ready to run")
+            expect(page.locator("#accountPill")).to_have_text("Custom CLI")
             expect(pause).to_be_disabled()
             with page.expect_popup() as preview:
                 page.locator("#preview").click()

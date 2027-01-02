@@ -49,7 +49,8 @@ from .quota import (
     profile_quota_status,
     write_quota_snapshot,
 )
-from .sandbox import run_foundry_loop
+from .sandbox import clear_pause_state, read_pause_checkpoint, run_foundry_loop
+from .settings import round_count
 from .skill_sync import sync_all_profiles
 from .spec import SPEC_TOPICS, render_spec
 from .ssh_backend import SSHConfig, parse_ssh_config
@@ -159,6 +160,7 @@ def _build_hud_server(
     config_path: Optional[pathlib.Path] = None,
     ssh_cfg: Optional[SSHConfig] = None,
     external_running: Optional[threading.Event] = None,
+    external_mission: str = "",
 ):
     """Use the same environment and tools for standalone and co-hosted HUDs."""
     kwargs: Dict[str, Any] = {
@@ -168,6 +170,7 @@ def _build_hud_server(
         "ui_language": fcfg.get("ui_language", "en"),
         "report_language": fcfg.get("report_language", "en"),
         "max_rounds": int(fcfg.get("max_rounds", 3)),
+        "stagnation_limit": int(fcfg.get("stagnation_limit", 2)),
         "consensus_quorum": int(fcfg.get("consensus_quorum", 2)),
         "round_timeout_sec": int(fcfg.get("round_timeout_sec", 1800)),
         "judge_timeout_sec": normalize_judge_timeout(fcfg.get("judge_timeout_sec")),
@@ -196,7 +199,7 @@ def _build_hud_server(
     }
     return create_hud_server(
         **kwargs, env_config=env_cfg, tools=tools, config_dir=config_dir,
-        config_path=config_path, external_running=external_running,
+        config_path=config_path, external_running=external_running, external_mission=external_mission,
     )
 
 
@@ -242,7 +245,8 @@ def _up(args: argparse.Namespace) -> int:
         command = [*shlex.split(cli_cmd), "--config", str(config), "serve", "--port", str(args.port)]
         launch_hint = subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
         print(f"To connect real accounts, run {launch_hint} and open Accounts & Roles. Select two builders.")
-        print(f"Use codex login --device-auth or claude login (per isolated slot). Check readiness with `{cli_cmd} doctor`.")
+        from .accounts import VENDOR_LOGIN_CMDS
+        print(f"Use {VENDOR_LOGIN_CMDS['codex']} or {VENDOR_LOGIN_CMDS['claude']} (per isolated slot). Check readiness with `{cli_cmd} doctor`.")
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         if args.port:
             print(f"On your workstation, open an SSH tunnel: ssh -L {args.port}:127.0.0.1:{args.port} user@host")
@@ -314,7 +318,7 @@ def main(argv: List[str] | None = None) -> int:
     p_run.add_argument("--new-run", action="store_true")
     p_run.add_argument("--archive-label", default="prev_run")
     p_run.add_argument("--title", default="DarkBox Foundry Run")
-    p_run.add_argument("--max-rounds", type=int, default=0)
+    p_run.add_argument("--max-rounds", type=int)
     p_run.add_argument("--serve", type=int, default=None, metavar="PORT", help="Also serve the Live Web HUD on PORT in the same terminal")
     p_run.add_argument("--serve-host", default="127.0.0.1", help="Bind host when --serve is specified (default: 127.0.0.1)")
     p_run.add_argument("--pack", action="append", default=[], help="Merge one or more environment pack TOML files")
@@ -507,6 +511,18 @@ def main(argv: List[str] | None = None) -> int:
     cfg = load_config(cfg_path, extra_packs=extra_packs)
     paths = _resolve_paths(cfg, cfg_path.parent)
     fcfg = dict(cfg.get("foundry") or {})
+    if args.cmd in ("run", "serve", "mcp"):
+        requested = getattr(args, "max_rounds", None)
+        try:
+            fcfg["max_rounds"] = round_count(
+                requested if requested is not None else fcfg.get("max_rounds", 8 if args.cmd == "run" else 3)
+            )
+        except ValueError as exc:
+            ap.error(str(exc))
+    if args.cmd in ("judge", "run") and not getattr(args, "new_run", False):
+        ops = paths["ops_room_dir"]
+        if (ops / "PAUSE_FOUNDRY").exists() and read_pause_checkpoint(ops):
+            ap.error("Resume the paused run in the HUD before starting another run or review.")
     fcfg["copilot"] = cfg.get("advisor", cfg.get("copilot"))
     fcfg["_mcp_token"] = getattr(args, "mcp_token", None)
     judge_backend = getattr(args, "judge_backend", None) or fcfg.get("judge_backend", "host")
@@ -585,6 +601,7 @@ def main(argv: List[str] | None = None) -> int:
                 agent_count=len(builders),
             )
         if args.new_run or args.import_from:
+            clear_pause_state(paths["ops_room_dir"])
             move_project_verdicts(paths["ops_room_dir"], res["archived_to"])
         caps = discover_capabilities(
             workspace_dir=paths["workspace_dir"],
@@ -655,6 +672,7 @@ def main(argv: List[str] | None = None) -> int:
             res = collect_quota_report(builders, judges, fcfg.get("copilot"))
     elif args.cmd == "judge":
         builder_profiles = [pathlib.Path(p).expanduser() for b in builders for p in b.profile_dirs]
+        clear_pause_state(paths["ops_room_dir"])
         res = run_hybrid_judge(
             paths["workspace_dir"],
             paths["ops_room_dir"],
@@ -682,6 +700,7 @@ def main(argv: List[str] | None = None) -> int:
             save_current_as=args.save_current_as,
         )
         if res["ok"]:
+            clear_pause_state(paths["ops_room_dir"])
             move_project_verdicts(paths["ops_room_dir"], res["previous_saved_to"], args.run_name)
     elif args.cmd == "run":
         slot_check = validate_cli_slots(builders, judges, judge_backend=judge_backend)
@@ -697,6 +716,7 @@ def main(argv: List[str] | None = None) -> int:
 
         mission_text = pathlib.Path(args.mission_file).read_text(encoding="utf-8") if args.mission_file else ""
 
+        clear_pause_state(paths["ops_room_dir"])
         hud_srv = None
         hud_thread: Optional[threading.Thread] = None
         run_active = threading.Event()
@@ -706,7 +726,10 @@ def main(argv: List[str] | None = None) -> int:
             hud_srv = _build_hud_server(
                 host=args.serve_host,
                 port=args.serve,
-                fcfg={**fcfg, "backend": args.backend or fcfg.get("backend", "local")},
+                fcfg={**fcfg, "backend": args.backend or fcfg.get("backend", "local"),
+                      "docker_network": args.docker_network or fcfg.get("docker_network", "none"),
+                      "allow_oauth_egress": args.allow_oauth_egress or _cfg_bool(fcfg, "allow_oauth_egress"),
+                      "arsenal_writable": args.arsenal_writable or _cfg_bool(fcfg, "arsenal_writable")},
                 paths=paths,
                 builders=builders,
                 judges=judges,
@@ -715,7 +738,7 @@ def main(argv: List[str] | None = None) -> int:
                 config_dir=cfg_path.parent,
                 config_path=cfg_path,
                 ssh_cfg=ssh_cfg,
-                external_running=run_active,
+                external_running=run_active, external_mission=mission_text,
             )
             hud_url = format_hud_url(args.serve_host, hud_srv.server_port)
             hud_thread = threading.Thread(target=hud_srv.serve_forever, daemon=True)
@@ -734,6 +757,7 @@ def main(argv: List[str] | None = None) -> int:
                 ops_room_dir=paths["ops_room_dir"],
                 builders=builders,
                 judges=judges,
+                advisor=configure_advisor(fcfg.get("copilot")),
                 rules_file=paths["rules_file"],
                 skills_dir=paths["skills_dir"],
                 mission_text=mission_text,
@@ -742,7 +766,8 @@ def main(argv: List[str] | None = None) -> int:
                 new_run=args.new_run,
                 archive_label=args.archive_label,
                 run_title=args.title,
-                max_rounds=args.max_rounds or int(fcfg.get("max_rounds", 8)),
+                max_rounds=fcfg["max_rounds"],
+                checkpoint_before_dispatch=hud_srv is not None,
                 stagnation_limit=int(fcfg.get("stagnation_limit", 2)),
                 consensus_quorum=int(fcfg.get("consensus_quorum", 2)),
                 pass_threshold=int(fcfg.get("pass_threshold", 85)),
@@ -760,7 +785,8 @@ def main(argv: List[str] | None = None) -> int:
                 config_dir=cfg_path.parent,
                 ssh_config=ssh_cfg,
             )
-            if hud_url:
+            if hud_srv is not None:
+                res = hud_srv.finish_foreground(res)
                 res["hud_url"] = hud_url
             if slot_check["warnings"]:
                 res["slot_warnings"] = slot_check["warnings"]

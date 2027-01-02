@@ -158,6 +158,7 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .acc-warn{font-size:12px;color:var(--gold)}
 .acc-slots{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .slot-pill{display:inline-flex;align-items:center;gap:6px;border-radius:6px;border:1px solid #393a3c;background:#1b1c1e;font:12px/1.4 var(--mono);padding:5px 9px;color:#d8d9db;max-width:100%;min-width:0}
+.slot-pill .warn{color:#fbbf24}
 .slot-pill.slot-exhausted{border-color:#991b1b;background:#261216}
 .slot-pill.slot-low{border-color:#854d0e;background:#21190c}
 .slot-q{flex:none;white-space:nowrap;font:700 11px/1.15 var(--mono);padding:2px 6px;border-radius:4px}
@@ -219,7 +220,7 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .device-code{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;max-width:100%}
 .device-cmd-block{display:grid;gap:4px;min-width:0;max-width:100%}
 .device-cmd-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.device-box .acc-cmd code{display:block;line-height:1.32;padding:5px 7px;border-radius:6px}
+.device-box .acc-cmd code{display:block;line-height:1.32;padding:5px 7px;border-radius:6px;overflow-wrap:break-word;word-break:normal}
 .device-code strong{font:700 20px/1.2 var(--mono);letter-spacing:2px;padding:6px 12px;border-radius:8px;background:#101113;border:1px solid #595a5c;color:#fff}
 #gitDeviceBox .device-box-head b{flex:1 0 auto;min-width:max-content;white-space:nowrap;overflow-wrap:normal}
 #gitDeviceBox .device-code{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
@@ -228,7 +229,7 @@ dialog form>.flex{justify-content:end;margin-top:18px}
 .device-paste input{flex:1 1 240px;min-width:0;min-height:32px;padding:5px 9px;font:12.5px var(--mono)}
 .git-auth-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid rgba(148,163,184,.16)}
 @media(max-width:460px){
- #accountsModal .acc-wrap{max-height:90dvh}
+ #accountsModal,#accountsModal .acc-wrap{max-height:90dvh}
  #accountsModal .acc-head,#accountsModal .acc-foot,#accountsModal .acc-body{padding:8px 10px;gap:6px}
  #accountsSubtitle,.acc-roles .long-role,.long-role,#accountsModal .acc-bar p{display:none}
  #accountsModal .acc-foot .spread{display:grid;grid-template-columns:auto 1fr}
@@ -259,7 +260,12 @@ dialog form>.flex{justify-content:end;margin-top:18px}
  .device-box{padding:8px 10px;gap:5px}
  .device-box-head b,#gitDeviceBox .device-box-head b{flex-basis:100%}
  .device-box-actions{width:100%;justify-content:space-between}
- .device-box p.sub{margin:0;line-height:1.3}
+ .device-box.manual-box{padding:7px 8px;gap:4px}
+ .device-box.manual-box .device-box-head{flex-wrap:nowrap;align-items:flex-start}
+ .device-box.manual-box .device-box-head b{flex:1 1 auto;flex-basis:auto}
+ .device-box.manual-box .device-box-actions{width:auto;flex:none}
+ .device-box.manual-box .acc-cmd code{line-height:1.22;padding:3px 5px}
+ .device-box p.sub{margin:0;font-size:12px;line-height:1.25}
  .device-code{gap:4px}
  .device-code .acc-mini{min-height:28px;padding:0 8px}
  .device-cmd-block{gap:3px}
@@ -270,9 +276,15 @@ dialog form>.flex{justify-content:end;margin-top:18px}
  #accountsModal .acc-foot .spread>div:last-child{justify-self:stretch;justify-content:space-between}
 }
 pre{white-space:pre-wrap;background:var(--sink);padding:14px;border-radius:6px;max-height:65vh;overflow:auto}
-#notice{position:fixed;top:14px;right:16px;z-index:40;max-width:min(420px,92vw);pointer-events:none;background:#353638;color:white;border:1px solid #505153;border-radius:10px;padding:10px 16px;box-shadow:0 5px 22px #0006}
-#notice:empty{display:none}
-body:has(#pauseBtn:enabled) #notice{top:auto;bottom:14px}
+#notice{position:relative;z-index:20;margin:10px 0 0;width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#1e2430;color:#f8fafc;border:1px solid #475569;border-radius:10px;padding:8px 10px 8px 14px;box-shadow:0 4px 16px rgba(0,0,0,.35);font-size:13.5px;line-height:1.4}
+#notice[hidden],#notice:empty{display:none}
+body:has(dialog[open]) #notice{display:none}
+#notice .notice-text{flex:1 1 auto;min-width:0}
+#notice .notice-close{flex:none;min-height:28px;min-width:28px;padding:0 7px;border-radius:6px;border:1px solid #64748b;background:#2b3445;color:#f8fafc;font-size:15px;line-height:1;cursor:pointer}
+#notice .notice-close:hover{background:#3b465c;border-color:#94a3b8}
+#councilBox>p.bad{margin-top:8px;padding:6px 10px;border-left:3px solid var(--fail);background:rgba(239,68,68,.09);border-radius:0 6px 6px 0}
+#councilBox>p.p2-adv{margin-top:7px;padding:6px 10px;border-left:3px solid #38bdf8;background:rgba(56,189,248,.08);border-radius:0 6px 6px 0;color:#dbeafe;font-size:13.5px}
+#councilBox .p2-tag{display:inline-block;font:700 10.5px/1.2 var(--mono);padding:1.5px 5px;margin-right:6px;border-radius:4px;border:1px solid #38bdf8;background:#0c2d42;color:#bae6fd;vertical-align:1px}
 @media(max-width:1020px){
  .wrap{padding:0 2vw}.grid{gap:14px;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
  .judge .sub{display:block;margin:0}
@@ -448,6 +460,11 @@ section:hover{border-color:#5a6070}
 #pipeline div.draining:not(:last-child):after{border-color:#38bdf8}
 #pipeline div.draining:before{content:"";position:absolute;bottom:0;left:0;width:100%;height:3px;background:linear-gradient(90deg,#0284c7,#e0f2fe,#38bdf8,#0284c7);background-size:220%;animation:flow 1.6s linear infinite;box-shadow:0 0 10px rgba(56,189,248,.65)}
 #pipeline .pipe-stop{margin-left:auto;font:700 10.5px/1.2 var(--mono);padding:3px 8px;border-radius:999px;border:1px solid #38bdf8;background:#0c2d42;color:#bae6fd;white-space:nowrap}
+@media(max-width:1250px){
+ #pipeline div.paused{flex-wrap:wrap;align-content:center;row-gap:5px}
+ #pipeline div.paused b{flex:1;min-width:0;overflow-wrap:anywhere}
+ #pipeline div.paused .pipe-stop{margin-inline:0 auto;flex-basis:100%;text-align:center;white-space:normal;overflow-wrap:anywhere}
+}
 #pipeline .pipe-stop.pipe-paused{border-color:#a78bfa;background:#2e1d5c;color:#f5f3ff}
 #pipeline div.dimmed{opacity:.38;filter:saturate(.35)}
 #pipeline div.done{background:linear-gradient(105deg,#112620,#171c1d);color:#a7f3d0}
@@ -615,8 +632,11 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #agents .role-card:hover{border-color:color-mix(in srgb,var(--role) 55%,#4b5563);transform:translateY(-1px)}
 #agents .judge-card{--role:#34d399;--role-tint:rgba(16,185,129,.15);--role-pill-bg:#0a2a21;--role-pill-bd:#15785a;--role-pill-fg:#6ee7b7}
 #agents .advisor-card{--role:#fbbf24;--role-tint:rgba(129,140,248,.18);--role-pill-bg:#1e2144;--role-pill-bd:#6366f1;--role-pill-fg:#fde68a;background:linear-gradient(160deg,#181b30,#11131b);border-color:#3a3f66;box-shadow:inset 0 2px rgba(251,191,36,.42)}
-#agents .role-card.idle{background:#0f1116;border-color:#262a34;box-shadow:inset 0 2px color-mix(in srgb,var(--role) 22%,transparent);opacity:.88}
-#agents .role-card.advisor-card.idle{background:linear-gradient(160deg,#131625,#0e1017);border-color:#2f3454}
+#agents .role-card.idle{background:#12161d;border-color:#64748b;box-shadow:inset 0 2px #94a3b8;opacity:1}
+#agents .idle .role-state{color:#e2e8f0}
+#agents .idle .role-state .state-pill{border-color:#64748b;background:#1e293b;color:#f8fafc}
+#agents .idle .role-state time{color:#e2e8f0}
+#agents .role-card.advisor-card.idle{background:linear-gradient(160deg,#131820,#10141b);border-color:#64748b}
 #agents .role-top{border:0;background:none;padding:0;display:flex;align-items:center;justify-content:space-between;gap:5px}
 #agents .role-card b{color:var(--role);display:block;font-size:13px;letter-spacing:-.15px;overflow-wrap:anywhere}
 #agents .advisor-card .role-tag{display:none}
@@ -630,6 +650,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #agents .vendor-pill.v-claude{border-color:#ea580c;background:#341d0c;color:#fdba74}
 #agents .vendor-pill.v-opencode{border-color:#0891b2;background:#0e2b33;color:#67e8f9}
 #agents .model-chip{font:600 10.5px/1.25 var(--mono);color:#9fb0c9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#agents .model-chip.is-demo{font-family:"Inter","Segoe UI",Arial,sans-serif;font-size:11.5px}
 #agents .identity,.slot-pill .identity{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%}
 #agents .identity{display:block;font:11.5px/1.45 Arial,sans-serif;white-space:normal;overflow-wrap:anywhere;color:#bfc6d4}
 #agents .identity .slot-sep{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -655,9 +676,9 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 }
 #agents .role-state{display:flex;align-items:center;gap:6px;margin:auto 0 8px;padding-top:6px;font:700 10.5px/16px var(--mono);letter-spacing:.35px;color:#9aa3b4}
 .role-state .state-pill{padding:1px 5px;border-radius:4px;border:1px solid #2e3444;background:#161922;white-space:nowrap}
-.role-state time{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums;color:#cbd5e1}
+.role-state time{white-space:nowrap;margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums;color:#cbd5e1}
 .role-state i{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
-#agents .role-card.working{background:linear-gradient(160deg,color-mix(in srgb,var(--role) 14%,#171a22),#11131a);border-color:var(--role);box-shadow:0 0 0 1px color-mix(in srgb,var(--role) 55%,transparent),0 6px 20px color-mix(in srgb,var(--role) 22%,transparent);opacity:1}
+#agents .role-card.working{--role:#fbbf24;background:linear-gradient(160deg,color-mix(in srgb,var(--role) 14%,#171a22),#11131a);border-color:var(--role);box-shadow:0 0 0 1px color-mix(in srgb,var(--role) 55%,transparent),0 6px 20px color-mix(in srgb,var(--role) 22%,transparent);opacity:1}
 #agents .role-card.advisor-card.working{background:linear-gradient(160deg,#232448,#131522);border-color:#fbbf24;box-shadow:0 0 0 1px rgba(129,140,248,.65),0 6px 22px rgba(129,140,248,.28)}
 #agents .working .role-state{color:var(--role)}
 #agents .working .role-state .state-pill{border-color:color-mix(in srgb,var(--role) 65%,transparent);background:color-mix(in srgb,var(--role) 18%,#0f1218);color:#fff}
@@ -669,6 +690,11 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #agents .cooldown .role-state{color:#fca5a5;animation:heat 1.5s ease-in-out infinite}
 #agents .cooldown .role-state .state-pill{border-color:#ef4444;background:#4a131a;color:#fecaca}
 #agents .cooldown .role-state time{color:#fecaca}
+#agents .role-card.cooldown.relay-cooldown{background:linear-gradient(160deg,#291e0d,#14120c);border-color:#d97706;box-shadow:0 0 0 1px rgba(245,158,11,.42),0 6px 18px rgba(245,158,11,.18)}
+.role-card.cooldown.relay-cooldown:before{background:linear-gradient(90deg,transparent 25%,#f59e0b 46%,#fde68a 54%,transparent 75%) 0 0/300% 100%}
+#agents .cooldown.relay-cooldown .role-state{color:#fcd34d;animation:none}
+#agents .cooldown.relay-cooldown .role-state .state-pill{border-color:#d97706;background:#3a270c;color:#fef3c7}
+#agents .cooldown.relay-cooldown .role-state time{color:#fde68a}
 #agents .role-card.paused{background:linear-gradient(160deg,#241d12,#121318);border-color:#d97706;box-shadow:0 0 0 1px rgba(217,119,6,.38);opacity:1}
 #agents .paused .role-state{color:#fcd34d}
 #agents .paused .role-state .state-pill{border-color:#d97706;background:#3a270c;color:#fef3c7}
@@ -712,8 +738,8 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 .gauge.na circle:first-child{stroke:#4e5870;stroke-dasharray:3 3}
 .gauge time{color:#e2e8f0;font-variant-numeric:tabular-nums}
 .gauge.na time{color:#b8c2d4}
-.gauge-reset{font-size:9.5px;white-space:nowrap;color:#cbd5e1}
-.gauge-reset time{font-size:9.5px}
+.gauge-reset{font-size:10.5px;font-weight:600;line-height:1.25;letter-spacing:-.2px;white-space:nowrap;color:#e2e8f0}
+.gauge-reset time{font-size:10.5px;font-weight:700;color:#f8fafc}
 .gauge.full{color:#34d399}.gauge.low{color:#fbbf24}.gauge.critical{color:#f87171}.gauge.critical svg{animation:heat 1.4s ease-in-out infinite}
 @keyframes pulseRing{from{box-shadow:0 0 0 0 currentColor}to{box-shadow:0 0 0 8px transparent}}
 @keyframes drainBreath{0%,100%{border-color:#0ea5e9;box-shadow:0 0 0 1px rgba(56,189,248,.28),inset 0 0 12px rgba(56,189,248,.06),0 4px 14px rgba(56,189,248,.12)}50%{border-color:#7dd3fc;box-shadow:0 0 0 2px rgba(125,211,252,.78),inset 0 0 26px rgba(56,189,248,.22),0 8px 26px rgba(56,189,248,.34)}}
@@ -728,6 +754,9 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 #newBtn,button.primary{background:linear-gradient(180deg,#fbbf24 0%,#f59e0b 52%,#ea580c 100%);color:#130b03;font-weight:700;border-color:#fcd34d;box-shadow:inset 0 1px #fef3c785,0 3px 14px rgba(245,158,11,.30)}
 #preview,#pauseBtn.is-paused{color:#6ee7b7;background:linear-gradient(180deg,#123e30,#0c2820);border-color:#10b981;box-shadow:inset 0 1px rgba(167,243,208,.2),0 0 14px rgba(16,185,129,.20)}
 #pauseBtn.is-draining{border-color:#38bdf8;color:#e0f2fe;background:linear-gradient(180deg,#123e57,#0c283b);box-shadow:inset 0 1px rgba(186,230,253,.24),0 0 14px rgba(56,189,248,.28)}
+#statusPill.status.is-draining{color:#7dd3fc}
+#statusPill.status.is-paused-hold:not(.warn):not(.bad){color:#ddd6fe}
+body.running #statusPill.status:not(.warn):not(.bad){color:#fbbf24}
 #statusPill.is-draining:before{animation:pulseRing 2.2s ease-out infinite}
 #statusPill.is-paused-hold{color:#ddd6fe}
 #statusPill.is-paused-hold:before{background:#a78bfa;box-shadow:0 0 8px rgba(167,139,250,.7)}
@@ -779,12 +808,14 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 @media(min-width:2200px){
  .brief,.grid{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:20px}
 }
+#agents.single-card{grid-template-columns:minmax(0,min(100%,380px))}
 #switchModal{width:min(480px,94vw);padding:22px}
 #switchModal p{margin:10px 0;color:#d5d6da}
 #switchModal strong{display:block;color:#ffd289;overflow-wrap:anywhere}
 #switchRunning{padding:9px 12px;border-radius:8px;border:1px solid #ef4444;border-left:4px solid #ef4444;background:#2e1217;color:#fecaca;font-weight:600}
 #switchModal button,#separateLink{display:block;width:100%;margin-top:10px;white-space:normal;padding:9px 12px}
 #separateLink,#spawnSeparate{color:#6ee7b7;font-weight:700;background:linear-gradient(180deg,#113e30,#0a271f);border:1px solid #10b981;text-align:center;border-radius:7px;text-decoration:none}
+#spawnSeparate:disabled{color:#a3aec2;background:#171a22;border-color:#353b4a;cursor:default;box-shadow:none}
 #switchError{color:#ffb7b7}
 #savedLabel{display:inline-flex;align-items:center;gap:8px;padding:3px 4px 3px 10px;border-radius:8px;border:1px solid #354963;background:#121824;font:700 11.5px var(--mono);letter-spacing:.35px;color:#7dd3fc;min-width:0}
 #runSelect{min-width:0;min-height:30px;max-width:236px;border-color:#3f5675;background:#0c111a;color:#f1f5f9;padding:0 8px;font-size:12.5px}
@@ -832,6 +863,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
 </div></header>
 <div class="capbar" id="capStrip" aria-label="Capabilities and tools"><b>Capabilities</b></div>
 <main class="wrap">
+ <div role="status" aria-live="polite" id="notice" hidden></div>
  <div class="project spread">
   <div><div class="kicker"><span class="hatch"></span> Active project</div><div class="project-title-row"><h1 id="foundryName">Workspace</h1><button id="simulateLive" hidden aria-pressed="false">Simulate Live</button></div><div id="separateBoxes" aria-live="polite"></div></div>
   <svg id="forge" viewBox="0 0 560 110" aria-hidden="true" fill="none" stroke="#ff903c"></svg>
@@ -920,7 +952,7 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
  <div class="flex"><button id="localMode" aria-pressed="true">Local stdio</button><button id="remoteMode" aria-pressed="false">Remote HTTP</button></div>
  <p id="localHint">Run from the project directory in Antigravity, Claude Code, Cursor, Codex CLI or Grok CLI.</p>
  <div id="remoteHint" hidden>
-  <p>For Web AI, replace localhost with your HTTPS server (OAuth 2.1 with DCR + PKCE or Bearer token). Keep the unauthenticated HUD private (LAN/SSH/Tailscale) — only expose /mcp, /.well-known/oauth-* and /oauth/* via a trusted HTTPS proxy.</p>
+  <p id="remoteIntro">For Web AI, replace the local address with your HTTPS server (OAuth 2.1 with DCR + PKCE or Bearer token). Keep the unauthenticated HUD private (LAN/SSH/Tailscale) — only expose /mcp, /.well-known/oauth-* and /oauth/* via a trusted HTTPS proxy.</p>
   <label for="mcpToken">Bearer token</label>
   <div class="flex"><input id="mcpToken" type="password" autocomplete="off" placeholder="Paste token"><button id="reveal" hidden disabled>Reveal</button><button id="copyToken" hidden disabled>Copy token</button></div>
   <p class="sub" id="mcpTokenHelp">Find the token in ops_room/mcp.token or FOUNDRY_MCP_TOKEN / --mcp-token. Paste it above to replace &lt;TOKEN&gt; in the JSON.</p>
@@ -1093,7 +1125,6 @@ section,dialog[open],.status{animation:enter .26s ease-out backwards}
   </div>
  </div>
 </dialog>
-<div role="status" id="notice"></div>
 <script>
 const $ = id => document.getElementById(id);
 const icons = {
@@ -1109,12 +1140,37 @@ for(const i of document.querySelectorAll('[data-icon]')){
   i.innerHTML = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="${icons[i.dataset.icon]}"/></svg>`;
 }
 const esc = s => String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
-let newest = true, latest = {}, seq = 0, timer;
-function tell(message){
-  $('notice').textContent = message;
+let newest = true, latest = {}, seq = 0, timer, noticeKind = '', langSync = 0;
+function clearNotice(){
   clearTimeout(timer);
-  timer=setTimeout(()=>$('notice').textContent='',4500);
+  noticeKind = '';
+  const el = $('notice');
+  if(el){el.hidden = true; el.replaceChildren();}
 }
+function tell(message, opts={}){
+  clearTimeout(timer);
+  const raw = String(message || '').trim();
+  if(!raw){clearNotice(); return;}
+  noticeKind = opts.kind || 'info';
+  const el = $('notice');
+  const span = document.createElement('span');
+  span.className = 'notice-text';
+  span.textContent = raw;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'notice-close';
+  btn.setAttribute('aria-label', 'Dismiss notification');
+  btn.title = 'Dismiss';
+  btn.textContent = '×';
+  btn.onclick = clearNotice;
+  el.replaceChildren(span, btn);
+  el.hidden = false;
+  if(document.documentElement.lang === 'vi') translateTree(el);
+  timer = setTimeout(clearNotice, opts.duration ?? 4500);
+}
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape' && !document.querySelector('dialog[open]') && !$('notice').hidden) clearNotice();
+});
 // Limit the preview by whole messages, leaving scrolling to the page.
 const compactBoard = matchMedia('(max-width:820px)');
 let expanded = false;
@@ -1173,6 +1229,7 @@ function verdictLineVi(line){
     .replace(/^Council skipped \((layer1_failed|no_judges_configured)\)$/,(_,reason)=>'Bỏ qua hội đồng · '+tr(reason))
     .replace(/^Votes: /,'Phiếu chấm: ')
     .replace(/^Blockers \((\d+)\):$/,'Vướng mắc ($1):')
+    .replace(/^Advisories P2 \((\d+)\):$/,'Góp ý P2 ($1):')
     .replace(/^Warnings: /,'Cảnh báo: ').replace(/^Blockers: /,'Vướng mắc: ');
 }
 function board(md){
@@ -1272,7 +1329,12 @@ function council(v){
       const r=j.verdict||{}, ok=j.ok!==false&&r.pass;
       return `<div class="judge"><div><b>${esc(j.judge)}</b><span class="sub${v.demo?' sample-summary':''}">${esc(r.summary)}</span></div>
       <span class="points ${ok?'good':'bad'}">${j.ok===false?'Unavailable':esc(r.score)+' / 100'}</span></div>`;
-    }).join('')+(l.blockers||[]).map(s=>`<p class="bad">${esc(s)}</p>`).join('')+(l.advisories||[]).map(s=>`<p class="sub">P2 · ${esc(s)}</p>`).join('');
+    }).join('')+(l.blockers||[]).map(s=>`<p class="bad">${esc(s)}</p>`).join('')+(l.advisories||[]).map(s=>{
+      const orig=String(s||'').trim();
+      let clean=orig.replace(/^#?P2(?:-\d+)?\s*[:\-–—]?\s*/i,'');
+      clean=clean.replace(/^(\[[^\]]+\]\s*)#?P2(?:-\d+)?\s*[:\-–—]?\s*/i,'$1').trim()||orig;
+      return `<p class="sub p2-adv"><span class="p2-tag">P2</span>${esc(clean)}</p>`;
+    }).join('');
 }
 let projectEpoch=0, lastBriefTs='', prevRunningState=null, hadInitialLive=false;
 $('ask').onsubmit=async e=>{
@@ -1347,8 +1409,8 @@ function tickRoles(){
     const hours=Math.floor(secs/3600),mins=Math.floor(secs/60)%60;
     const text=kind==='reset'
       ?(isVi
-        ?(hours>=24?Math.floor(hours/24)+'n '+two(hours%24)+'g':hours?two(hours)+'g '+two(mins)+'p':two(mins)+'p '+two(secs%60)+' giây')
-        :(hours>=24?Math.floor(hours/24)+'d '+two(hours%24)+'h':hours?two(hours)+'h '+two(mins)+'m':two(mins)+'m '+two(secs%60)+'s'))
+        ?(hours>=24?Math.floor(hours/24)+'n'+two(hours%24)+'g':hours?hours+'g'+two(mins)+'p':mins+'p'+two(secs%60)+'s')
+        :(hours>=24?Math.floor(hours/24)+'d'+two(hours%24)+'h':hours?hours+'h'+two(mins)+'m':mins+'m'+two(secs%60)+'s'))
       :(hours||kind==='cooldown'?two(hours)+':':'')+two(mins)+':'+two(secs%60);
     if(clock.textContent!==text)clock.textContent=text;
   }
@@ -1376,7 +1438,8 @@ function tokenBalance(q){
   const day=expiry&&Number.isFinite(expiry.getTime())?expiry.toISOString().slice(0,10):'';
   const ring=pct===null?'':'<span class="balance-ring" style="--portion:'+pct+'%"><strong>'+pct+'%</strong></span>';
   const end=day?'<small>'+(vi?'Hết hạn ':'Expires ')+day+' UTC</small>':'';
-  return '<span class="balance '+(q.exhausted?'critical':pct!==null&&pct<=10?'low':'')+'">'+ring+
+  const balCls=q.exhausted?(q.exhausted_window==='cooldown'?'low':'critical'):(pct!==null&&pct<=10?'low':'');
+  return '<span class="balance '+balCls+'">'+ring+
     '<span>'+esc(parts.join(' · '))+end+'</span></span>';
 }
 function gauge(label,value,reset){
@@ -1442,36 +1505,42 @@ function renderRoles(d,status){
       withdrawn.push(`<b>${esc(advisor?tr(label):label)}</b> (${email}${reason}${reset})${backup?' · '+tr(backup):''}`);
       if(!showBenched)return '';
     }
-    const paused=Boolean(d.paused)&&!sample;
+    const paused=Boolean(d.paused)&&!sample&&!advisor;
     const draining=Boolean(d.running)&&paused;
     const pausedIdle=!d.running&&paused&&!advisor;
     const failed=!sample&&!benched&&!cooling&&r.status==='failed';
     const turnDone=draining&&!benched&&!cooling&&!failed&&r.status==='done';
-    const started=!benched&&!failed&&(q.started_at||(!sample&&r.status==='running'?r.started_at:null));
-    const state=cooling?'cooldown':(failed?'failed':(started&&draining?'draining paused':(turnDone?'turn-done':(started&&paused?'paused':(pausedIdle?'paused-idle':(started?'working':'idle'))))));
+    const started=!benched&&!failed&&!turnDone&&!pausedIdle&&(q.started_at||(!sample&&r.status==='running'?r.started_at:null));
+    const state=cooling?'cooldown':(failed?'failed':(started&&draining?'draining':(turnDone?'turn-done':(pausedIdle?'paused-idle':(started?'working':'idle')))));
+    const waitingForTurn=(role==='judges'&&((d.running&&['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE'].includes(status.phase))||(pausedIdle&&d.resume_stage==='layer1_council')))||r.status==='idle';
+    const elapsedVal=waitingForTurn?0:Number(q.elapsed_sec||r.elapsed_sec||0);
     const timer=((draining||!paused)&&started)||(deadline>now)?`<time data-kind="${deadline>now?'cooldown':'elapsed'}" data-epoch="${Number(deadline>now?deadline:started)}"></time>`:
-      `<time>${Number(q.elapsed_sec||r.elapsed_sec||0).toFixed(1)}s</time>`;
+      `<time>${elapsedVal.toFixed(1)}s</time>`;
     const roleTag=role==='builders'?'Builder':advisor?'Advisor':'Judge';
     const ad=String(a.adapter||'').toLowerCase();
     const vendorNames={agy:'AGY',codex:'CODEX',grok:'GROK',claude:'CLAUDE',opencode:'OPENCODE',custom:'CLI'};
     const vendorLabel=vendorNames[ad]||(ad?ad.toUpperCase():'');
-    const modelDisplay=a.model==='Demo'?tr('Demo'):a.model;
-    const vendorRow=vendorLabel?`<div class="vendor-row"><span class="vendor-pill v-${esc(ad)}">${esc(vendorLabel)}</span>${modelDisplay?`<span class="model-chip" title="${esc(modelDisplay)}">${esc(modelDisplay)}</span>`:''}</div>`:'';
+    const isDemoModel=a.model==='Demo';
+    const modelDisplay=isDemoModel?tr('Demo'):a.model;
+    const vendorRow=vendorLabel?`<div class="vendor-row"><span class="vendor-pill v-${esc(ad)}">${esc(vendorLabel)}</span>${modelDisplay?`<span class="model-chip${isDemoModel?' is-demo':''}" title="${esc(modelDisplay)}">${esc(modelDisplay)}</span>`:''}</div>`:'';
     const slot=a.active_slot?(a.slot_count>1?`Slot ${a.active_slot}/${a.slot_count} (+${a.slot_count-1} backup)`:`Slot ${a.active_slot}/${a.slot_count}`):(a.adapter?'Auto-benched':sample&&advisor?'Simulated advisor':'Unbound');
     const detail=slot+(a.account_email?' · '+a.account_email:'');
-    const extra=[a.failovers?a.failovers+' failovers':'',r.vision?'Vision':''].filter(Boolean).join(' · ');
+    const extra=[a.failovers?a.failovers+(a.failovers===1?' failover':' failovers'):'',r.vision?'Vision':''].filter(Boolean).join(' · ');
     const identityHtml=`${esc(slot)}${a.account_email?` <span class="slot-sep">·</span> <span class="slot-email">${esc(a.account_email)}</span>`:''}`;
+    const balanceHtml=tokenBalance(q);
+    const relayCooling=Boolean(balanceHtml&&cooling&&windowName==='cooldown');
     const stateLabel=benched?'BENCHED':cooling?'COOLDOWN':(failed?'FAILED':(started&&draining?'FINISHING TURN':(turnDone?'TURN DONE':((started&&paused)||pausedIdle?'PAUSED':(started?'WORKING':'IDLE')))));
-    return `<div class="role-card ${role==='builders'?'builder':advisor?'advisor':'judge'}-card ${state}" data-role-type="${role}">
+    return `<div class="role-card ${role==='builders'?'builder':advisor?'advisor':'judge'}-card ${state}${relayCooling?' relay-cooldown':''}" data-role-type="${role}">
       <div class="role-top"><b title="${esc(a.model||a.adapter||'')}">${esc(label)}</b><span class="role-tag">${roleTag}</span></div>
       ${vendorRow}
       <small><span class="identity" title="${esc(detail)}">${identityHtml}</span>${esc(extra)}</small>
       <span class="role-state"><i></i><span class="state-pill">${stateLabel}</span>${timer}</span>
-      ${tokenBalance(q)||`<span class="gauges">${gauge('5h',q.five_hour_remaining_pct,q.five_hour_resets_at)}${gauge('7d',q.weekly_remaining_pct,q.weekly_resets_at)}</span>`}</div>`;
+      ${balanceHtml||`<span class="gauges">${gauge('5h',q.five_hour_remaining_pct,q.five_hour_resets_at)}${gauge('7d',q.weekly_remaining_pct,q.weekly_resets_at)}</span>`}</div>`;
   }
   const html=d.builders.map((a,i)=>card(a,'builders',i)).join('')+
     d.judges.map((a,i)=>card(a,'judges',i+d.builders.length)).join('')+card(d.advisor_agent||{},'advisor',6);
   if(html!==lastRoles){$('agents').innerHTML=html;lastRoles=html;}
+  $('agents').classList.toggle('single-card',$('agents').children.length===1);
   // The unbound advisor card is an invitation, not an assigned team member.
   const totalCards=d.builders.length+d.judges.length+(d.advisor_agent?.adapter?1:0);
   const activeCards=Math.max(0,totalCards-withdrawn.length);
@@ -1509,14 +1578,16 @@ $('simulateLive').onclick=()=>{
 let lastToolMarkup;
 function render(d){
   const status=d.live_status||{phase:'IDLE',builders:[],judges:[]};
-  if(latest.project_epoch!==d.project_epoch||latest.runs?.active_workspace.title!==d.runs.active_workspace.title){
+  const epochChanged=latest.project_epoch!==d.project_epoch||latest.runs?.active_workspace.title!==d.runs.active_workspace.title;
+  if(epochChanged){
     projectEpoch++;
+    if(noticeKind==='completion'||noticeKind==='brief')clearNotice();
     // A poll can win the refresh after a 409. Leave the cancellation visible
     // until the operator explicitly retries a run control.
     $('draftWarning').hidden=draftEpoch===undefined||draftEpoch===d.project_epoch;
     if($('gitModal').open && gitEpoch!==d.project_epoch){
       closeGit();
-      tell(tr('Project changed. Reopen Git Sync for the current project.'));
+      tell('Project changed. Reopen Git Sync for the current project.');
     }
     if($('switchModal').open && switchEpoch!==undefined && switchEpoch!==d.project_epoch){
       $('switchError').textContent=tr('Project changed. Close and reopen Switch Project for the current workspace.');
@@ -1544,26 +1615,32 @@ function render(d){
   $('briefBtn').hidden=!advisor;
   const ab=d.advisor_brief||{};
   if(ab.text&&ab.ts&&ab.ts!==lastBriefTs){
-    const notifyBrief=hadInitialLive&&Boolean(lastBriefTs||prevRunningState!==null);
+    const notifyBrief=hadInitialLive&&!epochChanged&&!d.running&&!d.paused&&Boolean(lastBriefTs||prevRunningState!==null);
     lastBriefTs=ab.ts;
     $('answer').textContent=ab.text;
     $('plan').hidden=false;
     $('planRun').hidden=false;
-    if(notifyBrief)tell(tr('Command Advisor updated the recommended plan.'));
+    if(notifyBrief)tell('Command Advisor updated the recommended plan.',{kind:'brief'});
   }
-  if(prevRunningState===true&&!d.running){
+  if(d.running||d.paused||simActive){
+    if(noticeKind==='completion'||noticeKind==='brief')clearNotice();
+  }else if(prevRunningState===true&&!d.running&&!d.paused&&!epochChanged&&!d.worker_error&&!String(d.stop_reason||'').toUpperCase().includes('PAUSE')){
     const lv=d.latest_verdict||{};
     const sc=lv.final_score!=null?`${lv.final_score}/100`:'—';
     if(String(d.stop_reason||'').startsWith('JUDGE_ONLY_DONE')){
-      tell(tr(`Council review finished (${sc}) — updating Command Advisor brief…`));
+      if(ab.running)tell(`Council review finished (${sc}) — updating Command Advisor brief…`,{kind:'completion'});
+      else tell(`Council review finished (${sc}).`,{kind:'completion'});
     }else if(lv.final_score!=null){
-      tell(tr(`Run finished (${sc}${lv.final_pass?' · PASS':''}).`));
+      const verdictTag=lv.final_pass===true?' · PASS':(lv.final_pass===false?' · FAIL':'');
+      tell(`Run finished (${sc}${verdictTag}).`,{kind:'completion'});
     }
   }
   prevRunningState=Boolean(d.running);
   hadInitialLive=true;
-  applyLanguage(d.ui_language||'en');
-  $('reports').value=d.report_language||'en';
+  if(!langSync){
+    applyLanguage(d.ui_language||'en');
+    $('reports').value=d.report_language||'en';
+  }
   renderAlerts(d);
   const roleStatus=d.roles_save_error||(d.pending_roles_save?'Role changes queued until the current run finishes.':'');
   if($('rolesNotice').dataset.src!==roleStatus){
@@ -1578,8 +1655,7 @@ function render(d){
   const rawPhase=simActive?0:['BUILD_TEAM','MERGE_SYNC','LAYER1_GATE','ZONE2_COUNCIL'].indexOf(status.phase);
   const drainingRun=Boolean(d.running&&d.paused);
   const pausedHold=Boolean(!d.running&&d.paused);
-  const buildersFinished=Boolean((status.builders||[]).length&&(status.builders||[]).every(b=>b.status==='done'||b.status==='benched'));
-  const phase=pausedHold&&rawPhase<0?(buildersFinished?2:0):rawPhase;
+  const phase=pausedHold?(d.resume_stage==='layer1_council'?2:0):rawPhase;
   document.body.classList.toggle('running',(!!d.running||simActive)&&!d.paused);
   const phaseKey=`${phase}:${drainingRun?'draining':(pausedHold?'paused-hold':(d.paused?'paused':'live'))}`;
   if($('pipeline').dataset.phase!==phaseKey){
@@ -1587,7 +1663,7 @@ function render(d){
     $('pipeline').innerHTML=['Builders','Merge & Git','Layer 1 Gate','Zone 2 Council'].map((label,i)=>{
       const cls=phase===i?(drainingRun?'draining paused':(d.paused?'paused':'active')):phase>i?'done':((drainingRun&&i>Math.max(phase,1))||(pausedHold&&i>phase)?'dimmed':'');
       const num=phase>i?`✓ 0${i+1}`:`0${i+1}`;
-      const badge=cls==='active'?'<i class="pipe-dot" aria-hidden="true"></i>':(drainingRun&&phase===i?'<em class="pipe-stop">Stop after merge</em>':(pausedHold&&phase===i?'<em class="pipe-stop pipe-paused">Paused</em>':''));
+      const badge=cls==='active'?'<i class="pipe-dot" aria-hidden="true"></i>':(drainingRun&&phase===i?`<em class="pipe-stop">${phase<2?'Stop after merge':'Stop after review'}</em>`:(pausedHold&&phase===i?'<em class="pipe-stop pipe-paused">Paused</em>':''));
       return `<div class="${cls}"><span>${num}</span><b>${label}</b>${badge}</div>`;
     }).join('');
     if(document.documentElement.lang==='vi')translateTree($('pipeline'));
@@ -1599,7 +1675,7 @@ function render(d){
   if(d.worker_error && latest.worker_error!==d.worker_error)tell(d.worker_error);
   const gate=d.account_gate||{};
   let engine='HUD idle', engineCls='status';
-  if(d.paused){engine='Paused';engineCls=drainingRun?'status warn is-draining':'status is-paused-hold';}
+  if(d.paused){engine=drainingRun?'Finishing turn':'Paused';engineCls=drainingRun?'status warn is-draining':'status is-paused-hold';}
   else if(d.running){engine='Running';engineCls='status';}
   else if(simActive){engine='Simulating';engineCls='status warn';}
   else if(!gate.demo && gate.ready){engine='Ready to run';engineCls='status';}
@@ -1628,7 +1704,7 @@ function render(d){
     pauseBtn.textContent=pauseText;
     if(document.documentElement.lang==='vi')translateTree(pauseBtn);
   }
-  const pauseTitle=pauseActive?(drainingRun?'Cancel pause and continue after this round':(d.paused?'Resume the active run':'Pause after the current step')):(simActive?'Pause applies only to active runs, not live simulation':'Pause is available while a run is active');
+  const pauseTitle=pauseActive?(drainingRun?'Cancel pause and continue after this round':(d.paused?(d.resume_stage==='layer1_council'?'Resume from Layer 1 Gate & Zone 2 Council':(d.resume_stage==='build_team'?'Resume next builder round':'Resume the active run')):'Pause after the current step')):(simActive?'Pause applies only to active runs, not live simulation':'Pause is available while a run is active');
   const pauseTitleKey=document.documentElement.lang+':'+pauseTitle;
   if(pauseBtn.dataset.titleKey!==pauseTitleKey){pauseBtn.dataset.titleKey=pauseTitleKey;pauseBtn.title=tr(pauseTitle);}
   renderRunOptions(d);
@@ -1640,20 +1716,25 @@ function render(d){
   const canJudge=gate.demo||d.judges.some(available);
   const runBusy=Boolean(d.running||d.paused||simActive||!canBuild);
   const sendRunBtn=$('compose').querySelector('button.primary');
-  sendRunBtn.disabled=!canBuild;
+  const sendRunBlocked=Boolean(!canBuild||d.running||d.paused);
+  sendRunBtn.disabled=sendRunBlocked;
+  const sendRunTitle=drainingRun?'Turn is finishing. Use Note only to queue a directive, or click Resume to cancel pause.':(pausedHold?'Run is paused at checkpoint. Use Note only to add guidance, or click Resume to continue.':(d.running?'A run is already in progress. Use Note only to post guidance to the board.':'Post directive to BOARD.md and start builders'));
+  const sendRunTitleKey=document.documentElement.lang+':'+sendRunTitle;
+  if(sendRunBtn.dataset.titleKey!==sendRunTitleKey){sendRunBtn.dataset.titleKey=sendRunTitleKey;sendRunBtn.title=tr(sendRunTitle);}
   $('noteBtn').disabled=false;
-  $('planRun').disabled=!canBuild||sendingPlan;
+  $('planRun').disabled=sendRunBlocked||sendingPlan;
   $('startImmediately').disabled=!canBuild;
   if(!canBuild)$('startImmediately').checked=false;
   $('startRunBtn').disabled=runBusy;
-  const runState=d.paused?'paused':(d.running?'run':(simActive?'sim':'idle'));
+  const runState=drainingRun?'draining':d.paused?'paused':(d.running?'run':(simActive?'sim':'idle'));
   if($('startRunBtn').dataset.runState!==runState){
     $('startRunBtn').dataset.runState=runState;
     const runSpan=$('startRunBtn').querySelector('span');
-    runSpan.textContent=runState==='paused'?'Paused':(runState==='run'?'Running…':(runState==='sim'?'Simulating…':'Start Run'));
+    runSpan.textContent=runState==='draining'?'Finishing turn':runState==='paused'?'Paused':(runState==='run'?'Running…':(runState==='sim'?'Simulating…':'Start Run'));
     if(document.documentElement.lang==='vi')translateTree(runSpan);
   }
-  $('judgeBtn').disabled=!!d.running||!canJudge;
+  $('judgeBtn').disabled=!!d.running||!!d.resume_stage||!canJudge;
+  $('judgeBtn').title=tr(d.resume_stage?'Resume the paused run before starting another run or review.':'Run Layer 1 + Zone 2 Judge Council without running Zone 1 Builders');
   if(latest.board_md!==d.board_md){
     if(latest.runs?.active_workspace.title!==d.runs.active_workspace.title)expanded=false;
     board(d.board_md);
@@ -1761,18 +1842,18 @@ async function post(path,data={}){
         document.querySelector('.project').scrollIntoView({block:'center'});
       }else if(url==='/api/switch'||url==='/api/switch-run'){
         $('switchModal').close();
-        tell(tr('Project changed. Select the saved project again for the current workspace.'));
+        tell('Project changed. Select the saved project again for the current workspace.');
       }else if(path.startsWith('/api/git/')){
         closeGit();
-        tell(tr('Project changed. Reopen Git Sync for the current project.'));
+        tell('Project changed. Reopen Git Sync for the current project.');
       }else if(path.startsWith('/api/advisor')){
-        tell(tr('Project changed. Ask again for the current project.'));
+        tell('Project changed. Ask again for the current project.');
       }else{
         if(draftEpoch===data.project_epoch){
           $('draftWarning').hidden=false;
           $('draftWarning').scrollIntoView({block:'nearest'});
         }else{
-          tell(tr('Project changed. Nothing sent.'));
+          tell('Project changed. Nothing sent.');
         }
       }
       return;
@@ -1784,7 +1865,8 @@ async function post(path,data={}){
     await refresh();
     return result;
   }catch(e){
-    const msg=tr(e.message||'Request failed.');
+    const rawMsg=e.message||'Request failed.';
+    const msg=tr(rawMsg);
     if($('accountsModal').open){
       showAccBanner(msg,'warn');
       $('accountsBanner').scrollIntoView({block:'nearest'});
@@ -1793,7 +1875,7 @@ async function post(path,data={}){
     }else if($('switchModal').open)$('switchError').textContent=msg;
     else if($('toolModal').open)$('toolError').textContent=msg;
     else if($('projectModal').open)$('projectError').textContent=msg;
-    else tell(msg);
+    else tell(rawMsg,{kind:'error'});
   }
 }
 async function openFile(path){
@@ -1834,7 +1916,18 @@ $('compose').onsubmit=e=>{e.preventDefault();if(!$('compose').querySelector('but
 $('noteBtn').onclick=()=>send(false);
 $('pauseBtn').onclick=async()=>{
   const r=await post('toggle-pause',{project_epoch:latest.project_epoch,paused:!latest.paused});
-  if(r)tell(r.resumed_stage==='layer1_council'?'Resuming from Layer 1 Gate & Zone 2 Council…':(r.paused?'Run paused.':'Run resumed.'));
+  if(!r)return;
+  if(r.resumed_stage==='layer1_council'){
+    tell('Resuming from Layer 1 Gate & Zone 2 Council…');
+  }else if(r.resumed_stage==='build_team'){
+    tell('Resuming next builder round…');
+  }else if(r.paused){
+    tell(latest.running?'Pause requested.':'Run paused.');
+  }else if(r.judge_started||r.engine_started||r.resumed||latest.running){
+    tell('Run resumed.');
+  }else{
+    tell('Pause cleared. Ready to start a new run.');
+  }
 };
 $('judgeBtn').onclick=async()=>{
   $('judgeBtn').disabled=true;
@@ -1843,7 +1936,7 @@ $('judgeBtn').onclick=async()=>{
   else{
     const g=latest.account_gate||{};
     const canJ=g.demo||(latest.judges||[]).some(role=>role.adapter==='custom'||!g.missing?.includes(role.id));
-    $('judgeBtn').disabled=!!latest.running||!canJ;
+    $('judgeBtn').disabled=!!latest.running||!!latest.resume_stage||!canJ;
   }
 };
 $('orderBtn').onclick=()=>{
@@ -2054,7 +2147,7 @@ async function loadGitStatus(sid=''){
     if(epoch!==gitEpoch||!$('gitModal').open)return null;
     if(data.project_epoch!==epoch){
       closeGit();
-      tell(tr('Project changed. Reopen Git Sync for the current project.'));
+      tell('Project changed. Reopen Git Sync for the current project.');
       await refresh();
       return null;
     }
@@ -2091,7 +2184,7 @@ $('gitDownloadZip').onclick=async e=>{
     if(epoch!==gitEpoch)return;
     if(response.status===409){
       closeGit();
-      tell(tr('Project changed. Reopen Git Sync for the current project.'));
+      tell('Project changed. Reopen Git Sync for the current project.');
       await refresh();
       return;
     }
@@ -2241,8 +2334,9 @@ $('projectForm').onsubmit=async e=>{
 };
 function syncSwitchModalLabels(runningNow=Boolean(latest.running)){
   $('switchRunning').hidden=!runningNow;
+  const separateStarted=$('switchModal').dataset.separateStarted==='1';
   const stopTxt=runningNow?'Stop, Archive & Switch Here':'Archive & Switch Here';
-  const sepTxt=runningNow?'Keep Running & Open Separate Box':'Open in Separate Box';
+  const sepTxt=separateStarted?'Separate Box Running':(runningNow?'Keep Running & Open Separate Box':'Open in Separate Box');
   if($('stopSwitch').dataset.src!==stopTxt){
     $('stopSwitch').dataset.src=stopTxt;
     $('stopSwitch').textContent=stopTxt;
@@ -2253,6 +2347,7 @@ function syncSwitchModalLabels(runningNow=Boolean(latest.running)){
     $('spawnSeparate').textContent=sepTxt;
     if(document.documentElement.lang==='vi')translateTree($('spawnSeparate'));
   }
+  $('spawnSeparate').disabled=separateStarted;
 }
 function renderRunOptions(d){
   const runs=d.runs.archived_runs, select=$('runSelect');
@@ -2276,10 +2371,12 @@ function openSwitchModal(){
   if(!select.value)return;
   switchEpoch=latest.project_epoch;
   modal.dataset.run=select.value;
+  delete modal.dataset.separateStarted;
   $('switchCurrent').textContent=$('foundryName').textContent;
   $('switchTarget').textContent=select.selectedOptions[0].text;
   $('switchError').textContent='';
   $('separateLink').hidden=true;
+  $('spawnSeparate').disabled=false;
   syncSwitchModalLabels(Boolean(latest.running));
   $('cancelSwitch').textContent='Cancel';
   if(document.documentElement.lang==='vi')translateTree($('cancelSwitch'));
@@ -2301,6 +2398,8 @@ async function switchProject(mode){
     const result=await post('switch',{run_name:modal.dataset.run,mode,project_epoch:switchEpoch});
     if(!result)return;
     if(mode==='spawn_separate'){
+      modal.dataset.separateStarted='1';
+      syncSwitchModalLabels(Boolean(latest.running));
       const link=$('separateLink');
       link.href=result.url;
       link.hidden=false;
@@ -2310,7 +2409,7 @@ async function switchProject(mode){
       clearDraft();
       modal.close();
     }
-  }finally{buttons.forEach(b=>b.disabled=false);}
+  }finally{buttons.forEach(b=>b.disabled=(b.id==='spawnSeparate'&&modal.dataset.separateStarted==='1'));}
 }
 $('stopSwitch').onclick=()=>switchProject('stop_and_switch');
 $('spawnSeparate').onclick=()=>switchProject('spawn_separate');
@@ -2409,12 +2508,13 @@ function renderDeviceBox(sess){
     const p=sess.slot_dir||'';
     const cmd=slotLoginCommand(v,p);
     const psCmd=slotLoginCommandPs(v,p);
-    box.className='device-box';
+    const fmtCmd=s=>esc(s).replace(/([/\\=])/g,'$1<wbr>');
+    box.className='device-box manual-box';
     box.innerHTML=`
       <div class="device-box-head"><b>${esc(adLabel)} Terminal Login (${esc(p)})</b><span class="device-box-actions">${closeBtn}</span></div>
       <p class="sub" data-inline-code="1">${fmtInlineCode(sess.message||'Run this command in your host terminal to sign in this isolated profile:')}</p>
-      <div class="device-cmd-block"><div class="device-cmd-head"><span class="sub">macOS / Linux (bash/zsh):</span><button type="button" class="acc-mini" data-copy-slot-cmd="inline" id="copyManualCmdBtn">Copy</button></div><span class="acc-cmd"><code>${esc(slotLoginCommand(v,p))}</code></span></div>
-      <div class="device-cmd-block"><div class="device-cmd-head"><span class="sub">Windows (PowerShell):</span><button type="button" class="acc-mini" data-copy-slot-ps="inline" id="copyManualPsBtn">Copy</button></div><span class="acc-cmd"><code>${esc(psCmd)}</code></span></div>
+      <div class="device-cmd-block"><div class="device-cmd-head"><span class="sub">macOS / Linux (bash/zsh):</span><button type="button" class="acc-mini" data-copy-slot-cmd="inline" id="copyManualCmdBtn">Copy</button></div><span class="acc-cmd"><code>${fmtCmd(cmd)}</code></span></div>
+      <div class="device-cmd-block"><div class="device-cmd-head"><span class="sub">Windows (PowerShell):</span><button type="button" class="acc-mini" data-copy-slot-ps="inline" id="copyManualPsBtn">Copy</button></div><span class="acc-cmd"><code>${fmtCmd(psCmd)}</code></span></div>
     `;
     const cp=$('copyManualCmdBtn');
     if(cp)cp.onclick=()=>copyText(cmd,`Copied login command for ${String(p).split('/').pop()||p}`);
@@ -2554,7 +2654,7 @@ function slotLoginCommand(v,p){
   const clean=String(p||'').replace(/\/+$/,'');
   const hp=clean.startsWith('~/')?'$HOME/'+clean.slice(2):clean;
   // Bash expands assignments left to right. Resolve the vendor path before changing HOME.
-  const extra=v.adapter==='codex'?`CODEX_HOME="${hp}" `:(v.adapter==='grok'?`GROK_HOME="${hp}/.grok" `:'');
+  const extra=v.adapter==='codex'?`CODEX_HOME="${hp}" `:(v.adapter==='grok'?`GROK_HOME="${hp}/.grok" `:(v.adapter==='claude'?`CLAUDE_CONFIG_DIR="${hp}/.claude" `:''));
   return `${extra}HOME="${hp}" ${v.login_cmd}`;
 }
 function slotLoginCommandPs(v,p){
@@ -2571,6 +2671,10 @@ function slotLoginCommandPs(v,p){
     save.push('$og=$env:GROK_HOME');
     apply.push('$env:GROK_HOME="$p\\.grok"');
     restore.push('$env:GROK_HOME=$og');
+  }else if(v.adapter==='claude'){
+    save.push('$occ=$env:CLAUDE_CONFIG_DIR');
+    apply.push('$env:CLAUDE_CONFIG_DIR="$p\\.claude"');
+    restore.push('$env:CLAUDE_CONFIG_DIR=$occ');
   }
   return `$p="${win}"; ${save.join('; ')}; try { ${apply.join('; ')}; ${v.login_cmd} } finally { ${restore.join('; ')} }`;
 }
@@ -2604,6 +2708,19 @@ function renderAccountsModal(){
     if(d>0)return `${d}d${String(h).padStart(2,'0')}h`;
     if(h>0)return `${h}h${String(m).padStart(2,'0')}m`;
     return `${Math.max(1,m)}m`;
+  };
+  const fmtWindowQuota=q=>{
+    if(!q)return '';
+    const bits=[];
+    if(Number.isFinite(q.five_hour_pct)){
+      const h5Left=fmtLeft(q.five_hour_resets_at||(q.exhausted_window==='5h'?q.resets_at:null));
+      bits.push(h5Left?`5h ${Math.round(q.five_hour_pct)}% (${h5Left})`:`5h ${Math.round(q.five_hour_pct)}%`);
+    }
+    if(Number.isFinite(q.weekly_pct)){
+      const w7Left=fmtLeft(q.weekly_resets_at||(q.exhausted_window==='7d'?q.resets_at:null));
+      bits.push(w7Left?`7d ${Math.round(q.weekly_pct)}% (${w7Left})`:`7d ${Math.round(q.weekly_pct)}%`);
+    }
+    return bits.join(' · ');
   };
   const slotName=p=>String(p||'').split('/').pop()||p;
   const quotaAlerts=[], missingLogins=[];
@@ -2640,28 +2757,38 @@ function renderAccountsModal(){
         missingLogins.push(shortName);
       }else if(balance){
         qBadge=balance;
-        if(exhausted){
+        if(exhausted&&q.exhausted_window==='cooldown'){
+          pillCls+=' slot-low'; mark='⏳'; markCls='warn';
+          const left=fmtLeft(q.resets_at);
+          const cdTxt=left?`Cooldown · ${left}`:'Cooldown';
+          qBadge+=`<span class="slot-q warn" title="Short API rate-limit pause — auto-retries automatically">${esc(cdTxt)}</span>`;
+        }else if(exhausted){
           pillCls+=' slot-exhausted'; mark='⛔'; markCls='bad';
-          if(curRole)quotaAlerts.push(shortName+' ('+tr(q.exhausted_window==='tokens'?'Token reserve reached':'Cooldown')+')');
+          if(curRole)quotaAlerts.push(shortName+' ('+tr('Token reserve reached')+')');
         }
       }else if(exhausted){
         pillCls+=' slot-exhausted'; mark='⛔'; markCls='bad';
         const left=fmtLeft(q.resets_at);
-        const w=q.exhausted_window==='7d'?'0% 7d':(q.exhausted_window==='5h'?'0% 5h':'Cooldown');
-        const txt=left?`${w} · ${left}`:w;
+        const winTxt=fmtWindowQuota(q);
+        let txt='';
+        if(q.exhausted_window==='cooldown'){
+          const cd=left?`Cooldown · ${left}`:'Cooldown';
+          txt=winTxt?`${cd} · ${winTxt}`:cd;
+        }else if(winTxt){
+          txt=winTxt;
+        }else{
+          const w=q.exhausted_window==='7d'?'0% 7d':(q.exhausted_window==='5h'?'0% 5h':'Cooldown');
+          txt=left?`${w} · ${left}`:w;
+        }
         qBadge=`<span class="slot-q bad" title="Exhausted — auto-failover or auto-benched during runs">${esc(txt)}</span>`;
         if(curRole)quotaAlerts.push(`${shortName} (${txt})`);
       }else if(low){
         pillCls+=' slot-low';
-        const bits=[];
-        if(Number.isFinite(q.five_hour_pct))bits.push(`5h ${Math.round(q.five_hour_pct)}%`);
-        if(Number.isFinite(q.weekly_pct))bits.push(`7d ${Math.round(q.weekly_pct)}%`);
-        qBadge=`<span class="slot-q warn">${esc(bits.join(' · '))}</span>`;
+        const txt=fmtWindowQuota(q);
+        if(txt)qBadge=`<span class="slot-q warn" title="Low quota — time in parentheses is reset countdown">${esc(txt)}</span>`;
       }else if(q&&(Number.isFinite(q.five_hour_pct)||Number.isFinite(q.weekly_pct))){
-        const bits=[];
-        if(Number.isFinite(q.five_hour_pct))bits.push(`5h ${Math.round(q.five_hour_pct)}%`);
-        if(Number.isFinite(q.weekly_pct))bits.push(`7d ${Math.round(q.weekly_pct)}%`);
-        qBadge=`<span class="slot-q ok">${esc(bits.join(' · '))}</span>`;
+        const txt=fmtWindowQuota(q);
+        if(txt)qBadge=`<span class="slot-q ok" title="Remaining quota — time in parentheses is reset countdown">${esc(txt)}</span>`;
       }
       const rm=v.profile_dirs.length>1?`<button type="button" class="slot-rm" title="Remove account slot" data-rm-slot="${idx}:${si}" aria-label="Remove slot ${esc(p)}">×</button>`:'';
       const identity=p+(authed&&detail.email?' · '+detail.email:'');
@@ -2765,7 +2892,9 @@ function renderAccountsModal(){
       stopDevicePoll();
       const note=(!v.installed&&!accountsDraft.demo)
         ?`\`${v.adapter}\` CLI is not installed on PATH (${v.install_hint||'install CLI first'}). After installing, run:`
-        :'Run this command in your host terminal to sign in this isolated profile:';
+        :(v.adapter==='claude'
+          ?'Claude Code has no device code here. Run in a terminal, approve browser login, then click Refresh Status. HOME and CLAUDE_CONFIG_DIR stay isolated (no API key).'
+          :'Run this command in your host terminal to sign in this isolated profile:');
       renderDeviceBox({adapter:v.adapter,slot_dir:p,login_mode:'manual_cmd',status:'manual',message:note});
       $('codexDeviceBox')?.scrollIntoView({behavior:'smooth',block:'nearest'});
     };
@@ -3127,6 +3256,15 @@ function drawConfig(){
   $('mcpCode').textContent=configText();
   $('copyStatus').textContent='';
   const hasTok=Boolean($('mcpToken').value);
+  const jsonHasAuth=Boolean(hasTok||latest.mcp_token_required);
+  const tokHelp=jsonHasAuth
+    ?'Find the token in ops_room/mcp.token or FOUNDRY_MCP_TOKEN / --mcp-token. Paste it above to replace <TOKEN> in the JSON.'
+    :'Loopback calls work without a token by default. For an HTTPS proxy, find the token in ops_room/mcp.token or FOUNDRY_MCP_TOKEN / --mcp-token and paste it above to add the Authorization: Bearer header to the JSON.';
+  if($('mcpTokenHelp').dataset.src!==tokHelp){
+    $('mcpTokenHelp').dataset.src=tokHelp;
+    $('mcpTokenHelp').textContent=tokHelp;
+    if(document.documentElement.lang==='vi')translateTree($('mcpTokenHelp'));
+  }
   $('reveal').hidden=!hasTok;
   $('reveal').disabled=!hasTok;
   $('copyToken').hidden=!hasTok;
@@ -3185,9 +3323,9 @@ async function copyMcp(text){
 }
 $('copyConfig').onclick=()=>copyMcp(configText(false));
 $('copyToken').onclick=()=>copyMcp($('mcpToken').value);
-$('en').onclick=()=>{applyLanguage('en');post('/api/settings/language',{ui_language:'en',report_language:'en'});};
-$('vi').onclick=()=>{applyLanguage('vi');post('/api/settings/language',{ui_language:'vi',report_language:'vi'});};
-$('reports').onchange=()=>post('/api/settings/language',{ui_language:document.documentElement.lang,report_language:$('reports').value});
+$('en').onclick=()=>{$('reports').value='en';++seq;langSync++;applyLanguage('en');post('/api/settings/language',{ui_language:'en',report_language:'en'}).finally(()=>{langSync=Math.max(0,langSync-1);});};
+$('vi').onclick=()=>{$('reports').value='vi';++seq;langSync++;applyLanguage('vi');post('/api/settings/language',{ui_language:'vi',report_language:'vi'}).finally(()=>{langSync=Math.max(0,langSync-1);});};
+$('reports').onchange=()=>{++seq;langSync++;post('/api/settings/language',{ui_language:document.documentElement.lang,report_language:$('reports').value}).finally(()=>{langSync=Math.max(0,langSync-1);});};
 const vi={
  'Token reserve reached':'Đã chạm ngưỡng token dự phòng',
  'Backup also at token reserve':'Tài khoản dự bị cũng đã chạm ngưỡng token',
@@ -3202,6 +3340,8 @@ const vi={
  'Remove inherited tools in their source pack.':'Hãy gỡ công cụ trong gói cấu hình gốc.',
  'Unable to save settings or capability map.':'Không lưu được cấu hình hoặc bản đồ khả năng.',
  'Wait for the current run to finish.':'Vui lòng chờ lượt chạy hiện tại kết thúc.',
+ 'Use a regular file without links for BOARD.md.':'Hãy dùng tệp thường, không có liên kết cho BOARD.md.',
+ 'Check write access to BOARD.md and try again.':'Kiểm tra quyền ghi vào BOARD.md rồi thử lại.',
  'Wait for the current run to finish before changing tools.':'Chờ lượt chạy hiện tại kết thúc rồi thay đổi công cụ.',
  'Wait for the current run to finish before changing roles.':'Chờ lượt chạy hiện tại kết thúc rồi đổi vai trò.',
  'Wait for the current run to finish before changing runtime settings.':'Chờ lượt chạy hiện tại kết thúc rồi thay đổi cấu hình chạy.',
@@ -3218,6 +3358,7 @@ const vi={
  'Demo preview: runtime settings updated in memory (host files untouched).':'Bản mô phỏng: đã cập nhật cấu hình chạy trong bộ nhớ (không chạm tệp trên máy).',
  'Mounts cannot include private factory directories.':'Không được gắn thư mục riêng của hệ thống.',
  'Only read-only project subdirectories can be mounted.':'Chỉ được gắn thư mục con của dự án ở chế độ chỉ đọc.',
+ 'Command Advisor read-only guard blocked a workspace modification.':'Lớp bảo vệ chỉ đọc của Cố Vấn Điều Hành đã chặn thao tác sửa đổi không gian làm việc.',
  'Command Advisor CLI failed in host mode. Check the CLI login, binary on PATH, and network.':'Không chạy được CLI của cố vấn trên máy chủ. Kiểm tra đăng nhập, chương trình trong PATH và kết nối mạng.',
  'Check the Docker image, CLI login and network.':'Kiểm tra ảnh Docker, đăng nhập CLI và kết nối mạng.',
  'Assign a Command Advisor in Accounts & Roles or connect an AI via MCP.':'Chọn cố vấn trong Tài khoản & Vai trò hoặc kết nối AI qua MCP.',
@@ -3249,6 +3390,7 @@ const vi={
  'Imported $HOME login.':'Đã nhập phiên đăng nhập từ $HOME.','Codex login updated.':'Đã cập nhật đăng nhập Codex.',
  'Saved Accounts & Roles to foundry.toml.':'Đã lưu tài khoản và vai trò vào foundry.toml.',
  'Loading BOARD.md…':'Đang tải BOARD.md…','Review':'Xem lại','running':'đang chạy','done':'hoàn tất','failed':'thất bại','pending':'đang chờ',
+ 'Custom CLI':'CLI tùy chỉnh','Custom CLIs manage their own authentication.':'CLI tùy chỉnh tự quản lý việc xác thực.',
  'Sign in before starting a round.':'Đăng nhập trước khi chạy.',
  'Project overview':'Tổng quan dự án','Live pipeline':'Quy trình trực tiếp','Round limit':'Số vòng tối đa','Messages':'Tin nhắn','CLI accounts':'Tài khoản CLI',
  'Zone 1 Builder Team':'Nhóm xây dựng vùng 1','Zone 2 Judge':'Giám khảo vùng 2','Remove failover slot':'Xóa hồ sơ dự phòng',
@@ -3277,18 +3419,19 @@ const vi={
  'Demo chat · simulated replies':'Trò chuyện mô phỏng','Demo · Read-only':'Mô phỏng · Chỉ đọc','idle':'nghỉ','Demo':'Mẫu','local':'Cục bộ','host':'Máy chủ',
  'Active project':'Dự án hiện tại','Connect AI (MCP)':'Kết nối AI (MCP)','Accounts & Roles':'Tài khoản & Vai trò',
  'Open Live App':'Mở ứng dụng','Demo only':'Chỉ mô phỏng','HUD idle':'Đang nghỉ','Ready to run':'Sẵn sàng','Sign in':'Đăng nhập','Accounts OK':'Đã đăng nhập',
- 'Pause':'Tạm dừng','Resume':'Tiếp tục','Paused':'Đã tạm dừng','PAUSED':'TẠM DỪNG','FINISHING TURN':'ĐANG CHỐT LƯỢT','TURN DONE':'✓ XONG LƯỢT','Stop after merge':'Dừng sau bước Gộp','Cancel pause and continue after this round':'Hủy tạm dừng và tiếp tục sau vòng này','Running':'Đang chạy','Simulating':'Đang mô phỏng','Simulating…':'Đang mô phỏng…','Run paused.':'Đã tạm dừng lượt chạy.','Run resumed.':'Đã tiếp tục lượt chạy.','Resuming from Layer 1 Gate & Zone 2 Council…':'Đang tiếp tục từ Kiểm tra tầng 1 & Hội đồng vùng 2…','Connecting':'Đang kết nối','Offline':'Mất kết nối',
+ 'Finishing turn':'Đang chốt lượt','Pause requested.':'Đã yêu cầu tạm dừng.','Pause':'Tạm dừng','Resume':'Tiếp tục','Paused':'Đã tạm dừng','PAUSED':'TẠM DỪNG','FINISHING TURN':'ĐANG CHỐT LƯỢT','TURN DONE':'XONG LƯỢT','Stop after merge':'Dừng sau hợp nhất','Stop after review':'Dừng sau khi chấm','Cancel pause and continue after this round':'Hủy tạm dừng và tiếp tục sau vòng này','Running':'Đang chạy','Simulating':'Đang mô phỏng','Simulating…':'Đang mô phỏng…','Run paused.':'Đã tạm dừng lượt chạy.','Run resumed.':'Đã tiếp tục lượt chạy.','Pause cleared. Ready to start a new run.':'Đã xóa cờ tạm dừng. Sẵn sàng chạy lượt mới.','Resuming from Layer 1 Gate & Zone 2 Council…':'Đang tiếp tục từ Kiểm tra tầng 1 & Hội đồng vùng 2…','Resuming next builder round…':'Đang tiếp tục vòng xây dựng kế tiếp…','Resume from Layer 1 Gate & Zone 2 Council':'Tiếp tục từ Kiểm tra tầng 1 & Hội đồng vùng 2','Resume next builder round':'Tiếp tục vòng xây dựng kế tiếp','Dismiss notification':'Đóng thông báo','Dismiss':'Đóng','Connecting':'Đang kết nối','Offline':'Mất kết nối',
  'Pause is available while a run is active':'Chỉ tạm dừng được khi hệ thống đang chạy','Pause applies only to active runs, not live simulation':'Tạm dừng chỉ áp dụng cho lượt chạy thật, không áp dụng khi mô phỏng','Pause after the current step':'Tạm dừng sau bước hiện tại','Resume the active run':'Tiếp tục lượt chạy đang tạm dừng',
  'Saved Projects':'Kho dự án','archived':'đã lưu','Status page':'Trang trạng thái','Current project':'Dự án hiện tại','Saved project':'Dự án đã lưu',
  'This project is running. Switching here waits for the current turn to finish.':'Dự án đang chạy. Nếu đổi tại đây, hệ thống sẽ đợi lượt hiện tại kết thúc.',
  'Separate boxes isolate project files and processes. They share AI account quotas.':'Mỗi hộp có tệp dự án và tiến trình riêng. Các hộp dùng chung hạn mức tài khoản AI.',
- 'Stop, Archive & Switch Here':'Dừng, lưu và đổi tại đây','Keep Running & Open Separate Box':'Tiếp tục chạy và mở hộp riêng','Archive & Switch Here':'Lưu hiện tại và đổi tại đây','Open in Separate Box':'Mở trong hộp riêng','Open Separate Box ↗':'Mở hộp riêng ↗',
+ 'Stop, Archive & Switch Here':'Dừng, lưu và đổi tại đây','Keep Running & Open Separate Box':'Tiếp tục chạy và mở hộp riêng','Archive & Switch Here':'Lưu hiện tại và đổi tại đây','Open in Separate Box':'Mở trong hộp riêng','Separate Box Running':'Hộp riêng đang chạy','Open Separate Box ↗':'Mở hộp riêng ↗',
  'Simulate Live':'Mô phỏng hoạt động','Stop simulation · Sample quota':'Dừng mô phỏng · Hạn mức mẫu',
  'WORKING':'ĐANG CHẠY','IDLE':'NGHỈ','COOLDOWN':'CHỜ HỒI','429 · COOLDOWN':'429 · CHỜ HỒI','Cooling down':'Chờ hồi hạn mức','Vision':'Thị giác',
  'Unbound':'Chưa gán','Simulated advisor':'Cố vấn mô phỏng','Stop separate box':'Đóng hộp riêng','Separate box stopped.':'Đã đóng hộp riêng.',
  'Switch Project':'Đổi dự án','+ New Project':'+ Dự án mới','Git Sync':'Đồng bộ Git','Git Sync & Push':'Đồng bộ & Đẩy Git','Pull latest code from Git, push AI changes back, or download .zip':'Kéo code mới từ Git, đẩy code AI lên Git hoặc tải tệp .zip','Pull your latest GitHub commits into the active workspace, push AI team changes to a safe branch, or download the source as .zip.':'Kéo commit mới từ Git vào dự án hiện tại, đẩy code đội AI lên nhánh an toàn hoặc tải mã nguồn .zip.','Workspace Repository':'Kho Git của dự án','Refresh':'Làm mới','1. Pull latest from Git':'1. Kéo bản mới nhất từ Git','Fast-forwards clean commits from origin and logs [GIT SYNC] to BOARD.md so Builders and Command Advisor see updates immediately.':'Tự kéo fast-forward an toàn từ origin và ghi [GIT SYNC] vào BOARD.md để đội AI và Cố vấn biết ngay có code mới.','Pull Latest from Git':'Kéo bản mới từ Git','2. Push AI work to Git':'2. Đẩy code đội AI lên Git','Runs secret-hygiene check before pushing. Never force-pushes and never saves your token to disk.':'Tự quét bí mật/API key trước khi đẩy. Không bao giờ force-push và không lưu token xuống đĩa.','Remote HTTPS URL (optional if origin is already set)':'URL HTTPS kho từ xa (bỏ trống nếu đã có origin)','Target branch':'Nhánh đích','Use safe PR branch':'Dùng nhánh PR an toàn','Use current branch':'Dùng nhánh hiện tại','Commit message (if workspace has new changes)':'Nội dung commit (nếu có thay đổi mới)','One-time GitHub Token / PAT (optional — leave blank to use host SSH or gh login)':'Token GitHub / PAT dùng một lần (tùy chọn — bỏ trống để dùng SSH hoặc gh đã đăng nhập trên máy chủ)','Push to Git':'Đẩy lên Git','Download .zip':'Tải .zip mã nguồn','Open Pull Request ↗':'Mở Pull Request trên GitHub ↗','Demo preview: Git pull and push are disabled (Download .zip still works).':'Bản mô phỏng: tắt kéo/đẩy Git (vẫn tải được .zip).','Wait for the current run to finish before pulling or pushing.':'Đợi lượt chạy hiện tại kết thúc rồi mới kéo hoặc đẩy Git.','Pulling latest commits from origin…':'Đang kéo commit mới từ origin…','Checking secret hygiene and pushing to Git…':'Đang quét bí mật và đẩy lên Git…','Git pull/push is disabled in demo mode.':'Chế độ mô phỏng không hỗ trợ kéo/đẩy Git.','No archived projects':'Chưa có dự án lưu','Select saved project':'Chọn dự án đã lưu','Select saved project...':'Chọn dự án đã lưu','Archived projects':'Dự án đã lưu',
  'Branch:':'Nhánh:','Remote:':'Kho từ xa:','Modified:':'Đã sửa:','(detached)':'(tách nhánh)','none':'chưa có','Not a Git repository yet (will initialize on Push).':'Chưa là kho Git (sẽ tự khởi tạo khi Đẩy lên Git).','DarkBox AI team update':'Cập nhật từ đội AI DarkBox','Token (memory only)':'Mã chỉ dùng trong RAM','Signed in to GitHub.':'Đã đăng nhập GitHub.','Pulled latest commits.':'Đã kéo các commit mới nhất.','Pushed to Git.':'Đã đẩy lên Git.',
  'Final Score':'Điểm tổng','Tools':'Công cụ','AI Team':'Đội AI','Builders':'Nhóm xây dựng','Merge & Git':'Hợp nhất & Git','Layer 1 Gate':'Kiểm tra tầng 1','Zone 2 Council':'Hội đồng vùng 2',
+ 'Resume the paused run before starting another run or review.':'Bấm Tiếp tục để hoàn tất lượt đang tạm dừng trước khi chạy hoặc chấm lại.',
  'Re-run Judge':'Chấm lại','Run Layer 1 + Zone 2 Judge Council without running Zone 1 Builders':'Chỉ chạy kiểm tra tầng 1 và hội đồng vùng 2, bỏ qua nhóm xây dựng',
  'Zone 2 Judge re-run started (Builders skipped).':'Hội đồng vùng 2 đang chấm lại. Đã bỏ qua nhóm xây dựng.','Demo Judge re-run started.':'Đã chạy lại vòng chấm mô phỏng.',
  'Action Needed':'Cần Bạn Hỗ Trợ','+ Attach Tool':'+ Gắn công cụ','Connect MCP':'Kết nối MCP',
@@ -3335,6 +3478,7 @@ const vi={
  'No backup available':'Không có tài khoản dự bị khả dụng','Backup for':'Dự bị cho',
  '5h':'5 giờ','7d':'7 ngày','Remaining':'Còn lại','Reset':'Hồi','Time until quota resets':'Thời gian tới khi hồi hạn mức',
  '5h exhausted':'Hết 5 giờ','7d exhausted':'Hết 7 ngày','Resets in':'hồi sau',
+ 'After signing in, click Refresh Status and assign a role.':'Sau khi đăng nhập trong trình duyệt, bấm Cập nhật trạng thái rồi chọn vai trò.',
  'Refresh Quota':'Cập nhật hạn mức','Refreshing quota…':'Đang cập nhật hạn mức…',
  'Demo preview: local quota refresh skipped (host files untouched).':'Bản mô phỏng: bỏ qua quét hạn mức cục bộ (không chạm tệp trên máy).',
  'No Codex relay profiles found to probe.':'Không có hồ sơ chuyển tiếp Codex để kiểm tra.',
@@ -3350,8 +3494,13 @@ const vi={
  'Paste into Antigravity, Claude Code, Cursor, Codex CLI or Grok CLI. Uses your installed Python and absolute foundry.toml path from any directory (add env.PYTHONPATH if running uninstalled from source).':'Dán vào Antigravity, Claude Code, Cursor, Codex CLI hoặc Grok CLI. Dùng Python đã cài gói và đường dẫn foundry.toml tuyệt đối (nếu chạy từ mã nguồn chưa cài gói, thêm env.PYTHONPATH).',
  'Paste into Antigravity, Claude Code, Cursor, Codex CLI or Grok CLI. Replace /path/to/foundry.toml with your absolute config path (add env.PYTHONPATH if running uninstalled from source).':'Dán vào Antigravity, Claude Code, Cursor, Codex CLI hoặc Grok CLI. Thay /path/to/foundry.toml bằng đường dẫn tuyệt đối (nếu chạy từ mã nguồn chưa cài gói, thêm env.PYTHONPATH).',
  'Use a trusted HTTPS endpoint for Web AI. Replace localhost with your reachable server address.':'Dùng HTTPS đáng tin cậy cho AI trên web. Thay localhost bằng địa chỉ máy chủ có thể truy cập.',
- 'For Web AI, replace localhost with your HTTPS server (OAuth 2.1 with DCR + PKCE or Bearer token). Keep the unauthenticated HUD private (LAN/SSH/Tailscale) — only expose /mcp, /.well-known/oauth-* and /oauth/* via a trusted HTTPS proxy.':'Với AI trên web, thay localhost bằng máy chủ HTTPS của bạn (OAuth 2.1 DCR + PKCE hoặc mã Bearer). Giữ HUD không đăng nhập ở mạng riêng (LAN/SSH/Tailscale) — chỉ mở /mcp, /.well-known/oauth-* và /oauth/* qua proxy HTTPS đáng tin cậy.',
+ 'For Web AI, replace the local address with your HTTPS server (OAuth 2.1 with DCR + PKCE or Bearer token). Keep the unauthenticated HUD private (LAN/SSH/Tailscale) — only expose /mcp, /.well-known/oauth-* and /oauth/* via a trusted HTTPS proxy.':'Với AI trên web, thay địa chỉ cục bộ bằng máy chủ HTTPS của bạn (OAuth 2.1 DCR + PKCE hoặc mã Bearer). Giữ HUD không đăng nhập ở mạng riêng (LAN/SSH/Tailscale) — chỉ mở /mcp, /.well-known/oauth-* và /oauth/* qua proxy HTTPS đáng tin cậy.',
  'Find the token in ops_room/mcp.token or FOUNDRY_MCP_TOKEN / --mcp-token. Paste it above to replace <TOKEN> in the JSON.':'Lấy mã tại ops_room/mcp.token hoặc biến FOUNDRY_MCP_TOKEN / --mcp-token. Dán vào ô trên để thay <TOKEN> trong JSON.',
+ 'Loopback calls work without a token by default. For an HTTPS proxy, find the token in ops_room/mcp.token or FOUNDRY_MCP_TOKEN / --mcp-token and paste it above to add the Authorization: Bearer header to the JSON.':'Kết nối nội bộ mặc định không cần mã. Khi dùng qua proxy HTTPS, lấy mã tại ops_room/mcp.token hoặc biến FOUNDRY_MCP_TOKEN / --mcp-token rồi dán vào ô trên để thêm header Authorization: Bearer vào JSON.',
+ 'Turn is finishing. Use Note only to queue a directive, or click Resume to cancel pause.':'Đang chốt lượt. Dùng Ghi chú để thêm chỉ dẫn cho vòng sau, hoặc bấm Tiếp tục để hủy tạm dừng.',
+ 'Run is paused at checkpoint. Use Note only to add guidance, or click Resume to continue.':'Lượt chạy đang tạm dừng ở mốc lưu. Dùng Ghi chú để bổ sung hướng dẫn, hoặc bấm Tiếp tục.',
+ 'A run is already in progress. Use Note only to post guidance to the board.':'Đang có lượt chạy. Dùng Ghi chú để gửi thêm hướng dẫn lên bảng tin.',
+ 'Post directive to BOARD.md and start builders':'Gửi chỉ dẫn lên BOARD.md và chạy đội xây dựng',
  'Check token':'Kiểm tra mã','Verified':'Mã hợp lệ','Invalid token':'Mã không hợp lệ','Cannot check token':'Không thể kiểm tra mã',
  'For server paths, tools and runtime settings (token in ops_room/mcp.token or FOUNDRY_MCP_TOKEN). Applied automatically in this tab until cleared or reloaded.':'Dùng cho đường dẫn máy chủ, công cụ và cấu hình chạy (lấy mã từ ops_room/mcp.token hoặc FOUNDRY_MCP_TOKEN). Tự áp dụng trong thẻ này đến khi xóa hoặc tải lại trang.',
  'Bearer token for server paths':'Mã Bearer cho đường dẫn máy chủ',
@@ -3406,6 +3555,9 @@ function tr(s){
     .replace(/^Turned off (.+) because its last profile was unassigned\.$/,'Đã tắt vai trò $1 do bỏ gán hồ sơ cuối cùng.')
     .replace(/^Run (Codex|Grok|AGY|OpenCode) Device Login for /,'Đăng nhập thiết bị $1 cho ')
     .replace(/^Council review finished \((.+)\) — updating Command Advisor brief…$/,'Hội đồng đã chấm xong ($1) — Cố Vấn đang tổng hợp đề xuất mới…')
+    .replace(/^Council review finished \((.+)\)\.$/,'Hội đồng đã chấm xong ($1).')
+    .replace(/^Run finished \((.+?) · PASS\)\.$/,'Lượt chạy đã hoàn tất ($1 · ĐẠT).')
+    .replace(/^Run finished \((.+?) · FAIL\)\.$/,'Lượt chạy đã hoàn tất ($1 · KHÔNG ĐẠT).')
     .replace(/^Run finished \((.+)\)\.$/,'Lượt chạy đã hoàn tất ($1).')
     .replace(/^✓ GitHub connected \((.+)\)$/,'✓ Đã kết nối GitHub ($1)').replace(/^✓ GitHub connected$/,'✓ Đã kết nối GitHub')
     .replace(/^Signed in to GitHub as (.+) — push\/pull works without pasting tokens\.$/,'Đã đăng nhập GitHub ($1) — đẩy/kéo không cần dán token nữa.')
@@ -3417,6 +3569,7 @@ function tr(s){
     .replace(/^Cloned (.+) into (.+) — assign a role and save\.$/,'Đã nhân bản $1 sang $2 — chọn vai trò rồi bấm lưu.')
     .replace(/^Demo preview: cloned (.+) into (.+) \(host files untouched\)\.$/,'Bản mô phỏng: đã nhân bản $1 sang $2 (không chạm tệp trên máy).')
     .replace(/^`([^`]+)` CLI is not installed on PATH \((.+)\)\. After installing, run:$/,(_,a,h)=>{const hint=h==='Install Grok CLI from xAI CLI distribution'?'Cài Grok CLI từ bản phân phối xAI CLI':(h==='Install Google Antigravity CLI (`agy`)'?'Cài Google Antigravity CLI (`agy`)':(h==='install CLI first'?'cài CLI trước':h));return `Chưa cài CLI \`${a}\` trong PATH (${hint}). Sau khi cài, chạy lệnh sau:`;})
+    .replace(/^Claude Code has no device code here\. Run in a terminal, approve browser login, then click Refresh Status\. HOME and CLAUDE_CONFIG_DIR stay isolated \(no API key\)\.$/,'Claude Code không có mã thiết bị ở đây. Chạy trong terminal, xác nhận trên trình duyệt, rồi bấm Cập nhật trạng thái. HOME và CLAUDE_CONFIG_DIR giữ tách riêng (không cần API key).')
     .replace(/^(Codex|Grok|AGY|OpenCode|Claude) Terminal Login/,'Đăng nhập $1 qua terminal')
     .replace(/^(Codex|Grok|AGY|OpenCode) Device Login/,'Đăng nhập $1')
     .replace(/^Copy login command for /,'Sao chép lệnh đăng nhập cho ')
@@ -3444,7 +3597,7 @@ function tr(s){
     .replace(/^0% 7d\b/,'Hết 7 ngày').replace(/^0% 5h\b/,'Hết 5 giờ').replace(/^Cooldown\b/,'Chờ hồi')
     .replace(/\(0% 7d/g,'(Hết 7 ngày').replace(/\(0% 5h/g,'(Hết 5 giờ').replace(/\(No login\)/g,'(Chưa đăng nhập)')
     .replace(/\b5h (\d+%)/g,'5 giờ $1').replace(/\b7d (\d+%)/g,'7 ngày $1')
-    .replace(/\b(\d+)d(\d{2})h\b/g,'$1n$2g').replace(/\b(\d+)h(\d{2})m\b/g,'$1g$2p').replace(/(?<=· )(\d+)m\b/g,'$1p')
+    .replace(/\b(\d+)d(\d{2})h\b/g,'$1n$2g').replace(/\b(\d+)h(\d{2})m\b/g,'$1g$2p').replace(/(?<=· |\()(\d+)m\b/g,'$1p')
     .replace(/^Selected: (\d+) builders?(?: \(\+(\d+) backup\))? · (\d+) judges?(?: \(\+(\d+) backup\))? · Advisor: /,(_,b,bb,j,jb)=>`Đã chọn: ${b} xây dựng${bb?` (+${bb} dự bị)`:''} · ${j} giám khảo${jb?` (+${jb} dự bị)`:''} · Cố vấn: `)
     .replace(/^Selected: /,'Đã chọn: ')
     .replace(/ \(\+(\d+) backup\)/g,' (+$1 dự bị)')
@@ -3471,7 +3624,7 @@ const originals=new WeakMap();
 function translateNode(node){
   const el=node.nodeType===3?node.parentElement:node;
   if(el?.closest?.('#quotaDetails,[data-inline-code]'))return;
-  if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub:not(.sample-summary),#mcpCode,#modalTitle,#actionList,.tool b,.tool p:not(.sample-description),#chainBox,#arsenalDetail,.role-card:not(.advisor-card) .role-top b,.vendor-row,#switchCurrent,#switchTarget,#separateBoxes small,#gitCommits'))return;
+  if(!el||!el.closest||el.closest('script,style,code,pre,svg,time,#foundryName,#runSelect option:not([value=""]),#boardPane .msg,#answer,#filesBox,#galleryBox a,.judge .sub:not(.sample-summary),#councilBox>p,#mcpCode,#modalTitle,#actionList,.tool b,.tool p:not(.sample-description),#chainBox,#arsenalDetail,.role-card:not(.advisor-card) .role-top b,.vendor-row,#switchCurrent,#switchTarget,#separateBoxes small,#gitCommits'))return;
   // Preserve profile paths even if they happen to match a translated word, while translating quota chips.
   if(node.nodeType===3 && el.closest('.slot-pill') && !el.closest('.slot-q'))return;
   const saved=originals.get(node)||{};

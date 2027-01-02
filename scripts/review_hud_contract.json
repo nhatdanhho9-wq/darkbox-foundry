@@ -1,0 +1,8 @@
+{
+  "council-p2-en": {"lang": "en", "selector": "#councilBox > p.p2-adv", "text": "Add a keyboard shortcut for search."},
+  "council-p2-vi": {"lang": "vi", "selector": "#councilBox > p.p2-adv", "text": "Thêm phím tắt để tìm kiếm."},
+  "board-p2-en": {"lang": "en", "selector": "#boardPane .msg p", "text": "Advisories P2 (1):"},
+  "board-p2-vi": {"lang": "vi", "selector": "#boardPane .msg p", "text": "Góp ý P2 (1):"},
+  "claude-login-en": {"lang": "en", "selector": "#codexDeviceBox .device-box-head", "text": "Claude Terminal Login"},
+  "claude-login-vi": {"lang": "vi", "selector": "#codexDeviceBox .device-box-head", "text": "Đăng nhập Claude qua terminal"}
+}

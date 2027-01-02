@@ -85,6 +85,15 @@ class LivePipeline(unittest.TestCase):
         self.assertEqual(state2["phase"], "IDLE")
         self.assertTrue(all(r["status"] == "interrupted" for r in state2["builders"]))
 
+    def test_pause_before_dispatch_has_no_merged_candidate(self):
+        self.ops.mkdir(exist_ok=True)
+        (self.ops / "PAUSE_FOUNDRY").touch()
+        with patch("darkbox_foundry.sandbox.run_hybrid_judge") as judge:
+            result = self.run_round(demo_turn)
+        self.assertEqual(result["rounds_completed"], 0)
+        judge.assert_not_called()
+        self.assertFalse((self.ops / "pause_checkpoint.json").exists())
+
     def test_pause_after_merge_resume_continues_into_layer1_and_council(self):
         from urllib.request import Request, urlopen
 

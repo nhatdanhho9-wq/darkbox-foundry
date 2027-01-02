@@ -166,12 +166,14 @@ def check(page, url: str, output: Path) -> None:
     expect(loc("#pipeline .active")).to_be_visible()
     shot("demo-running-vi.png")
     loc("#pauseBtn").click()
-    expect(loc("#statusPill")).to_have_text("Đã tạm dừng")
+    expect(loc("#statusPill")).to_have_text("Đã tạm dừng", timeout=10000)
     expect(loc("#pauseBtn")).to_have_text("Tiếp tục")
     expect(loc("#pauseBtn")).to_be_enabled()
+    if loc("#notice").is_visible():
+        page.keyboard.press("Escape")
     shot("demo-paused-vi.png")
     loc("#pauseBtn").click()
-    expect(loc("#statusPill")).to_have_text("Đang chạy")
+    expect(loc("#statusPill")).to_have_text("Đang chạy", timeout=10000)
     expect(loc("#statusPill")).to_have_text("Đang nghỉ", timeout=30000)
     expect(loc("#boardPane")).to_contain_text("Đã nhận vòng mô phỏng.", timeout=10000)
     verdict = loc("#boardPane .msg").first
@@ -609,7 +611,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as folder, patch.dict(
             os.environ, HOME=folder, USERPROFILE=folder, CODEX_HOME="",
             FOUNDRY_AGY_QUOTA_FILE="", FOUNDRY_GROK_QUOTA_FILE="",
-            FOUNDRY_DEMO_TURN_DELAY="1.5"):
+            FOUNDRY_DEMO_TURN_DELAY="2.5"):
         from playwright.sync_api import sync_playwright
         from scripts.check_hud_layout import serve
 

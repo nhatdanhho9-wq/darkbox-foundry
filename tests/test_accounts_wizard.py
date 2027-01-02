@@ -541,7 +541,13 @@ class AccountsWizard(unittest.TestCase):
         self.assertIn("Choose Command Advisor from a role menu", html)
         self.assertIn("Nhập từ $HOME vào", html)
         self.assertIn("esc(v.default_slot)", html)
-        self.assertIn("esc(slotLoginCommand(v,p))}</code>", html)
+        # Both shells display escaped text with soft wrap points. Copy must
+        # receive the original command, without any of the display markup.
+        self.assertIn("const fmtCmd=s=>esc(s).replace(", html)
+        for command, builder in (("cmd", "slotLoginCommand"), ("psCmd", "slotLoginCommandPs")):
+            self.assertIn(f"const {command}={builder}(v,p)", html)
+            self.assertIn("<code>${fmtCmd(" + command + ")}</code>", html)
+            self.assertIn(f"copyText({command},", html)
         self.assertNotIn("data-copy-cmd=", html)
         self.assertIn("$('copilotNoneRadio').disabled=!advisorAd", html)
         self.assertNotIn('<span class="short-role">None</span>', html)

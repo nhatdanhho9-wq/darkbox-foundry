@@ -138,7 +138,7 @@ Run `foundry doctor` first. Unlike naive tools that fail against empty profile d
 | Adapter | Binary | `$HOME` OAuth Paths Inspected | Isolated Profile Target | Interactive Login Command |
 |---|---|---|---|---|
 | `codex` | `codex` | `~/.codex/auth.json`, `~/.codex/credentials.json`, `$CODEX_HOME/auth.json` | `~/.darkbox-profiles/codex-main` | `codex login` |
-| `claude` | `claude` | `~/.claude/.credentials.json`, `~/.claude.json` | `~/.darkbox-profiles/claude-main` | `claude login` |
+| `claude` | `claude` | `~/.claude/.credentials.json`, `~/.claude.json` | `~/.darkbox-profiles/claude-main` | `claude auth login` |
 | `grok` | `grok` | `~/.grok/auth.json`, `~/.grok/credentials.json` | `~/.darkbox-profiles/grok-main` | `grok login` |
 | `agy` | `agy` | `~/.gemini/antigravity-cli`, `~/.gemini/oauth_creds.json`, `~/.gemini/google_accounts.json` | `~/.darkbox-profiles/agy-main` | `agy login` |
 | `opencode` | `opencode` | `~/.local/share/opencode/auth.json`, `~/.config/opencode/auth.json` | `~/.darkbox-profiles/opencode-main` | `opencode auth login` |

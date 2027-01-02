@@ -52,6 +52,18 @@ class TestDarkBoxFoundry(unittest.TestCase):
                     self.assertIn("plan", cmd)
                 elif s.adapter == "claude":
                     self.assertIn("plan", cmd)
+                    self.assertEqual(env["CLAUDE_CONFIG_DIR"], str(root / "p_claude" / ".claude"))
+                    denied, _ = build_command_and_env(
+                        s, "hello", root, backend="docker", read_only=False, arsenal_dir=ars,
+                    )
+                    self.assertIn("CLAUDE_CONFIG_DIR=/tmp/foundry-no-oauth/.claude", denied)
+                    self.assertNotIn("CLAUDE_CONFIG_DIR=/profile/.claude", denied)
+                    enclave, _ = build_command_and_env(
+                        s, "hello", root, backend="docker", read_only=True,
+                        judge_backend="docker", arsenal_dir=ars,
+                    )
+                    self.assertIn("CLAUDE_CONFIG_DIR=/profile/.claude", enclave)
+                    self.assertIn("/tmp/foundry-home/.claude", " ".join(enclave))
                 elif s.adapter == "agy":
                     self.assertIn("plan", cmd)
 

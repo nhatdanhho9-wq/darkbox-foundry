@@ -307,6 +307,8 @@ def build_remote_shell_command(
         ad = adapter.strip().lower()
         if ad == "codex":
             parts.append('export CODEX_HOME="$HOME"')
+        elif ad == "claude":
+            parts.append('export CLAUDE_CONFIG_DIR="$HOME/.claude"')
         elif ad == "agy":
             parts.append(
                 'export XDG_CONFIG_HOME="$HOME/.config" '
@@ -323,7 +325,7 @@ def build_remote_shell_command(
 
     if extra_env:
         for k in sorted(extra_env):
-            if k in ("HOME", "PWD", "PATH", "PYTHONPATH", "EVO_ARSENAL", "CODEX_HOME"):
+            if k in ("HOME", "PWD", "PATH", "PYTHONPATH", "EVO_ARSENAL", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
                 continue
             if not _ENV_KEY_RE.match(k):
                 raise ValueError(f"Invalid environment variable name for SSH backend: {k!r}")

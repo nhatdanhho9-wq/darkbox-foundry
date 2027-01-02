@@ -57,11 +57,7 @@ VENDOR_LABELS: Dict[str, str] = {
     "opencode": "OpenCode",
 }
 VENDOR_LOGIN_CMDS: Dict[str, str] = {
-    "codex": "codex login --device-auth",
-    "agy": "agy login --no-browser",
-    "claude": "claude login",
-    "grok": "grok login --device-auth",
-    "opencode": "opencode auth login",
+    ad: meta["login_cmd"] for ad, meta in VENDOR_META.items()
 }
 
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
@@ -1086,8 +1082,8 @@ def roster_account_gate(
 ) -> Dict[str, Any]:
     """Separate "the HUD is up" from "the roster can run".
 
-    Demo never reports ready. A live roster is ready only when every builder,
-    judge, and Command Advisor has at least one profile directory with a login file.
+    Demo never reports ready. A live roster is ready only when each vendor role has a login file.
+    Custom CLIs handle their own authentication outside the vendor wizard.
     """
     if (backend or "").strip().lower() == "demo":
         return {
@@ -1125,14 +1121,18 @@ def roster_account_gate(
 
     missing: List[str] = []
     logged_in = 0
-    for ident, adapter, dirs in members:
+    vendor_roles = [member for member in members if member[1] != "custom"]
+    for ident, adapter, dirs in vendor_roles:
         if _logged(adapter, dirs):
             logged_in += 1
         else:
             missing.append(ident)
-    required = len(members)
-    ready = required > 0 and logged_in == required
-    if ready:
+    required = len(vendor_roles)
+    ready = bool(members) and logged_in == required
+    if ready and not required:
+        label = "Custom CLI"
+        detail = "Custom CLIs manage their own authentication."
+    elif ready:
         label = "Accounts OK"
         detail = f"HUD is up. {logged_in}/{required} roster roles are logged in and ready to run."
     else:

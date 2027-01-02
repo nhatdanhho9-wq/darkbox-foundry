@@ -13,7 +13,7 @@ from . import __version__
 SPEC_TOPICS: Tuple[str, ...] = ("toml", "mcp", "import", "skills", "judge", "ssh", "docker", "bob")
 
 _CORE_SPEC = f"""# DarkBox Foundry v{__version__} — Agent Spec (Compact)
-Dual-Zone multi-CLI agent factory: Zone 1 (peer builders) + Zone 2 (read-only Layer 1 Gate + multi-vendor Judge Council).
+Dual-Zone multi-CLI agent factory: Zone 1 (peer builders) + Zone 2 (Layer 1 verification + read-only Judge Council).
 Zero external Python runtime dependencies (Python >= 3.11 stdlib + Git).
 
 ## CLI Commands (short `foundry` or `python3 -m darkbox_foundry.cli`)
@@ -52,6 +52,12 @@ Zero external Python runtime dependencies (Python >= 3.11 stdlib + Git).
 
 Run `foundry spec <topic>` for detailed rules on: {", ".join(SPEC_TOPICS)}.
 """
+
+_VERIFY_LOCATION = (
+    "Docker builders or Docker Judges run verification offline with a read-only workspace. "
+    "With host Judges, local builders use the writable host workspace and configured SSH builders "
+    "use a fresh writable copy on the SSH guest with the remote user's permissions and network."
+)
 
 _TOPIC_SPECS: Dict[str, str] = {
     "toml": """# foundry spec toml
@@ -108,7 +114,7 @@ Key workflows:
 
 MUST INCLUDE: source code, tests, lockfiles (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`), `PROJECT_BRAIN.md` (with Canonical Patterns), `MISSION.md` / `verify_cmd`, `.env.example`.
 NEVER PUSH: real `.env*`, `*.pem`, `*.key`, OAuth/API tokens, prod DB dumps (auto-skipped/blocked).
-DO NOT PUSH: `node_modules/`, `.venv/`, `venv/`, `target/`, `dist/`, `.next/`, `__pycache__/` (auto-skipped by import & SSH sync). Mount >100 MB data read-only via `[environment].extra_mounts`.
+DO NOT PUSH: `node_modules/`, `.venv/`, `venv/`, `.venvs/`, `.evo-venv/`, `target/`, `.next/`, `.nuxt/`, `__pycache__/`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/` (auto-skipped by import & SSH sync; `dist/`, `build/` & `external_tools/` are skipped by import but round-tripped in SSH rounds). Mount >100 MB data read-only via `[environment].extra_mounts`.
 """,
     "skills": """# foundry spec skills
 `foundry sync-skills` syncs ONE rules file + all `SKILL.md` dirs from `skills_dir`, `$EVO_ARSENAL/skills`, and `[environment].extra_skill_dirs` into every vendor native path:
@@ -119,20 +125,24 @@ DO NOT PUSH: `node_modules/`, `.venv/`, `venv/`, `target/`, `dist/`, `.next/`, `
 - opencode: `<profile>/.config/opencode/AGENTS.md` + `<profile>/.config/opencode/skills/<name>`
 
 Built-in 9 Apache-2.0 skills: `darkbox-plan-and-scope`, `darkbox-peer-coordination`, `darkbox-systematic-debugging`,
-`darkbox-ui-craft`, `darkbox-self-trial`, `darkbox-security-hygiene`, `verification-first`,
+`darkbox-ui-craft` (bundled `scripts/ui_viewport_gate.py`), `darkbox-self-trial`,
+`darkbox-security-hygiene` (bundled `scripts/secret_git_gate.py`), `verification-first`,
 `darkbox-self-evolving-memory`, `darkbox-3d-bob`.
 Keep private org rules/skills outside public Git via `rules_file` and `[environment].extra_skill_dirs`.
 """,
     "judge": """# foundry spec judge
-Zone 2 Hybrid 2-Layer Judge (strictly read-only):
-- Layer 1 (deterministic host gate): secret/private-IP/profile-leak scan + `verify_cmd` execution. Fails immediately on any leak or test exit != 0.
+Zone 2 Hybrid 2-Layer Judge:
+- Layer 1 runs secret/private-IP/profile-leak checks and `verify_cmd`. A leak or failed test blocks Council review. """ + _VERIFY_LOCATION + """
 - Layer 2 (independent multi-vendor AI Council): reads source, Layer 1 output, `CAPABILITY_MAP.md`, and real workspace PNGs (`-i` vision).
-  Per-judge timeout is `[foundry].judge_timeout_sec` (default `960`s, clamped `[60, 1200]`). Technical host judges inspect workspace read-only under `workspace_untouched` and receive prior blockers (`PREVIOUS COUNCIL CHECKLIST`); `focus = "blind_user_trial"` stays strictly isolated (`README.md` + screenshots only). Full deduplicated blockers persist to `ops_room/COUNCIL_FEEDBACK.md` for next-round Builders and `POST /api/advisor/brief`.
+  Per-judge timeout is `[foundry].judge_timeout_sec` (default `960`s, clamped `[60, 1200]`). Technical host judges inspect workspace read-only under `workspace_untouched` and receive prior blockers (`PREVIOUS COUNCIL CHECKLIST`); `focus = "blind_user_trial"` stays strictly isolated (`README.md` + screenshots only). Release-blocking P0/P1 `blockers` are separated from non-blocking P2 `advisories` across Judge JSON, `COUNCIL_FEEDBACK.md`, `BOARD.md`, HUD, and read-only code-inspecting Command Advisor (`POST /api/advisor/brief`).
+- Post-merge Pause -> Resume checkpoint: pausing after `MERGE_SYNC` writes `ops_room/pause_checkpoint.json` (`resume_stage="layer1_council"`); Resume (`POST /api/toggle-pause` / MCP `darkbox_run_control(action="resume")`) continues directly into Layer 1 + Council. A failed review uses the remaining builder rounds. A pause during review takes effect before the next build (`resume_stage="build_team"`) if one is due. Terminal verdicts clear the pause. `resume_round` is the next round to enter and `remaining_rounds` counts rounds after it.
 - Trigger Judge-only (skipping Builders): CLI `foundry judge --mode council`, HUD `Re-run Judge`, or MCP `darkbox_run_control(action="judge", mode="council")`.
 """,
     "ssh": """# foundry spec ssh
 Set `backend = "ssh"` in `[foundry]` and configure `[ssh]` (`host`, `user`, `port`, `key_path`, `remote_workspace`, `remote_arsenal`, `strict_host_key_checking = "accept-new"`).
-Each round uploads workspace via tar-over-SSH into `<remote_workspace>/round-<uuid>` (skipping `.git`, `.venv`, `node_modules`, `target`, symlinks), executes builders inside the guest with `$EVO_ARSENAL/bin` on `$PATH`, and downloads validated regular files back to the host.
+Each round uploads workspace via tar-over-SSH into `<remote_workspace>/round-<uuid>` (skipping `.git`, `.venv`, `node_modules`, `target`, symlinks), executes builders inside the guest with `$EVO_ARSENAL/bin` on `$PATH`, downloads validated regular files back to the host, and pulls newly authored `$EVO_ARSENAL/skills/*` + `CATALOG.md` under fail-closed secret hygiene before re-syncing all vendor profiles.
+An incomplete pre-round Arsenal snapshot skips skill and catalog import for that round.
+""" + _VERIFY_LOCATION + """
 Use `contrib/kvm-cloudinit/create_kvm_vm.sh` to provision a non-root Ubuntu 24.04 KVM VM with Docker, Chrome/Playwright, and toolchains.
 """,
     "docker": """# foundry spec docker

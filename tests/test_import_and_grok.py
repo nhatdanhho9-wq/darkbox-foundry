@@ -267,10 +267,8 @@ class RemoteWorkspaceCacheSkipTests(unittest.TestCase):
             (ws / "evidence").mkdir(parents=True)
             (ws / "evidence" / "keep.txt").write_text("keep\n", encoding="utf-8")
             (ws / "evidence" / "obsolete.txt").write_text("stale\n", encoding="utf-8")
-            baseline = {
-                "evidence/keep.txt": ("f", 5, 0),
-                "evidence/obsolete.txt": ("f", 6, 0),
-            }
+            from darkbox_foundry.remote_workspace import snapshot_ssh_workspace
+            baseline = snapshot_ssh_workspace(ws)
             cfg = SSHConfig(host="example.org", user="foundry", remote_workspace="/workspace/round-2")
 
             buf = io.BytesIO()

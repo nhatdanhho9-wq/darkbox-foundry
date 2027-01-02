@@ -23,7 +23,8 @@ def _matches_copy(src: pathlib.Path, dst: pathlib.Path) -> bool:
     if src.is_symlink() or dst.is_symlink():
         return src.is_symlink() and dst.is_symlink() and src.readlink() == dst.readlink()
     if src.is_file():
-        return dst.is_file() and filecmp.cmp(src, dst, shallow=False)
+        return (dst.is_file() and (src.stat().st_mode ^ dst.stat().st_mode) & 0o111 == 0
+                and filecmp.cmp(src, dst, shallow=False))
     if not src.is_dir() or not dst.is_dir():
         return False
     names = {p.name for p in src.iterdir()}
@@ -129,7 +130,8 @@ def discover_skill_dirs(skill_roots: Iterable[pathlib.Path]) -> List[pathlib.Pat
         if not root.is_dir():
             continue
         for item in sorted(root.iterdir()):
-            if item.is_dir() and (item / "SKILL.md").is_file():
+            metadata = item / "SKILL.md"
+            if not item.is_symlink() and item.is_dir() and not metadata.is_symlink() and metadata.is_file():
                 found[item.name] = item.resolve()
     return [found[k] for k in sorted(found)]
 
@@ -168,10 +170,12 @@ def sync_all_profiles(
     extra_skill_dirs: Iterable[Union[str, pathlib.Path]] = (),
     base_dir: Optional[pathlib.Path] = None,
     portable: bool = False,
+    skip_skills: Iterable[str] = (),
 ) -> Dict[str, object]:
     """Sync one canonical rules file and all `SKILL.md` directories into every agent profile."""
     combined_roots = resolve_skill_roots(skill_roots, extra_skill_dirs=extra_skill_dirs, base_dir=base_dir)
-    skill_dirs = discover_skill_dirs(combined_roots)
+    skipped_names = {str(name) for name in skip_skills if name}
+    skill_dirs = [sd for sd in discover_skill_dirs(combined_roots) if sd.name not in skipped_names]
     synced_profiles: List[Dict[str, object]] = []
     seen_profiles: set[tuple[str, str]] = set()
 
@@ -183,8 +187,10 @@ def sync_all_profiles(
         seen_profiles.add(key)
         prof.mkdir(parents=True, exist_ok=True)
         rule_targets, skill_target_dir = _vendor_targets(spec.adapter, prof)
-        skill_target_dir.mkdir(parents=True, exist_ok=True)
         backup_root = prof / ".foundry-backups"
+        if skill_target_dir.resolve() != skill_target_dir or backup_root.is_symlink():
+            raise ValueError("Refusing to sync through a symlinked profile directory")
+        skill_target_dir.mkdir(parents=True, exist_ok=True)
 
         backups: List[str] = _quarantine_legacy_backups(skill_target_dir, backup_root)
         rule_modes: List[str] = []

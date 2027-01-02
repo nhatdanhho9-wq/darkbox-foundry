@@ -27,7 +27,7 @@ assert 'Check both peers' in prompt
 # Browser checks can hold the build stage while measuring live indicators.
 import time
 deadline = time.monotonic() + 20
-while pathlib.Path('.hold-build').exists():
+while pathlib.Path('.hold-build').exists() or pathlib.Path('.hold-' + name).exists():
     if time.monotonic() >= deadline:
         raise TimeoutError('Browser did not release the builders')
     time.sleep(0.05)

@@ -120,7 +120,9 @@ class DemoHTTP(unittest.TestCase):
         self.assertIn("$('quickTools').textContent=count;", html)
         self.assertNotIn("+' declared'", html)
         self.assertIn('<div class="board-foot"><button id="historyBtn"', html)
-        self.assertIn("#notice{position:fixed;top:14px;", html)
+        self.assertIn("#notice{position:relative;", html)
+        self.assertNotIn("#notice{position:fixed;top:14px;", html)
+        self.assertNotIn("#notice{position:fixed;bottom:14px;", html)
 
     def test_hud_html_uses_consistent_online_tool_labels_and_nonblocking_toast(self):
         with urlopen(self.base.replace("/api/", "/"), timeout=15) as response:
@@ -128,5 +130,6 @@ class DemoHTTP(unittest.TestCase):
         self.assertIn("$('quickTools').textContent=count;", html)
         self.assertIn("$('toolStat').textContent='Declared tools · '+count;", html)
         self.assertNotIn("+' declared'", html)
-        self.assertIn("#notice{position:fixed;top:", html)
-        self.assertIn("pointer-events:none", html)
+        self.assertIn("#notice{position:relative;", html)
+        self.assertIn("notice-close", html)
+        self.assertIn("body:has(dialog[open]) #notice{display:none}", html)

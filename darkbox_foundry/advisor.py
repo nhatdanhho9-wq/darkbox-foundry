@@ -1,23 +1,24 @@
 """HUD advice inspects the active workspace read-only alongside structured Council context."""
 import http.client
 import json
-import os
 import re
 import subprocess
-import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from .adapters import AgentSpec, run_agent_local, run_with_failover
 from .capabilities import parse_environment_config
 from .judge import (
-    SKIP_DIRS,
+    _collect_workspace_files,
     _dedupe_blockers,
     _format_workspace_files_summary,
-    _snapshot_workspace,
+    _review_changes,
+    _review_snapshot,
+    _review_text,
     latest_council,
     load_recent_verdicts,
 )
+from .profile_egress import collect_roster_profile_fingerprints, redact_profile_text
 from .settings import report_name
 
 DEMO_LABEL = "Demo Command Advisor — assign an advisor in Accounts & Roles for live CLI"
@@ -66,7 +67,30 @@ def configure(options):
         "adapter", "profile_dir", "profile_dirs", "model", "reasoning_effort") if k in options})
 
 
-def build_advisor_context(state, workspace, ops_room_dir=None):
+def _fingerprints_for(spec):
+    """Profile fingerprints for this advisor slot. Missing or unreadable profiles are a no-op."""
+    if spec is None:
+        return None
+    dirs = [p for p in (getattr(spec, "profile_dirs", None) or []) if p]
+    if not dirs:
+        return None
+    try:
+        return collect_roster_profile_fingerprints(dirs)
+    except OSError:
+        return None
+
+
+def _emit_advice(text, fingerprints):
+    """Regex plus profile fingerprints, then the public length cap."""
+    return redact_profile_text(text or "", fingerprints)[:6000]
+
+
+def _clip_secret(text, limit, fingerprints, *, tail=False):
+    clean = redact_profile_text(str(text or ""), fingerprints)
+    return clean[-limit:] if tail else clean[:limit]
+
+
+def build_advisor_context(state, workspace, ops_room_dir=None, *, fingerprints=None):
     """Build a lossless structured briefing context covering ALL Judges, history, PROJECT_BRAIN, and BOARD.md."""
     verdict = state.get("latest_verdict") or {}
     if ops_room_dir is not None and (verdict.get("mode") != "council" or (verdict.get("layer2") or {}).get("skipped")):
@@ -84,10 +108,10 @@ def build_advisor_context(state, workspace, ops_room_dir=None):
             "ok": bool(j.get("ok")),
             "pass": bool(v.get("pass")) if j.get("ok") else False,
             "score": v.get("score", 0),
-            "summary": " ".join(str(v.get("summary") or "").split())[:500],
-            "blockers": _dedupe_blockers(v.get("blockers") or []),
-            "advisories": _dedupe_blockers(v.get("advisories") or []),
-            "strengths": [str(s)[:220] for s in (v.get("strengths") or [])[:3]],
+            "summary": _clip_secret(" ".join(str(v.get("summary") or "").split()), 500, fingerprints),
+            "blockers": [_clip_secret(item, 500, fingerprints) for item in _dedupe_blockers(v.get("blockers") or [])],
+            "advisories": [_clip_secret(item, 500, fingerprints) for item in _dedupe_blockers(v.get("advisories") or [])],
+            "strengths": [_clip_secret(s, 220, fingerprints) for s in (v.get("strengths") or [])[:3]],
         })
     verdict_structured = {
         "ts": verdict.get("ts"),
@@ -106,8 +130,8 @@ def build_advisor_context(state, workspace, ops_room_dir=None):
         "quorum_needed": l2.get("quorum_needed"),
         "avg_score": l2.get("avg_score"),
         "judges": judges_structured,
-        "all_blockers": _dedupe_blockers(l2.get("blockers") or []),
-        "all_advisories": _dedupe_blockers(l2.get("advisories") or []),
+        "all_blockers": [_clip_secret(item, 500, fingerprints) for item in _dedupe_blockers(l2.get("blockers") or [])],
+        "all_advisories": [_clip_secret(item, 500, fingerprints) for item in _dedupe_blockers(l2.get("advisories") or [])],
     } if verdict else {}
 
     history = []
@@ -172,41 +196,28 @@ def build_advisor_context(state, workspace, ops_room_dir=None):
         for j in (state.get("judges") or [])
     ]
     verify_cmd = state.get("verify_cmd") or state.get("detected_verify_cmd") or []
-    ws_files = []
-    if workspace.is_dir():
-        ws_root = workspace.resolve()
-        for dp, dirs, filenames in os.walk(workspace, followlinks=False):
-            dp_path = Path(dp)
-            dirs[:] = [
-                d for d in sorted(dirs)
-                if d not in SKIP_DIRS and not d.startswith(".") and not (dp_path / d).is_symlink()
-            ]
-            for name in sorted(filenames):
-                if name.startswith("."):
-                    continue
-                fp = dp_path / name
-                if fp.is_symlink():
-                    continue
-                try:
-                    if not fp.resolve().is_relative_to(ws_root):
-                        continue
-                except OSError:
-                    continue
-                ws_files.append(fp.relative_to(workspace).as_posix())
-        ws_files.sort()
+    if isinstance(verify_cmd, (list, tuple)):
+        verify_cmd = [_clip_secret(part, 500, fingerprints) for part in verify_cmd]
+    else:
+        verify_cmd = _clip_secret(verify_cmd, 500, fingerprints)
+    ws_files = _collect_workspace_files(Path(workspace))
 
     return {
         "active_builders": active_builders,
         "active_judges": active_judges,
         "verify_cmd": verify_cmd,
-        "workspace_files": _format_workspace_files_summary(ws_files, max_listed=45).strip() if ws_files else "",
+        "workspace_files": _clip_secret(
+            _format_workspace_files_summary(ws_files, max_listed=45).strip() if ws_files else "",
+            4000,
+            fingerprints,
+        ),
         "verdict_structured": verdict_structured,
         "verdict_history": history,
-        "PROJECT_BRAIN.md": brain.read_text(encoding="utf-8", errors="replace")[:4000] if brain.is_file() and not brain.is_symlink() else "",
-        "BOARD.md": board[-5000:],
-        "CAPABILITY_MAP.md": cap.read_text(encoding="utf-8", errors="replace")[:1500] if cap.is_file() and not cap.is_symlink() else "",
+        "PROJECT_BRAIN.md": _clip_secret(_review_text(brain), 4000, fingerprints),
+        "BOARD.md": _clip_secret(board, 5000, fingerprints, tail=True),
+        "CAPABILITY_MAP.md": _clip_secret(_review_text(cap), 1500, fingerprints),
         "pipeline": state.get("live_status") or {},
-        "git log": log[:1000],
+        "git log": _clip_secret(log, 1000, fingerprints),
     }
 
 
@@ -225,16 +236,19 @@ def advise(
     judge_backend=None,
     allow_oauth_egress=False,
     report_language="en",
+    tamper_check_valid=None,
 ):
-    verdict = state["latest_verdict"]
-    phase = state["live_status"]["phase"]
-    board = state["board_md"].strip()
-    if state["backend"] == "demo":
+    fingerprints = _fingerprints_for(spec)
+    verdict = state.get("latest_verdict") or {}
+    phase = (state.get("live_status") or {}).get("phase") or "IDLE"
+    board = (state.get("board_md") or "").strip()
+    if state.get("backend") == "demo":
+        files = state.get("files") or []
         score = verdict.get("final_score")
         outcome = ("PASS" if verdict.get("final_pass") else "FAIL") + f" {score}/100" if score is not None else "pending"
-        action = "Check redirects, failures and the empty window with unittest." if "pulse.py" in state["files"] else "Define an acceptance test and ask two builders to run it."
+        action = "Check redirects, failures and the empty window with unittest." if "pulse.py" in files else "Define an acceptance test and ask two builders to run it."
         last = board.splitlines()[-1][:200] if board else "No board notes yet."
-        if "pulse.py" in state["files"]:
+        if "pulse.py" in files:
             if any(word in question.lower() for word in ("empty", "test", "check")):
                 action = "Test that an empty probe window returns None and a redirect counts as healthy."
             elif any(word in question.lower() for word in ("score", "judge", "verdict")):
@@ -262,33 +276,52 @@ def advise(
                 elif last == "Council skipped (no_judges_configured)":
                     last = "Bỏ qua hội đồng · Chưa cấu hình giám khảo"
             action = ("Kiểm tra trường hợp không có dữ liệu và phản hồi chuyển hướng."
-                      if "pulse.py" in state["files"] else "Viết bài kiểm thử nghiệm thu và nhờ hai thành viên chạy thử.")
+                      if "pulse.py" in files else "Viết bài kiểm thử nghiệm thu và nhờ hai thành viên chạy thử.")
             if mode == "executive_brief":
-                return (
+                return _emit_advice(
                     f"Tổng hợp Cố Vấn Điều Hành (bản thử)\n"
                     f"1. Trạng thái: {phase} · {outcome} · Ghi chú mới nhất: {last}\n"
                     f"2. Điểm nghẽn: Không có lỗi chặn mới trong bản mẫu.\n"
-                    f"3. Kế hoạch đề xuất: {action}"
+                    f"3. Kế hoạch đề xuất: {action}",
+                    fingerprints,
                 )
-            return f"Cố Vấn Điều Hành (bản thử)\n{phase} · Điểm cuối {outcome}. Ghi chú mới nhất: {last}\nTiếp theo: {action}"
+            return _emit_advice(
+                f"Cố Vấn Điều Hành (bản thử)\n{phase} · Điểm cuối {outcome}. Ghi chú mới nhất: {last}\nTiếp theo: {action}",
+                fingerprints,
+            )
         if mode == "executive_brief":
-            return (
+            return _emit_advice(
                 f"{DEMO_LABEL}\n"
                 f"1. Status: {phase} · {outcome} · Latest note: {last}\n"
                 f"2. Open blockers: None in sample.\n"
-                f"3. Next-round plan: {action}"
+                f"3. Next-round plan: {action}",
+                fingerprints,
             )
-        return f"{DEMO_LABEL}\n{phase} · Final Score {outcome}. Latest note: {last}\nNext: {action}"
+        return _emit_advice(
+            f"{DEMO_LABEL}\n{phase} · Final Score {outcome}. Latest note: {last}\nNext: {action}",
+            fingerprints,
+        )
     if not spec:
         raise ValueError("Assign a Command Advisor in Accounts & Roles first.")
     eff_judge_backend = str(judge_backend or state.get("judge_backend") or "docker").strip().lower()
     if eff_judge_backend not in ("host", "docker"):
         raise ValueError(f"Unsupported Command Advisor judge_backend: {eff_judge_backend!r}")
-    context = build_advisor_context(state, workspace, ops_room_dir=ops_room_dir)
-    enclave = eff_judge_backend == "docker"
     ws_path = Path(workspace).expanduser()
     has_workspace = ws_path.is_dir() and not ws_path.is_symlink()
-    target_path = "/workspace" if enclave else str(ws_path.resolve() if has_workspace else ws_path)
+    if not has_workspace:
+        raise ValueError("Workspace directory is missing or invalid for read-only inspection.")
+    resolved_ws = ws_path.resolve()
+    check_tamper = not bool(state.get("running"))
+    guard_error = "ADVISOR_READONLY_VIOLATION: SNAPSHOT_FAILED, cannot verify workspace integrity"
+    pre_snap = _review_snapshot(resolved_ws) if check_tamper else None
+    if check_tamper and pre_snap is None:
+        raise RuntimeError(guard_error)
+    try:
+        context = build_advisor_context(state, resolved_ws, ops_room_dir=ops_room_dir, fingerprints=fingerprints)
+    except OSError:
+        raise RuntimeError(guard_error) from None
+    enclave = eff_judge_backend == "docker"
+    target_path = "/workspace" if enclave else str(resolved_ws)
     adapter_low = (spec.adapter or "").strip().lower()
     if adapter_low == "codex":
         ro_guidance = (
@@ -340,7 +373,8 @@ def advise(
             f"{ro_guardrail}"
         )
         timeout = 120
-    prompt = directive + json.dumps(context, ensure_ascii=False) + "\nOperator question: " + (question or BRIEF_DEFAULT_QUESTION)
+    prompt = directive + redact_profile_text(json.dumps(context, ensure_ascii=False), fingerprints)
+    prompt += "\nOperator question: " + redact_profile_text(question or BRIEF_DEFAULT_QUESTION, fingerprints)
     eff_exec = executor or run_agent_local
     exec_kwargs = {
         "read_only": True,
@@ -354,27 +388,37 @@ def advise(
             docker_network=network,
             allow_oauth_egress=bool(allow_oauth_egress),
         )
-    if has_workspace:
-        resolved_ws = ws_path.resolve()
-        check_tamper = not bool(state.get("running"))
-        pre_snap = _snapshot_workspace(resolved_ws) if check_tamper else None
+    exec_exc = None
+    result = None
+    try:
         result = run_with_failover(eff_exec, spec, prompt, resolved_ws, **exec_kwargs)
-        if pre_snap is not None:
-            post_snap = _snapshot_workspace(resolved_ws)
-            mutated = sorted(
-                k for k in (set(pre_snap) | set(post_snap))
-                if pre_snap.get(k) != post_snap.get(k)
-            )
-            if mutated:
-                raise RuntimeError(
-                    f"ADVISOR_READONLY_VIOLATION: workspace modified during read-only inspection ({', '.join(mutated[:5])})"
-                )
-    else:
-        with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch)
-            root.chmod(0o755)
-            result = run_with_failover(eff_exec, spec, prompt, root, **exec_kwargs)
-    reply = (result.stdout or "").strip()
-    if not result.ok or not reply:
-        raise RuntimeError(f"Command Advisor CLI unavailable (judge_backend={eff_judge_backend}, rc={result.rc})")
-    return reply[:6000]
+    except BaseException as exc:
+        exec_exc = exc
+    if pre_snap is not None and (tamper_check_valid is None or tamper_check_valid()):
+        post_snap = _review_snapshot(resolved_ws)
+        if post_snap is None:
+            raise RuntimeError(guard_error)
+        mutated = _review_changes(pre_snap, post_snap)
+        if mutated:
+            raise RuntimeError(
+                f"ADVISOR_READONLY_VIOLATION: workspace modified during read-only inspection ({', '.join(mutated[:5])})"
+            ) from None
+    if isinstance(exec_exc, (OSError, subprocess.SubprocessError, ValueError, RuntimeError)):
+        detail = ", timeout=true" if isinstance(exec_exc, subprocess.TimeoutExpired) else ""
+        raise RuntimeError(
+            f"Command Advisor CLI unavailable (judge_backend={eff_judge_backend}, "
+            f"error={type(exec_exc).__name__}{detail})"
+        ) from None
+    if exec_exc is not None:
+        raise exec_exc
+    reply = redact_profile_text((result.stdout or "").strip(), fingerprints)
+    if not result.ok or result.rc != 0 or not reply:
+        extra = ""
+        if result.rate_limited:
+            extra = ", rate_limited=true"
+        elif result.rc == -9:
+            extra = ", timeout=true"
+        raise RuntimeError(
+            f"Command Advisor CLI unavailable (judge_backend={eff_judge_backend}, rc={result.rc}{extra})"
+        )
+    return _emit_advice(reply, fingerprints)

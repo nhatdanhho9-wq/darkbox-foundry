@@ -84,7 +84,9 @@ class GitObjectGateTests(unittest.TestCase):
         old = git(self.ws, "rev-parse", "HEAD:safe.txt")
         (self.ws / "safe.txt").write_text("new")
         git(self.ws, "commit", "-qam", "new version")
-        (self.ws / ".git" / "objects" / old[:2] / old[2:]).unlink()
+        obj = self.ws / ".git" / "objects" / old[:2] / old[2:]
+        obj.chmod(0o600)
+        obj.unlink()
         self.assert_blocked()
 
     def test_auto_follow_annotated_tags_does_not_publish_extra_objects(self):

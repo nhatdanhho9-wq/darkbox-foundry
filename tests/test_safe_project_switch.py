@@ -82,12 +82,13 @@ class TestSafeProjectSwitch(unittest.TestCase):
     def test_failed_upload_never_exposes_half_initialized_workspace(self):
         ws, runs, ops, url, epoch = self._transition_fixture()
         before = _workspace_fingerprint(ws)
-        for name in ("inbox", "outbox", "BOARD.md/child", "PROJECT_BRAIN.md/child"):
+        for name, expected in (("inbox", 500), ("outbox", 500), ("BOARD.md/child", 400), ("PROJECT_BRAIN.md/child", 500)):
             with self.subTest(name=name):
                 status, response = _http_json(url + "new-project-upload", {
                     "project_epoch": epoch, "title": "Invalid", "files": [
                         {"path": name, "b64": "YQ=="}, {"path": "other.txt", "b64": "Yg=="}]})
-                self.assertEqual(status, 500, response)
+                self.assertEqual(status, expected, response)
+                self.assertFalse(response.get("ok"), response)
                 self.assertEqual(_workspace_fingerprint(ws), before)
                 self.assertEqual(list(runs.iterdir()), [])
                 self.assertEqual(_http_json(url + "live")[1]["project_epoch"], epoch)

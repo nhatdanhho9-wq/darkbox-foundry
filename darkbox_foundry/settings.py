@@ -9,6 +9,15 @@ from urllib.parse import urlsplit
 from .capabilities import ToolSpec
 
 
+MAX_ROUNDS = 12
+
+
+def round_count(value: int) -> int:
+    if type(value) is not int or not 1 <= value <= MAX_ROUNDS:
+        raise ValueError(f"max_rounds must be an integer from 1 to {MAX_ROUNDS}.")
+    return value
+
+
 def language(value):
     if value not in ("en", "vi"):
         raise ValueError("Language must be en or vi.")

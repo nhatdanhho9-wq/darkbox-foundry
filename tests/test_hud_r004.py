@@ -139,7 +139,7 @@ const inputs = [
 process.stdout.write(JSON.stringify(Object.fromEntries(inputs.map(k => [k, tr(k)]))));
 """
         )
-        out = json.loads(subprocess.check_output([node, "-e", js], text=True, timeout=15))
+        out = json.loads(subprocess.check_output([node, "-"], input=js, text=True, encoding="utf-8", timeout=15))
         self.assertEqual(out["COOLDOWN"], "CHỜ HỒI")
         self.assertEqual(out["Cooldown"], "Chờ hồi hạn mức")
         self.assertEqual(out["Cooling down"], "Chờ hồi hạn mức")

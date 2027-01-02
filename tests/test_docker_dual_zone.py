@@ -58,6 +58,84 @@ class TestDockerDualZone(unittest.TestCase):
             self.assertEqual(script.stat().st_mode & 0o777, 0o700)
             self.assertEqual(data.stat().st_mode & 0o777, 0o600)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX hard links")
+    def test_foreign_hard_links_stay_out_of_verify_scratch_and_enclave(self):
+        from darkbox_foundry.adapters import _copy_tree_for_scratch, _stage_enclave_tree
+        from darkbox_foundry.contained_copy import copy_contained_hardlink_groups
+        from darkbox_foundry.judge import stage_docker_verify_tree
+
+        def regular_bytes(tree: pathlib.Path) -> bytes:
+            chunks = []
+            for dirpath, _dirnames, filenames in os.walk(tree, followlinks=False):
+                for name in filenames:
+                    path = pathlib.Path(dirpath) / name
+                    if path.is_symlink() or not path.is_file():
+                        continue
+                    chunks.append(path.read_bytes())
+            return b"".join(chunks)
+
+        with tempfile.TemporaryDirectory() as root_name:
+            root = pathlib.Path(root_name)
+            ws = root / "ws"
+            ws.mkdir()
+            outside = root / "outside"
+            outside.write_text("foreign-inode-sentinel-7f3a")
+            os.link(outside, ws / "leak")
+            os.link(outside, ws / "leak-b")
+            single = root / "single-outside"
+            single.write_text("single-foreign-inode-sentinel")
+            os.link(single, ws / "only")
+            (ws / "keep").write_text("plain")
+            (ws / "sub").mkdir()
+            (ws / "sub" / "a").write_text("inside-pair")
+            os.link(ws / "sub" / "a", ws / "sub" / "b")
+            (ws / ".git").mkdir()
+            (ws / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+            (ws / "out-link").symlink_to(outside)
+            with self.assertRaisesRegex(OSError, "uncontained hard links"):
+                stage_docker_verify_tree(ws)
+
+            scratch = root / "scratch"
+            _copy_tree_for_scratch(ws, scratch)
+            scratch_blob = regular_bytes(scratch)
+            self.assertNotIn(b"foreign-inode-sentinel-7f3a", scratch_blob)
+            self.assertFalse((scratch / ".git").exists())
+            self.assertEqual((scratch / "sub" / "a").read_text(), "inside-pair")
+
+            for name in ("leak", "leak-b", "only"):
+                (ws / name).unlink()
+            copy = stage_docker_verify_tree(ws)
+            self.addCleanup(shutil.rmtree, copy.parent, ignore_errors=True)
+            blob = regular_bytes(copy)
+            self.assertNotIn(b"foreign-inode-sentinel-7f3a", blob)
+            self.assertNotIn(b"single-foreign-inode-sentinel", blob)
+            self.assertEqual((copy / "keep").read_text(), "plain")
+            self.assertEqual((copy / "sub" / "b").read_text(), "inside-pair")
+            self.assertFalse((ws / "sub" / "a").samefile(copy / "sub" / "a"))
+            self.assertEqual((copy / ".git" / "HEAD").read_text(), "ref: refs/heads/main\n")
+            self.assertTrue((copy / "out-link").is_symlink())
+            self.assertEqual((copy / "keep").stat().st_mode & 0o777, 0o644)
+
+            profile = root / "profile"
+            (profile / "cache").mkdir(parents=True)
+            (profile / "cache" / "hidden").write_text("cache-inode-sentinel")
+            os.link(profile / "cache" / "hidden", profile / "visible")
+            (profile / "note").write_text("kept-note")
+            staged = root / "enclave"
+            _stage_enclave_tree(profile, staged, skip_dirs=frozenset({"cache"}))
+            self.assertFalse((staged / "visible").exists())
+            self.assertFalse((staged / "cache").exists())
+            self.assertNotIn(b"cache-inode-sentinel", regular_bytes(staged))
+            self.assertEqual((staged / "note").read_text(), "kept-note")
+
+            missed = root / "missed"
+            missed.write_text("must-not-copy")
+            alias = root / "alias"
+            os.link(missed, alias)
+            dest = root / "dest-alias"
+            copy_contained_hardlink_groups({(alias.stat().st_dev, alias.stat().st_ino): [(alias, dest, alias.stat())]})
+            self.assertFalse(dest.exists())
+
     def test_docker_refuses_mounting_host_home_directly(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)

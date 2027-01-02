@@ -13,11 +13,15 @@ import concurrent.futures
 import json
 import pathlib
 import subprocess
+import sys
+import tarfile
 import time
+import tempfile
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
+from .hygiene import redact_secret_patterns
 from .live import tracked
-from .settings import report_name
+from .settings import MAX_ROUNDS, report_name, round_count
 from .adapters import AgentSpec, ExecResult, run_agent_local, run_with_failover
 from .capabilities import (
     EnvironmentConfig,
@@ -31,22 +35,29 @@ from .capabilities import (
 from .judge import (
     DEFAULT_JUDGE_TIMEOUT_SEC,
     DEFAULT_VERIFY_TIMEOUT_SEC,
-    _snapshot_workspace,
     format_board_verdict_note,
     move_project_verdicts,
     normalize_verify_timeout,
     restore_council_feedback,
     run_hybrid_judge,
+    scan_secret_hygiene,
+)
+from .profile_egress import (
+    collect_roster_profile_fingerprints,
+    merge_profile_fingerprints,
+    redact_profile_text,
 )
 from .remote_workspace import (
     download_remote_arsenal_skills,
     download_round,
+    snapshot_arsenal_baseline,
+    snapshot_ssh_workspace,
     sync_ssh_builder_profiles,
     upload_round,
 )
 from .skill_sync import sync_all_profiles
 from .ssh_backend import SSHConfig, parse_ssh_config
-from .workspace import init_workspace, inject_board_note, merge_inbox_and_commit
+from .workspace import init_workspace, inject_board_note, merge_inbox_and_commit, read_board
 
 
 DEFAULT_ROUND_TIMEOUT_SEC = 1800
@@ -107,27 +118,73 @@ def build_peer_prompt(
     )
 
 
-def _write_pause_checkpoint(ops_room_dir: pathlib.Path, next_stage: str, round_num: int, remaining_rounds: int) -> None:
-    ckpt = ops_room_dir / "pause_checkpoint.json"
-    tmp = ops_room_dir / ".pause_checkpoint.tmp"
+def _write_pause_checkpoint(ops_room_dir: pathlib.Path, next_stage: str, round_num: int,
+                            remaining_rounds: int, builders: Sequence[Dict[str, Any]], *,
+                            stagnant: int = 0, code_changes: int = 0,
+                            complete_votes: Sequence[str] = ()) -> None:
+    # Preserve Layer 1 participation checks without storing CLI output or profile paths.
+    fields = ("agent", "adapter", "ok", "rc", "benched", "elapsed_sec", "rate_limited",
+              "active_slot", "slot_count", "failovers")
     payload = {
         "next_stage": next_stage,
         "round": int(round_num),
         "remaining_rounds": max(0, int(remaining_rounds)),
+        "stagnant": stagnant,
+        "code_changes": code_changes,
+        "complete_votes": list(complete_votes),
+        "builders": [{k: row[k] for k in fields if k in row} for row in builders],
         "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
-    try:
-        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(ckpt)
-    except OSError:
-        pass
+    with tempfile.NamedTemporaryFile(dir=ops_room_dir, mode="w", encoding="utf-8", delete=False) as out:
+        tmp = pathlib.Path(out.name)
+        try:
+            json.dump(payload, out, ensure_ascii=False)
+            out.close()
+            tmp.replace(ops_room_dir / "pause_checkpoint.json")
+        finally:
+            out.close()
+            tmp.unlink(missing_ok=True)
 
 
-def _clear_pause_checkpoint(ops_room_dir: pathlib.Path) -> None:
+def read_pause_checkpoint(ops_room_dir: pathlib.Path) -> Dict[str, Any]:
+    path = ops_room_dir / "pause_checkpoint.json"
     try:
-        (ops_room_dir / "pause_checkpoint.json").unlink(missing_ok=True)
-    except OSError:
-        pass
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 1_000_000:
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(data, dict) or data.get("next_stage") not in ("layer1_council", "build_team"):
+        return {}
+    # Both stages use the number of rounds AFTER the one being resumed.
+    rnd, remaining = data.get("round"), data.get("remaining_rounds")
+    if (type(rnd) is not int or type(remaining) is not int or rnd < 1
+            or remaining < 0 or rnd + remaining > MAX_ROUNDS):
+        return {}
+    for name in ("stagnant", "code_changes"):
+        value = data.get(name, 0)
+        if type(value) is not int or value < 0:
+            return {}
+    votes = data.get("complete_votes", [])
+    if (data.get("stagnant", 0) > rnd or not isinstance(votes, list)
+            or any(not isinstance(vote, str) for vote in votes)):
+        return {}
+    if data["next_stage"] == "build_team":
+        return data if data.get("builders") == [] else {}
+    if not data.get("builders"):
+        return {}
+    rows = data.get("builders")
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get("agent"), str)
+        or not row["agent"].strip() or type(row.get("ok")) is not bool or type(row.get("rc")) is not int for row in rows
+    ):
+        return {}
+    return data
+
+
+def clear_pause_state(ops_room_dir: pathlib.Path) -> None:
+    (ops_room_dir / "pause_checkpoint.json").unlink(missing_ok=True)
+    (ops_room_dir / "PAUSE_FOUNDRY").unlink(missing_ok=True)
 
 
 @tracked
@@ -139,6 +196,7 @@ def run_foundry_loop(
     ops_room_dir: pathlib.Path,
     builders: Sequence[AgentSpec],
     judges: Sequence[AgentSpec] = (),
+    advisor: Optional[AgentSpec] = None,
     rules_file: Optional[pathlib.Path] = None,
     skills_dir: Optional[pathlib.Path] = None,
     mission_text: str = "",
@@ -166,6 +224,8 @@ def run_foundry_loop(
     config_dir: Optional[pathlib.Path] = None,
     ssh_config: Optional[Union[SSHConfig, Dict[str, Any]]] = None,
     probe_capabilities: bool = True,
+    resume_checkpoint: Optional[Dict[str, Any]] = None,
+    checkpoint_before_dispatch: bool = False,
     pipeline=None,
     executor: Callable[..., ExecResult] = run_agent_local,
 ) -> Dict[str, Any]:
@@ -173,18 +233,32 @@ def run_foundry_loop(
     eff_ssh_cfg = parse_ssh_config(ssh_config, require_host=(backend == "ssh")) if (ssh_config is not None or backend == "ssh") else None
     if backend == "ssh" and (eff_ssh_cfg is None or not eff_ssh_cfg.host):
         raise ValueError("backend='ssh' requires a valid [ssh] configuration (host, user)")
-    init_res = init_workspace(
-        workspace_dir,
-        runs_archive_dir,
-        arsenal_dir,
-        new_run=new_run,
-        archive_label=archive_label,
-        run_title=run_title,
-        agent_count=len(builders),
-    )
+    checkpoint = resume_checkpoint or {}
+    if checkpoint and new_run:
+        raise ValueError("Cannot resume into a new project")
+    first_round = checkpoint.get("round", 1)
+    if checkpoint:
+        max_rounds = first_round + checkpoint["remaining_rounds"]
+    round_count(max_rounds)
+    pause = ops_room_dir / "PAUSE_FOUNDRY"
+    saved = ops_room_dir / "pause_checkpoint.json"
+    if not checkpoint and not pause.exists():
+        saved.unlink(missing_ok=True)
+    # Review the merged candidate without reinitializing Git or rewriting its capability map.
+    init_res = {"ok": True, "workspace": str(workspace_dir), "archived_to": ""}
+    if not checkpoint:
+        init_res = init_workspace(
+            workspace_dir,
+            runs_archive_dir,
+            arsenal_dir,
+            new_run=new_run,
+            archive_label=archive_label,
+            run_title=run_title,
+            agent_count=len(builders),
+        )
 
-    if new_run:
-        move_project_verdicts(ops_room_dir, init_res["archived_to"])
+        if new_run:
+            move_project_verdicts(ops_room_dir, init_res["archived_to"])
     eff_env_cfg = parse_environment_config(env_config)
     tool_specs = parse_tool_specs(tools)
     skill_roots = [p for p in (skills_dir, arsenal_dir / "skills") if p is not None]
@@ -199,6 +273,38 @@ def run_foundry_loop(
         local_sync_targets = [*local_builders, *judges]
     else:
         local_sync_targets = [*builders, *judges]
+    if advisor:
+        local_sync_targets.append(advisor)
+
+    builder_profiles = [pathlib.Path(p).expanduser() for b in builders for p in b.profile_dirs]
+    extra_profiles = [
+        pathlib.Path(p).expanduser()
+        for agent in (*judges, *([advisor] if advisor else ()))
+        for p in agent.profile_dirs
+    ]
+    cap_data = None
+
+    def _dirty_arsenal_skills(fingerprints: Dict[str, Any]) -> List[str]:
+        """Never propagate a dirty local or remote Arsenal skill into Judge/Advisor/Builder profiles before Layer 1."""
+        skills_root = arsenal_dir / "skills"
+        if skills_root.is_symlink() or not skills_root.is_dir():
+            return []
+        dirty: List[str] = []
+        for cand in sorted(skills_root.iterdir()):
+            if cand.is_symlink() or not cand.is_dir():
+                continue
+            hyg = scan_secret_hygiene(
+                cand,
+                check_private_ips=True,
+                profile_dirs=builder_profiles,
+                fingerprints=fingerprints,
+            )
+            if not hyg.get("clean"):
+                dirty.append(cand.name)
+        return dirty
+
+    # Fingerprints before the first profile write. A skill that already holds an
+    # opaque OAuth value must not land in Builder, Judge, or Advisor profiles.
     sync_all_profiles(
         local_sync_targets,
         rules_file=rules_file,
@@ -206,31 +312,27 @@ def run_foundry_loop(
         extra_skill_dirs=eff_env_cfg.extra_skill_dirs,
         base_dir=config_dir,
         portable=backend != "local" or judge_backend == "docker",
+        skip_skills=_dirty_arsenal_skills(
+            collect_roster_profile_fingerprints(builder_profiles, extra_profiles)
+        ),
     )
 
-    cap_data = discover_capabilities(
-        workspace_dir=workspace_dir,
-        arsenal_dir=arsenal_dir,
-        env_config=eff_env_cfg,
-        tools=tool_specs,
-        probe_versions=probe_capabilities,
-        probe_tools=probe_capabilities,
-    )
-    write_capability_map(workspace_dir, cap_data)
-    cap_summary = render_capability_prompt_summary(cap_data)
-
-    stagnant = 0
-    rounds_log: List[Dict[str, Any]] = []
-    stop_reason = f"MAX_ROUNDS_REACHED({max_rounds}/{max_rounds})"
-    _clear_pause_checkpoint(ops_room_dir)
-
-    for rnd in range(1, max_rounds + 1):
-        if (ops_room_dir / "PAUSE_FOUNDRY").exists():
-            _write_pause_checkpoint(ops_room_dir, "layer1_council", rnd, max(0, max_rounds - rnd))
-            stop_reason = f"PAUSED_BY_OPERATOR(round={rnd})"
-            break
+    def _build_and_merge(rnd: int):
+        nonlocal cap_data
+        pre_fingerprints = collect_roster_profile_fingerprints(builder_profiles, extra_profiles)
+        if cap_data is None:
+            cap_data = discover_capabilities(
+                workspace_dir=workspace_dir,
+                arsenal_dir=arsenal_dir,
+                env_config=eff_env_cfg,
+                tools=tool_specs,
+                probe_versions=probe_capabilities,
+                probe_tools=probe_capabilities,
+            )
+            write_capability_map(workspace_dir, cap_data)
+        cap_summary = render_capability_prompt_summary(cap_data)
         pipeline.phase("BUILD_TEAM", round=rnd, builders=[], judges=[])
-        board_text = (workspace_dir / "BOARD.md").read_text(encoding="utf-8", errors="ignore")
+        board_text = read_board(workspace_dir, strict=True)
         board_tail = board_text[-9000:]
         fb_file = ops_room_dir / "COUNCIL_FEEDBACK.md"
         restore_council_feedback(ops_room_dir)
@@ -242,13 +344,15 @@ def run_foundry_loop(
 
         remote = backend == "ssh" and executor is run_agent_local
         round_cfg = eff_ssh_cfg
+        arsenal_baseline: Dict[str, Any] = {}
         if remote:
             try:
                 sync_ssh_builder_profiles(eff_ssh_cfg, builders)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 import sys as _sys
                 print(f"[darkbox-foundry] ssh builder profile sync skipped: {type(exc).__name__}", file=_sys.stderr)
-            baseline = _snapshot_workspace(workspace_dir)
+            baseline = snapshot_ssh_workspace(workspace_dir)
+            arsenal_baseline = snapshot_arsenal_baseline(eff_ssh_cfg, arsenal_dir)
             round_cfg = upload_round(eff_ssh_cfg, workspace_dir)
 
         def _invoke(idx: int, spec: AgentSpec) -> Dict[str, Any]:
@@ -288,7 +392,7 @@ def run_foundry_loop(
             except Exception as exc:
                 import sys as _sys
                 print(
-                    f"[darkbox-foundry] builder {spec.id} crashed: {type(exc).__name__}: {exc}",
+                    f"[darkbox-foundry] builder {redact_secret_patterns(spec.id)} crashed: {type(exc).__name__}",
                     file=_sys.stderr,
                 )
                 res = ExecResult(
@@ -302,10 +406,8 @@ def run_foundry_loop(
                 )
             benched = bool(not res.ok and res.rc == 75 and res.rate_limited)
             pipeline.agent(spec, "builders", "done" if res.ok else ("benched" if benched else "failed"))
-            inbox_path = workspace_dir / "inbox" / f"r{rnd:03d}_{spec.id.lower()}.md"
-            if res.ok and res.stdout.strip() and not inbox_path.is_file():
-                inbox_path.write_text(res.stdout.strip()[-2400:] + "\n", encoding="utf-8")
             return {
+                "_fallback": res.stdout.strip() if res.ok else "",
                 **spec.slots(),
                 "agent": spec.id,
                 "adapter": spec.adapter,
@@ -314,25 +416,59 @@ def run_foundry_loop(
                 "elapsed_sec": res.elapsed_sec,
                 "rate_limited": res.rate_limited,
                 "benched": benched,
-                "bench_reason": res.stderr if benched else "",
+                "bench_reason": redact_profile_text(res.stderr, pre_fingerprints) if benched else "",
             }
 
         turn_results: List[Dict[str, Any]] = []
+        raw_fallbacks: Dict[str, str] = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(builders))) as ex:
             futs = [ex.submit(_invoke, i, spec) for i, spec in enumerate(builders)]
             for fut in concurrent.futures.as_completed(futs):
-                turn_results.append(fut.result())
+                row = fut.result()
+                # Keep stdout out of telemetry and pause checkpoints.
+                fallback = row.pop("_fallback", "")
+                if fallback:
+                    raw_fallbacks[row["agent"]] = fallback
+                turn_results.append(row)
 
         pipeline.phase("MERGE_SYNC")
+        post_fingerprints = collect_roster_profile_fingerprints(builder_profiles, extra_profiles)
+        round_fingerprints = merge_profile_fingerprints(pre_fingerprints, post_fingerprints)
+        reports: Dict[str, str] = {}
+        for agent_name, raw_fb in raw_fallbacks.items():
+            clean_fb = redact_profile_text(raw_fb, round_fingerprints)[-2400:]
+            if clean_fb:
+                reports[agent_name] = clean_fb
         if remote:
             download_round(round_cfg, workspace_dir, baseline)
+        if remote and not arsenal_baseline.get("remote_ok"):
+            print("[darkbox-foundry] ssh arsenal import skipped: incomplete baseline", file=sys.stderr)
+        elif remote:
             try:
-                download_remote_arsenal_skills(round_cfg, arsenal_dir)
-            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                pull = download_remote_arsenal_skills(
+                    round_cfg,
+                    arsenal_dir,
+                    baseline=arsenal_baseline.get("host"),
+                    remote_baseline=arsenal_baseline.get("remote"),
+                    remote_catalog_lines=arsenal_baseline.get("remote_catalog_lines"),
+                    profile_dirs=builder_profiles,
+                    fingerprints=round_fingerprints,
+                )
+                if pull["rejected"]:
+                    import sys as _sys
+                    print(f"[darkbox-foundry] ssh arsenal rejected {len(pull['rejected'])} entries", file=_sys.stderr)
+            except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as exc:
                 import sys as _sys
                 print(f"[darkbox-foundry] ssh arsenal skill pull skipped: {type(exc).__name__}", file=_sys.stderr)
-        merge_res = merge_inbox_and_commit(workspace_dir, rnd)
-        # Re-sync any newly created Arsenal soft & hard skills across all vendors immediately
+        # Writing stdout earlier creates a false conflict with an authored SSH report.
+        merge_res = merge_inbox_and_commit(
+            workspace_dir,
+            rnd,
+            fallback_reports=reports,
+            valid_agents=[b.id for b in builders],
+            redact_fn=lambda text: redact_profile_text(text, round_fingerprints),
+        )
+        # Re-sync any newly created clean Arsenal soft & hard skills across all vendors immediately
         sync_all_profiles(
             local_sync_targets,
             rules_file=rules_file,
@@ -340,6 +476,7 @@ def run_foundry_loop(
             extra_skill_dirs=eff_env_cfg.extra_skill_dirs,
             base_dir=config_dir,
             portable=backend != "local" or judge_backend == "docker",
+            skip_skills=_dirty_arsenal_skills(round_fingerprints),
         )
         if remote:
             try:
@@ -347,17 +484,52 @@ def run_foundry_loop(
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 import sys as _sys
                 print(f"[darkbox-foundry] ssh post-round profile sync skipped: {type(exc).__name__}", file=_sys.stderr)
-        if (ops_room_dir / "PAUSE_FOUNDRY").exists():
-            _write_pause_checkpoint(ops_room_dir, "layer1_council", rnd, max(0, max_rounds - rnd))
+        return turn_results, merge_res
+
+    stagnant = checkpoint.get("stagnant", 0)
+    rounds_log: List[Dict[str, Any]] = []
+    stop_reason = f"MAX_ROUNDS_REACHED({max_rounds}/{max_rounds})"
+
+    def _hold(stage: str, rnd: int, rows=(), changes=0, votes=()) -> bool:
+        if not pause.exists():
+            return False
+        _write_pause_checkpoint(ops_room_dir, stage, rnd, max_rounds - rnd, rows,
+                                stagnant=stagnant, code_changes=changes, complete_votes=votes)
+        # Resume can race the atomic publication. Continue in this worker if cancelled.
+        if pause.exists():
+            return True
+        saved.unlink(missing_ok=True)
+        return False
+
+    for rnd in range(first_round, max_rounds + 1):
+        reviewing = rnd == first_round and checkpoint.get("next_stage") == "layer1_council"
+        if reviewing:
+            turn_results = checkpoint["builders"]
+            votes = checkpoint.get("complete_votes", [])
+            code_changes = checkpoint.get("code_changes", 0)
+            pipeline.phase("LAYER1_GATE", round=rnd, builders=[
+                dict(id=row["agent"], adapter=row.get("adapter", ""), read_only=False,
+                     status="done" if row["ok"] else "benched" if row.get("benched") else "failed",
+                     **{k: row[k] for k in ("active_slot", "slot_count", "failovers", "elapsed_sec") if k in row})
+                for row in turn_results
+            ])
+        else:
+            prepaused = not checkpoint_before_dispatch and not checkpoint and rnd == 1
+            if pause.exists() and (prepaused or _hold("build_team", rnd)):
+                stop_reason = f"PAUSED_BY_OPERATOR(round={rnd})"
+                break
+            if checkpoint and rnd == first_round:
+                saved.unlink(missing_ok=True)
+            turn_results, merge_res = _build_and_merge(rnd)
+            votes = merge_res["complete_votes"]
+            code_changes = int(merge_res["code_changes"])
+            stagnant = 0 if code_changes > 0 else (stagnant + 1)
+        if _hold("layer1_council", rnd, turn_results, code_changes, votes):
             stop_reason = f"PAUSED_BY_OPERATOR(round={rnd})"
             break
 
-        votes = merge_res["complete_votes"]
-        code_changes = int(merge_res["code_changes"])
-        stagnant = 0 if code_changes > 0 else (stagnant + 1)
-
         reached_stagnation = stagnation_limit > 0 and rnd >= 2 and stagnant >= stagnation_limit
-        final_review = backend == "demo" or len(votes) >= consensus_quorum or rnd >= max_rounds or reached_stagnation
+        final_review = reviewing or backend == "demo" or len(votes) >= consensus_quorum or rnd >= max_rounds or reached_stagnation
         jmode = "council" if final_review else "fast"
         builder_profiles = [pathlib.Path(p).expanduser() for b in builders for p in b.profile_dirs]
         judge_res = run_hybrid_judge(
@@ -380,10 +552,13 @@ def run_foundry_loop(
         verdict_msg = format_board_verdict_note(judge_res, jmode)
         inject_board_note(workspace_dir, f"HOST GATE VERDICT — Round {rnd:03d}", verdict_msg)
 
+        if reviewing:
+            saved.unlink(missing_ok=True)
+
         rounds_log.append({
             "round": rnd,
             "ok_agents": sum(1 for t in turn_results if t["ok"]),
-            "total_agents": len(builders),
+            "total_agents": len(turn_results),
             "agents": judge_res["layer1"]["builders"],
             "code_changes": code_changes,
             "complete_votes": votes,
@@ -398,10 +573,12 @@ def run_foundry_loop(
             stop_reason = f"STAGNATION_AUTO_STOP({stagnant}_empty_rounds,round={rnd})"
             break
 
+    if not stop_reason.startswith("PAUSED_BY_OPERATOR"):
+        clear_pause_state(ops_room_dir)
     return {
         "ok": True,
         "init": init_res,
-        "capabilities": cap_data,
+        "capabilities": cap_data or {},
         "stop_reason": stop_reason,
         "rounds_completed": len(rounds_log),
         "rounds": rounds_log,

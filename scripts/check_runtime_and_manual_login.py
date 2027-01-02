@@ -126,9 +126,10 @@ def check_runtime_and_claude(page, url: str, config: dict, output: Path) -> None
 
     posix_cmd = box.locator(".acc-cmd code").nth(0).inner_text()
     ps_cmd = box.locator(".acc-cmd code").nth(1).inner_text()
-    assert 'HOME="$HOME/.darkbox-profiles/claude-main" claude login' == posix_cmd, posix_cmd
+    assert posix_cmd == 'CLAUDE_CONFIG_DIR="$HOME/.darkbox-profiles/claude-main/.claude" HOME="$HOME/.darkbox-profiles/claude-main" claude auth login', posix_cmd
     assert "$env:USERPROFILE\\.darkbox-profiles\\claude-main" in ps_cmd, ps_cmd
-    assert "try {" in ps_cmd and "finally { $env:HOME=$oh; $env:USERPROFILE=$ou }" in ps_cmd, ps_cmd
+    assert "$env:CLAUDE_CONFIG_DIR" in ps_cmd and "finally {" in ps_cmd and "$env:CLAUDE_CONFIG_DIR=$occ" in ps_cmd, ps_cmd
+    expect(box).to_contain_text("không có mã thiết bị")
     expect(loc("#copyManualCmdBtn")).to_have_text("Sao chép")
     expect(loc("#copyManualPsBtn")).to_have_text("Sao chép")
 

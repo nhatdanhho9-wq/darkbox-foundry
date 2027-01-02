@@ -40,10 +40,11 @@ if name == 'left':
             builders = [AgentSpec(name, "custom", str(root / name), binary=sys.executable,
                                   custom_args=["-c", program, name]) for name in ("left", "right")]
             judge_prof = root / "judge_codex"
+            advisor = AgentSpec("advisor", "claude", profile_dirs=[str(root / "primary"), str(root / "backup")])
             judges = [AgentSpec("Judge-1", "codex", str(judge_prof))]
             run_foundry_loop(workspace_dir=root / "work", arsenal_dir=root / "arsenal",
                              runs_archive_dir=root / "runs", ops_room_dir=root / "ops",
-                             backend="ssh", ssh_config=cfg, builders=builders, judges=judges, stagger_sec=0,
+                             backend="ssh", ssh_config=cfg, builders=builders, judges=judges, advisor=advisor, stagger_sec=0,
                              probe_capabilities=False, max_rounds=1)
             for name in ("left", "right"):
                 self.assertEqual((root / "work" / (name + ".txt")).read_text(), name)
@@ -53,6 +54,91 @@ if name == 'left':
             self.assertTrue((root / "arsenal" / "skills" / "auto-hard-gate" / "scripts" / "check.py").is_file())
             self.assertTrue((root / "arsenal" / "CATALOG.md").is_file())
             self.assertTrue((judge_prof / "skills" / "auto-hard-gate" / "scripts" / "check.py").is_file())
+
+            for profile in advisor.profile_dirs:
+                script = pathlib.Path(profile) / ".claude/skills/auto-hard-gate/scripts/check.py"
+                self.assertTrue(script.is_file() and os.access(script, os.X_OK))
+
+    def test_reused_ssh_guest_stale_skill_never_overwrites_host_or_profiles(self):
+        if os.name != "posix":
+            self.skipTest("POSIX shell transport")
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            transport = root / "transport"
+            transport.write_text('#!/bin/sh\nfor arg do cmd=$arg; done\nexec sh -c "$cmd"\n')
+            transport.chmod(0o700)
+
+            host_ars = root / "host_arsenal"
+            remote_ars = root / "remote_arsenal"
+            # Host already has newer v2 of `review`; reused guest still has stale v1.
+            host_review = host_ars / "skills" / "review"
+            (host_review / "scripts").mkdir(parents=True)
+            (host_review / "SKILL.md").write_text("---\nname: review\ndescription: host v2\n---\n# Host v2\n", encoding="utf-8")
+            (host_review / "scripts" / "check.py").write_text("#!/usr/bin/env python3\nprint('host-v2')\n", encoding="utf-8")
+            (host_review / "scripts" / "check.py").chmod(0o755)
+
+            guest_review = remote_ars / "skills" / "review"
+            (guest_review / "scripts").mkdir(parents=True)
+            (guest_review / "SKILL.md").write_text("---\nname: review\ndescription: guest v1\n---\n# Guest v1\n", encoding="utf-8")
+            (guest_review / "scripts" / "check.py").write_text("#!/usr/bin/env python3\nprint('guest-stale-v1')\n", encoding="utf-8")
+            (guest_review / "scripts" / "check.py").chmod(0o755)
+
+            # Shared skill `evolving` starts identical on host and guest so guest can fast-forward it cleanly.
+            for base_ars in (host_ars, remote_ars):
+                ev = base_ars / "skills" / "evolving"
+                (ev / "scripts").mkdir(parents=True)
+                (ev / "SKILL.md").write_text("---\nname: evolving\ndescription: v1\n---\n# v1\n", encoding="utf-8")
+                (ev / "scripts" / "old.py").write_text("#!/usr/bin/env python3\nprint('old')\n", encoding="utf-8")
+                (ev / "scripts" / "old.py").chmod(0o755)
+
+            cfg = SSHConfig(host="example.org", user="builder", ssh_binary=str(transport),
+                            remote_workspace=str(root / "guest"), remote_arsenal=str(remote_ars))
+            program = """from pathlib import Path
+import os
+ars = Path(os.environ['EVO_ARSENAL'])
+# Edit stale v1 on reused guest (must be rejected against host v2!)
+(ars / 'skills' / 'review' / 'scripts' / 'check.py').write_text('#!/usr/bin/env python3\\nprint("guest-v1-edited")\\n', encoding='utf-8')
+# Fast-forward aligned skill `evolving` while deleting obsolete script
+ev = ars / 'skills' / 'evolving'
+(ev / 'scripts' / 'old.py').unlink()
+(ev / 'SKILL.md').write_text('---\\nname: evolving\\ndescription: v2\\n---\\n# v2\\n', encoding='utf-8')
+new_sc = ev / 'scripts' / 'new_v2.py'
+new_sc.write_text('#!/usr/bin/env python3\\nprint("v2")\\n', encoding='utf-8')
+new_sc.chmod(0o755)
+# Also author a brand-new skill
+fresh = ars / 'skills' / 'fresh-gate'
+(fresh / 'scripts').mkdir(parents=True, exist_ok=True)
+(fresh / 'SKILL.md').write_text('---\\nname: fresh-gate\\ndescription: new\\n---\\n# New\\n', encoding='utf-8')
+fsc = fresh / 'scripts' / 'run.py'
+fsc.write_text('#!/usr/bin/env python3\\nprint("fresh")\\n', encoding='utf-8')
+fsc.chmod(0o755)
+Path('inbox/r001_worker.md').write_text('done\\n', encoding='utf-8')
+"""
+            builders = [AgentSpec("worker", "custom", str(root / "worker"), binary=sys.executable,
+                                  custom_args=["-c", program])]
+            judge_prof = root / "judge_codex"
+            advisor = AgentSpec("advisor", "claude", profile_dirs=[str(root / "adv_primary"), str(root / "adv_backup")])
+            judges = [AgentSpec("Judge-1", "codex", str(judge_prof))]
+            run_foundry_loop(workspace_dir=root / "work", arsenal_dir=host_ars,
+                             runs_archive_dir=root / "runs", ops_room_dir=root / "ops",
+                             backend="ssh", ssh_config=cfg, builders=builders, judges=judges, advisor=advisor,
+                             stagger_sec=0, probe_capabilities=False, max_rounds=1)
+
+            # Host v2 `review` MUST stay intact across host Arsenal, Judge, and Advisor profiles!
+            self.assertIn("host-v2", (host_review / "scripts" / "check.py").read_text(encoding="utf-8"))
+            self.assertIn("host-v2", (judge_prof / "skills" / "review" / "scripts" / "check.py").read_text(encoding="utf-8"))
+            for p in advisor.profile_dirs:
+                self.assertIn("host-v2", (pathlib.Path(p) / ".claude/skills/review/scripts/check.py").read_text(encoding="utf-8"))
+
+            # Aligned `evolving` replaced whole directory cleanly (obsolete `old.py` removed, `new_v2.py` executable).
+            self.assertFalse((host_ars / "skills" / "evolving" / "scripts" / "old.py").exists())
+            self.assertTrue((host_ars / "skills" / "evolving" / "scripts" / "new_v2.py").is_file())
+            self.assertFalse((judge_prof / "skills" / "evolving" / "scripts" / "old.py").exists())
+            self.assertTrue(os.access(judge_prof / "skills" / "evolving" / "scripts" / "new_v2.py", os.X_OK))
+
+            # Brand-new `fresh-gate` promoted cleanly to host + Judge + Advisor.
+            self.assertTrue(os.access(host_ars / "skills" / "fresh-gate" / "scripts" / "run.py", os.X_OK))
+            self.assertTrue(os.access(judge_prof / "skills" / "fresh-gate" / "scripts" / "run.py", os.X_OK))
 
     def test_sync_ssh_profile_slot_allowlist_and_boundary(self):
         from unittest.mock import patch
