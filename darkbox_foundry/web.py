@@ -858,6 +858,8 @@ def create_hud_server(
             worker_state["last_result"] = None
             worker_state["running"] = True
             worker_state["error"] = ""
+        if pause_file.exists():
+            pause_file.unlink()
         (ops_room_dir / "pause_checkpoint.json").unlink(missing_ok=True)
 
         def _bg_judge() -> None:

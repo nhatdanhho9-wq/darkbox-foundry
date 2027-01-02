@@ -140,6 +140,26 @@ class LivePipeline(unittest.TestCase):
                 self.assertTrue((live_now.get("latest_verdict") or {}).get("final_pass"))
                 self.assertTrue(any(ro for _, ro in calls), "Resumed Council should have executed Judges")
                 self.assertFalse((self.ops / "pause_checkpoint.json").exists())
+
+                # Explicitly clicking Re-run Judge while paused also clears PAUSE_FOUNDRY cleanly
+                (self.ops / "PAUSE_FOUNDRY").write_text("paused_from_hud\n", encoding="utf-8")
+                req_j = Request(
+                    f"{base}/api/judge",
+                    data=json.dumps({"project_epoch": epoch, "mode": "council"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urlopen(req_j, timeout=10) as resp:
+                    jbody = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(jbody["ok"])
+                self.assertTrue(jbody["judge_started"])
+                deadline2 = time.time() + 15
+                while time.time() < deadline2:
+                    with urlopen(f"{base}/api/live", timeout=10) as resp:
+                        live_after = json.loads(resp.read().decode("utf-8"))
+                    if not live_after["running"]:
+                        break
+                    time.sleep(0.1)
+                self.assertFalse(live_after["paused"], "Re-run Judge must clear stale PAUSE_FOUNDRY instead of snapping back to Paused")
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
